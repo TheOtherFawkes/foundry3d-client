@@ -18,6 +18,7 @@ var my_seat := Vector3.ZERO  # from our place on the ground to our seat
 var my_turn := 0.0         # how far our body is turned on it
 var trial = null           # our own seat while we try it out (character editor): [right, up, back, turn], squares
 var sent_ms := 0
+var let_go := {}           # vehicle id -> when we let go of it: it stands still until the rules bot has answered
 
 
 func _init() -> void:
@@ -143,6 +144,7 @@ func pullers(id: String, gm: bool) -> Array:
 func haul(id: String, key: String) -> Dictionary:
 	var node: Avatar = main.enemies[id]["node"]
 	if key == "":
+		let_go[id] = Time.get_ticks_msec()
 		return {"type": "haul-set", "id": id, "by": "", "at": {"x": snappedf(node.position.x, 0.01), "z": snappedf(node.position.z, 0.01), "y": snappedf(node.position.y, 0.01), "rot": snappedf(node.rotation.y, 0.01)}}
 	var front := 0.25
 	if _node(key) != null and key != my_key():
@@ -230,10 +232,13 @@ func _bring(id: String, done: Dictionary, delta: float) -> void:
 		if front.begins_with("e:") and main.enemies.has(front.substr(2)):
 			_bring(front.substr(2), done, delta)
 		var at = _spot(front)
-		if at != null:
+		if Time.get_ticks_msec() - int(let_go.get(id, -10000)) < 1500:
+			_put(en, en["node"].position, en["node"].rotation.y, delta)
+		elif at != null:
 			_tow(en, v, at[0], at[1], delta)
 	else:
 		en.erase("tow_by")
+		let_go.erase(id)
 
 
 # Before main.gd moves anybody: back from the seats to where their steps have them.

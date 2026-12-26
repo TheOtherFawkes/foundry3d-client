@@ -7084,7 +7084,7 @@ async function startArea({ scene, by, kind, attacker, itemId, msg, turnPlayer = 
 }
 
 // A hidden attack: everyone sees the blow and what it did, not what was rolled for it.
-const whatIsSeen = ({ weapon, ranged, area, hit, damage, hp, maxHp, dead }) => ({ hidden: true, weapon, ranged, area, hit, damage, hp, maxHp, dead });
+const whatIsSeen = ({ weapon, ranged, act, area, hit, damage, hp, maxHp, dead }) => ({ hidden: true, weapon, ranged, act, area, hit, damage, hp, maxHp, dead });
 
 // After every step: sheets change (Omens, ammo, HP), and an attack may be decided.
 async function onFlowStep(flow, r) {
@@ -8856,11 +8856,12 @@ const riders = Riders({
   write(sc, keys, at) {
     const bad = (e) => console.warn("Could not store where riders are: " + e.message);
     const tokens = keys.filter((k) => k[0] === "e").map((k) => ({ id: k.slice(2), x: at.x, z: at.z, y: at.y, rot: at.rot }));
-    if (tokens.length) writeTokens(tokens).catch(bad);
+    const written = tokens.length ? writeTokens(tokens).catch(bad) : null;
     for (const k of keys) {
       const s = k[0] === "p" && sessions.get(k.slice(2));
       if (s) foundry(F.moveToken, { scene: s.scene, sceneId: s.sceneId, tokenId: s.tokenId, x: at.x, z: at.z, y: at.y, rot: at.rot }).catch(bad);
     }
+    return written;
   },
   save: (id, keys) => foundry(F.setRide, { sceneId: syncSceneId, list: [{ id, riders: keys }] }).catch((e) => console.warn("Could not store who rides: " + e.message)),
   who: (sc, key) => (key[0] === "e" ? key.slice(2) : sessions.get(key.slice(2))?.actorId || ""),

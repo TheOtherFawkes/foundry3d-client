@@ -180,7 +180,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   check(m.speaker.alias === "GM" && lines("p1").find((e) => e.id === m.id)?.text === "n t r Goblin 1 waits" && (await gm.see("m.dm.edit_mode")) === mode, "as themselves, word for word, and no hotkey fires");
   await ChatMessage.create({ author: "gm", style: 2, speaker: { alias: "Goblin 1", token: game.scenes.get("sync").tokens.find((t) => t.name === "Goblin 1")?.id }, content: "Grr" });
   await wait(200);
-  check(/Unknown creature/.test(lines("p1").at(-1).name) && lines("gm").at(-1).name === "Goblin 1", "a creature with a hidden name speaks as " + lines("p1").at(-1).name);
+  check(/Unknown Creature/.test(lines("p1").at(-1).name) && lines("gm").at(-1).name === "Goblin 1", "a creature with a hidden name speaks as " + lines("p1").at(-1).name);
   await ChatMessage.create({ author: "p2", style: 0, whisper: ["p1"], speaker: { alias: "Vark" }, content: "from the browser" });
   await wait(200);
   check(lines("p1").at(-1).text === "from the browser" && lines("gm").at(-1).text !== "from the browser", "what is written in Foundry itself comes too");

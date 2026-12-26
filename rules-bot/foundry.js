@@ -311,7 +311,7 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
       z: (t.y + eh - originY) / size,
       y: (Number(t.elevation) || 0) / (scene.grid.distance || 1),
       rot: Number(f.rot) || 0,
-      nn: Number(f.unknown) || 0, // names.js: its number while its name is hidden, whether it is shown, its kind's name
+      nn: Number(f.unknown) || 0, // names.js: decided on, whether its name is shown, its kind's name
       ns: f.unknown && [30, 50].includes(t.displayName) ? 1 : 0,
       bn: t.actor?.name || "",
       model: typeof f.model === "string" ? f.model : "",
@@ -1026,7 +1026,7 @@ async function enemyPlace({ sceneId, list, types }) {
     if (m) used[f.type] = Math.max(used[f.type] || 0, Number(m[1]));
   }
 
-  // Names start hidden (startNames below); numbers for "Unknown creature 2", per 3D scene.
+  // Names start hidden (startNames below); the number says that it was decided on.
   const unknown = {};
   for (const t of scene.tokens) {
     const f = t.flags?.foundry3d;

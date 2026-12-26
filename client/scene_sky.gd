@@ -49,6 +49,9 @@ const BIGGEST := 8192              # wider pictures don't fit on every graphics 
 const CODE := """
 uniform sampler2D pic_a : source_color, filter_linear, repeat_enable;
 uniform sampler2D pic_b : source_color, filter_linear, repeat_enable;
+// Darkens the glow on the horizon of the night's picture, 1 everywhere else (_evened).
+uniform sampler2D even_a : hint_default_white, filter_linear, repeat_enable;
+uniform sampler2D even_b : hint_default_white, filter_linear, repeat_enable;
 uniform bool has_a = false;
 uniform bool has_b = false;
 uniform vec4 turns = vec4(0.0);  // how far the pictures are turned (parts of a circle)
@@ -62,20 +65,21 @@ uniform float energy = 1.0;
 uniform float band = 0.05;       // how high the haze on the horizon reaches
 uniform float cover = 0.0;       // how much of the sky the scene's fog hides
 
-vec3 one_sky(sampler2D pic, bool has, float turn, vec3 top, vec3 low, vec3 d) {
+vec3 one_sky(sampler2D pic, sampler2D even, bool has, float turn, vec3 top, vec3 low, vec3 d) {
 	if (!has) {
 		return mix(low, top, sqrt(max(d.y, 0.0)));
 	}
-	return textureLod(pic, vec2(atan(d.x, -d.z) / TAU + 0.5 + turn, acos(clamp(d.y, -1.0, 1.0)) / PI), 0.0).rgb;
+	vec2 uv = vec2(atan(d.x, -d.z) / TAU + 0.5 + turn, acos(clamp(d.y, -1.0, 1.0)) / PI);
+	return textureLod(pic, uv, 0.0).rgb * textureLod(even, uv, 0.0).rgb;
 }
 
 vec3 sky_at(vec3 d) {
 	vec3 c = vec3(0.0);
 	if (blend < 1.0) {
-		c += one_sky(pic_a, has_a, turns.x, top_a, low_a, d) * (1.0 - blend);
+		c += one_sky(pic_a, even_a, has_a, turns.x, top_a, low_a, d) * (1.0 - blend);
 	}
 	if (blend > 0.0) {
-		c += one_sky(pic_b, has_b, turns.y, top_b, low_b, d) * blend;
+		c += one_sky(pic_b, even_b, has_b, turns.y, top_b, low_b, d) * blend;
 	}
 	return mix(c * energy, fade, max(1.0 - smoothstep(0.0, band, d.y), cover));
 }
@@ -282,7 +286,9 @@ func _picture(id: String) -> Texture2D:
 	return null
 
 
-# In the background: {img, low = colour above the horizon, mean, sun = way to the brightest spot}.
+# In the background: {img, low = colour above the horizon, mean, sun = way to the brightest spot,
+# even = what takes the glow of a far town or a sunset off a night's horizon (else the night has a light
+# that wanders around the scene with the hour), low_even = low without it}.
 static func _read(path: String):
 	var img := Textures.read_file(path)
 	if img == null or img.is_empty():
@@ -307,7 +313,37 @@ static func _read(path: String):
 			if bright > best:
 				best = bright
 				sun = Vector2((x + 0.5) / 64.0, (y + 0.5) / 64.0)
-	return {"img": img, "low": low.linear_to_srgb(), "mean": mean, "sun": sun}
+	var even := _evened(small)
+	var low_even := Color(0, 0, 0)
+	for y in range(26, 30):
+		for x in 64:
+			low_even += (small.get_pixel(x, y) * even.get_pixel(x, y)).srgb_to_linear() / 256.0
+	return {"img": img, "low": low.linear_to_srgb(), "mean": mean, "sun": sun, "even": even, "low_even": low_even.linear_to_srgb()}
+
+
+# How much to darken each part of a small sky picture, colour by colour, so that its horizon is no
+# brighter than the sky usually is higher up. Nothing changes high up (stars, the Milky Way).
+static func _evened(small: Image) -> Image:
+	var soft: Image = small.duplicate()
+	soft.resize(48, 48, Image.INTERPOLATE_BILINEAR)
+	soft.resize(64, 64, Image.INTERPOLATE_CUBIC)
+	var usual := Color()
+	for c in 3:
+		var high := []
+		for y in range(4, 20):
+			for x in 64:
+				high.append(soft.get_pixel(x, y)[c])
+		high.sort()
+		usual[c] = high[high.size() / 2]
+	var out := Image.create_empty(64, 64, false, Image.FORMAT_RGB8)
+	for y in 64:
+		var near := smoothstep(16.0, 25.0, y)
+		for x in 64:
+			var g := Color()
+			for c in 3:
+				g[c] = lerpf(1.0, minf(1.0, usual[c] / maxf(soft.get_pixel(x, y)[c], 0.001)), near)
+			out.set_pixel(x, y, g)
+	return out
 
 
 func forget_failures() -> void:
@@ -332,6 +368,11 @@ func _one(id: String, shown := true) -> Dictionary:
 		out["sun"] = maxf(day, 0.15)
 		out["low"] = k["low"]
 		out["at"] = k["sun"]
+		if id == NAMED["night"]:
+			out["low"] = k["low_even"]
+			if not k.has("even_tex"):
+				k["even_tex"] = ImageTexture.create_from_image(k["even"])
+			out["even"] = k["even_tex"]
 	return out
 
 
@@ -406,6 +447,8 @@ func apply() -> void:
 	for m in [_sky_mat] + _veil_mats:
 		m.set_shader_parameter("pic_a", a["tex"])
 		m.set_shader_parameter("pic_b", b["tex"])
+		m.set_shader_parameter("even_a", a.get("even"))
+		m.set_shader_parameter("even_b", b.get("even"))
 		m.set_shader_parameter("has_a", a["tex"] != null)
 		m.set_shader_parameter("has_b", b["tex"] != null)
 		m.set_shader_parameter("turns", Vector4(turn[0], turn[1], 0, 0))

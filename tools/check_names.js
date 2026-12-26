@@ -128,9 +128,9 @@ const take = async () => { await settle(); const out = structuredClone(got); for
   await bot.flows.begin({ kind: "attack", refs: { attacker: { key: "e:a", tokenId: "a", enemy: true, name: "Skeleton Minion 1" }, target: { key: "p:p1", userId: "p1", name: "Mike" } }, scene: "hall" });
   let r = await everything();
   check(!/Skeleton Minion/.test(said(r.p1)) && !/Skeleton Minion/.test(said(r.p2)), "hidden: no message to a player holds the name");
-  const kinds = new Set(r.p1.filter((m) => /Unknown creature 1/.test(said(m))).map((m) => m.type));
-  check(["positions", "attack-result", "hp-changed", "turn-state", "prompt", "body", "error", "roll-log"].every((k) => kinds.has(k)), "... each says \"Unknown creature 1\" instead: " + [...kinds].join(", "));
-  check(/"name":"Unknown creature 2"/.test(said(r.p1.find((m) => m.type === "turn-state"))), "... and others have other numbers");
+  const kinds = new Set(r.p1.filter((m) => /Unknown Creature/.test(said(m))).map((m) => m.type));
+  check(["positions", "attack-result", "hp-changed", "turn-state", "prompt", "body", "error", "roll-log"].every((k) => kinds.has(k)), "... each says \"Unknown Creature\" instead: " + [...kinds].join(", "));
+  check(!/Unknown Creature \d/.test(said(r.p1)), "... without a number");
   check(r.p1.find((m) => m.type === "graves").list[0].how === "an unknown creature", "... on a gravestone too");
   const hpOf = (list) => said(list.filter((m) => m.type !== "attack-result" || m.target.id)).match(/"(hp|maxHp|hpBefore)":/g);
   check(!hpOf(r.p1.filter((m) => m.type !== "joined")), "no message to a player holds a creature's hit points");
@@ -138,22 +138,22 @@ const take = async () => { await settle(); const out = structuredClone(got); for
   check(!/now \d/.test(said(r.p1)) && !/now \d/.test(said(r.gm)), "... nor does an old line of the dice log");
   check(/Skeleton Minion 1/.test(said(r.gm)) && !/Unknown/.test(said(r.gm)) && hpOf(r.gm), "the GM gets names and hit points");
   check(["gm", "p1"].every((u) => r[u].filter((m) => m.type === "positions").every((m) => m.to === u || !m.not?.includes(u))) && r.gm.filter((m) => m.type === "hp-changed").length === 1, "everybody gets each message once");
-  step("hidden", r, { a: "", b: "", c: "" }, ["Unknown creature 1"], "Skeleton Minion", "Unknown creature 1");
+  step("hidden", r, { a: "", b: "", c: "" }, ["Unknown Creature"], "Skeleton Minion", "Unknown Creature");
 
   // The GM's switches, one after the other.
   const flip = async (order) => { await bot.handle("gm", order); await settle(); return everything(); };
   r = await flip(press.one[0]);
   check(tokens[0].displayName === 30 && tokens[1].displayName === 20, "one shown: Foundry says the same");
-  check(/Skeleton Minion 1/.test(said(r.p1)) && !/Skeleton Minion [23]/.test(said(r.p1)) && !/Unknown creature 1/.test(said(r.p1)), "... players read it everywhere, and only that one");
+  check(/Skeleton Minion 1/.test(said(r.p1)) && !/Skeleton Minion [23]/.test(said(r.p1)), "... players read it everywhere, and only that one");
   check(r.p1.some((m) => m.type === "roll-log" && !m.start && /Skeleton Minion 1/.test(said(m))), "... also in lines of the dice log from before");
   check(r.p1.some((m) => m.type === "waiting") && r.p1.some((m) => m.type === "prompt" && m.id === 1 && /Skeleton Minion 1/.test(m.text)), "... and in the question that is open");
   check(!hpOf(r.p1), "... still without hit points");
-  step("one shown", r, { a: "Skeleton Minion 1", b: "", c: "" }, ["Skeleton Minion 1"], "Unknown creature 1");
+  step("one shown", r, { a: "Skeleton Minion 1", b: "", c: "" }, ["Skeleton Minion 1"], "Skeleton Minion 2");
   r = await flip(press.group[0]);
   step("group shown", r, { a: "Skeleton Minion 1", b: "Skeleton Minion 2", c: "Skeleton Minion 3" }, ["Skeleton Minion 1"], "Unknown");
   r = await flip(press.none[0]);
   check(!/Skeleton Minion/.test(said(r.p1)), "all hidden again");
-  step("all hidden", r, { a: "", b: "", c: "" }, ["Unknown creature 1"], "Skeleton Minion");
+  step("all hidden", r, { a: "", b: "", c: "" }, ["Unknown Creature"], "Skeleton Minion");
   r = await flip(press.all[0]);
   check(!/Unknown/.test(said(r.p1)), "all shown");
   step("all shown", r, { a: "Skeleton Minion 1", b: "Skeleton Minion 2", c: "Skeleton Minion 3" }, ["Skeleton Minion 1"], "Unknown");
@@ -162,7 +162,7 @@ const take = async () => { await settle(); const out = structuredClone(got); for
   // Changed in Foundry; a restart; placed now; removed.
   tokens[1].displayName = 0;
   r = await everything();
-  check(/Unknown creature 2/.test(said(r.p1.filter((m) => m.type === "positions"))), "hidden by hand in Foundry: hidden in the game");
+  check(/Unknown Creature/.test(said(r.p1.filter((m) => m.type === "positions"))), "hidden by hand in Foundry: hidden in the game");
   await F.startNames({ sceneId: "s" });
   check(tokens.map((t) => t.displayName).join() === "30,0,30", "a restart leaves the choice as it is");
   await F.enemyPlace({ sceneId: "s", types: { "skeleton-minion": {} }, list: [{ type: "skeleton-minion", scene: "hall", x: 3, z: 0, rot: 0 }] });
@@ -186,7 +186,7 @@ const take = async () => { await settle(); const out = structuredClone(got); for
   check(!/Skeleton Minion/.test(said(r.gm)) && !hpOf(r.gm) && /Skeleton Minion 1/.test(said(r.gm2)), "a GM who plays Mike gets what Mike's player gets, another GM everything");
   world.possessed.set("gm", { enemy: true, tokenId: "a" });
   r = await everything();
-  check(/Skeleton Minion 1/.test(said(r.gm)) && /Unknown creature 2/.test(said(r.gm)), "a GM who plays a creature knows that one");
+  check(/Skeleton Minion 1/.test(said(r.gm)) && /Unknown Creature/.test(said(r.gm)), "a GM who plays a creature knows that one");
   world.possessed.delete("gm");
   world.parties.set("p2", [{ enemy: true, tokenId: "a" }]);
   r = await everything();
@@ -195,7 +195,7 @@ const take = async () => { await settle(); const out = structuredClone(got); for
   // Names inside others, and people.
   const N = require(path.join(root, "rules-bot/names.js"))(() => ["Rat"]);
   N.learn([{ id: "x", name: "Goblin 1", bn: "Goblin", nn: 1 }, { id: "y", name: "Goblin 12", bn: "Goblin", nn: 2, ns: 1 }, { id: "z", name: "Rat", bn: "Rat", nn: 3 }], "hall");
-  check(N.view({ type: "error", message: "Goblin 1, Goblin 12, Goblins and Rat" }, new Set()).message === "Unknown creature 1, Goblin 12, Goblins and Rat", "only whole names, and never a player's");
+  check(N.view({ type: "error", message: "Goblin 1, Goblin 12, Goblins and Rat" }, new Set()).message === "Unknown Creature, Goblin 12, Goblins and Rat", "only whole names, and never a player's");
 
   fs.writeFileSync(file, JSON.stringify(screens));
   game("screens", file);

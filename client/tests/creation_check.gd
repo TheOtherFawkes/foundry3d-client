@@ -157,7 +157,8 @@ func _event(at: Vector2, on, down: bool, o: Dictionary) -> void:
 
 # With the mouse, so it also has to be on the screen with nothing over it.
 func _press(label: String) -> String:
-	for b in m.find_children("*", "BaseButton", true, false):
+	var all: Array = m.find_children("*", "BaseButton", true, false)
+	for b in all.filter(func(x): return x.get_viewport() != get_viewport()) + all.filter(func(x): return x.get_viewport() == get_viewport()):  # (a dialog's first)
 		if not (b is Button and b.text == label and b.is_visible_in_tree()):
 			continue
 		if b.disabled:
@@ -169,6 +170,8 @@ func _press(label: String) -> String:
 				await _wait(3)
 			s = s.get_parent()
 		var at: Vector2 = b.get_global_transform_with_canvas() * (b.size / 2.0)
+		if b.get_viewport() is Window and b.get_viewport() != get_viewport():
+			at += Vector2(b.get_viewport().position)
 		if not get_viewport().get_visible_rect().has_point(at):
 			return "it is off the screen"
 		var hit := [false]

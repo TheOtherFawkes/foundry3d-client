@@ -117,6 +117,7 @@ var look_camera: LookCamera    # circles whoever is being dressed
 var preview_pending = null     # the newest look to show (applied a few times a second)
 var preview_timer := 0.0
 var look_saving := false
+var look_next := Callable()       # what comes once the look is saved (another tab)
 var look_drafts := {}              # changes on the Look tab that wait to be saved: _whose() -> {look, touched, seat}
 var my_char := ""                  # the Foundry actor (or placed creature) we are in
 var my_body: Avatar            # our own body in first person: no head, no shadow (avatar.gd view_mode 1)
@@ -487,10 +488,8 @@ func _ready() -> void:
 		if id != LookEditor.CharacterTabs.LOOK:
 			_look_to_sheet(id))
 	look_editor.character_tabs.closed.connect(func():
-		if look_editor.own:
-			_leave_look()
-		else:
-			look_editor.cancelled.emit())
+		_ask_leave_look())
+	look_editor.leave = _ask_leave_look
 	look_camera = LookCamera.new()
 	look_camera.main = self
 	look_editor.add_child(look_camera)
@@ -516,6 +515,7 @@ func _ready() -> void:
 		Avatar.ObjectFigure.remember(look_editor.without_kind(l))
 		if possessing:
 			look_saving = false
+			roll_label.text = "Look saved: everyone sees it now."
 			call_deferred("_close_look_editor")  # Play as: no answer comes to us; the character changes for everyone
 		var model := _model_file(l)
 		if model == "":
@@ -2354,6 +2354,7 @@ func _on_module_message(msg: Dictionary) -> void:
 					char_creator.on_error(text)
 				if look_saving:
 					look_saving = false
+					look_next = Callable()
 					look_editor.set_status(text)
 			elif making:
 				char_creator.on_error(text)
@@ -3704,7 +3705,7 @@ func _update_enemies(list: Array, all := true) -> void:
 				en_node.position = Vector3(target.x, view.floor_under(Vector2(target.x, target.z), elev), target.z)
 		en["elev"] = elev
 		en["name"] = str(e.get("name", ""))
-		en["unknown"] = bool(e.get("u", false))  # its name is hidden from us: this is "Unknown creature 2"
+		en["unknown"] = bool(e.get("u", false))  # its name is hidden from us: this is "Unknown Creature"
 		en["shown"] = bool(e.get("ns", false))   # GM: players see its name
 		en["attitude"] = int(e.get("dp", -1))    # GM: 1 friendly, 0 neutral, -1 enemy
 		var path: Array = en.get("path", [])
@@ -4006,7 +4007,8 @@ func _label_enemy(en: Dictionary) -> void:
 	# Our target stands out by its label.
 	var key = enemies.find_key(en)
 	var mine: bool = _playing() and key != null and my_targets.has("e:" + str(key))
-	var said := "" if bool(en.get("unknown", false)) or _names_off() else str(en["name"])
+	# The dead have none, but for the one we aim at.
+	var said := "" if bool(en.get("unknown", false)) or _names_off() or (en["dead"] and not mine) else str(en["name"])
 	label.text = "> %s <" % said if mine else said
 	label.modulate = Color(0.6, 0.6, 0.6) if en["dead"] else Color(1, 0.9, 0.2) if mine else Color(1, 0.75, 0.7)
 	(en["node"] as Avatar).show_effects([] if en["dead"] else en.get("effects", []))
@@ -4016,7 +4018,7 @@ func _label_enemy(en: Dictionary) -> void:
 func _label_player(id: String) -> void:
 	var label: Label3D = others[id]["node"].label
 	var mine := _playing() and my_targets.has("p:" + id)
-	label.text = "" if _names_off() else ("> %s <" if mine else "%s") % str(others[id]["name"]) + ("\n(disconnected)" if bool(others[id].get("away", false)) else "") \
+	label.text = "" if _names_off() or (str(others[id].get("down", "")) == "dead" and not mine) else ("> %s <" if mine else "%s") % str(others[id]["name"]) + ("\n(disconnected)" if bool(others[id].get("away", false)) else "") \
 			+ ("\n(dead)" if str(others[id].get("down", "")) == "dead" else "\n(down)" if str(others[id].get("down", "")) != "" else "")
 	label.modulate = Color(0.3, 0.9, 1.0) if mine else Color.WHITE
 	(others[id]["node"] as Avatar).show_effects(others[id].get("effects", []))
@@ -4045,7 +4047,9 @@ func _move_enemy(en: Dictionary, delta: float) -> void:
 		var step := minf(dist, (float(en.get("speed", ENEMY_SPEED)) if not path.is_empty() else ENEMY_SPEED) * delta)
 		node.position += offset / dist * step
 		speed = step / maxf(delta, 0.0001)
-		node.rotation.y = lerp_angle(node.rotation.y, atan2(-offset.x, -offset.z), clampf(delta * 10.0, 0.0, 1.0))
+		# (A last little bit is no walk: it doesn't turn that way first.)
+		var face := atan2(-offset.x, -offset.z) if dist > 0.15 or not path.is_empty() else float(en["rot"])
+		node.rotation.y = lerp_angle(node.rotation.y, face, clampf(delta * 10.0, 0.0, 1.0))
 	else:
 		node.position = to if dist <= 0.01 or en["dead"] else node.position
 		node.rotation.y = lerp_angle(node.rotation.y, float(en["rot"]), clampf(delta * 8.0, 0.0, 1.0))
@@ -4228,7 +4232,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if look_editor.is_open():
 		if event.is_action_pressed("look") or event.is_action_pressed("cancel"):
-			_leave_look()
+			_ask_leave_look()
 			get_viewport().set_input_as_handled()
 		elif event.is_action_pressed("sheet"):
 			_look_to_sheet(sheet.tab)
@@ -4829,6 +4833,8 @@ func _on_attack_result(msg: Dictionary) -> void:
 	var damage := int(msg.get("damage", 0))
 	var ranged := bool(msg.get("ranged", false))
 	var swing := "1H_Ranged_Shoot" if ranged else "1H_Melee_Attack_Chop"
+	if str(msg.get("act", "")) != "":
+		swing = str(msg["act"])  # it bites, say (whole_moves.gd MOVES)
 	var outcome := str(msg.get("outcome", "Hit" if hit else "Miss"))  # the game system's own words
 	var numbers := ""  # a hidden roll comes without them
 	if msg.get("total") != null and msg.get("dr") != null:
@@ -5018,7 +5024,7 @@ func _open_look_editor() -> void:
 	_update_preview(0.0)
 
 
-# Away from the Look tab without Save or Cancel: what was changed waits there.
+# Something else closes the Look tab (another character is played): what was changed waits there.
 func _leave_look() -> void:
 	if not look_saving:
 		var look_draft: Dictionary = look_editor.draft()
@@ -5032,8 +5038,32 @@ func _leave_look() -> void:
 	_close_look_editor()
 
 
+# The player or GM closes the editor: what isn't saved is saved or lost, as they say. then: what comes after.
+func _ask_leave_look(then := Callable()) -> void:
+	if look_saving:
+		return  # (it closes when it is saved)
+	var go := func(yes: bool):
+		if not look_editor.is_open():
+			return
+		if yes:
+			look_next = then
+			if not look_editor.save():
+				look_next = Callable()
+		else:
+			look_editor.cancelled.emit()
+			if then.is_valid():
+				then.call()
+	if look_editor.draft().is_empty() and riding.trial == null:
+		go.call(false)
+	else:
+		look_editor.ask(go)
+
+
 func _look_to_sheet(id: String) -> void:
-	_leave_look()
+	_ask_leave_look(_show_sheet.bind(id))
+
+
+func _show_sheet(id: String) -> void:
 	sheet.show_tab(id)
 	if not sheet.is_open():
 		sheet.toggle()
@@ -5044,6 +5074,9 @@ func _close_look_editor() -> void:
 	look_editor.close()
 	riding.trial = null
 	look_saving = false
+	if look_next.is_valid():
+		look_next.call_deferred()
+		look_next = Callable()
 	if look_then.is_valid():
 		look_then = Callable()
 		dm.looks_window.back()
@@ -5506,7 +5539,7 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if not npc_edit.is_empty() and event.is_action_pressed("cancel"):
-		_close_npc_edit()  # the GM was dressing an NPC: Esc closes without saving
+		_ask_leave_look()  # the GM was dressing an NPC
 		get_viewport().set_input_as_handled()
 		return
 	if not joined or not _playing() or look_editor.is_open() or not event.is_action_pressed("free_mouse"):

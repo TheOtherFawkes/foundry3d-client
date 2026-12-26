@@ -1273,6 +1273,24 @@ func _picked_door() -> int:
 
 
 # Shows what can be done with what is picked, and nothing else (every frame).
+func _show_light() -> void:
+	if light_label == null or not light_label.get_parent().is_visible_in_tree():
+		return
+	var count := [0, 0, 0]
+	for id in selection:
+		if enemies.has(id):
+			count[view.fx.light_at(enemies[id]["node"].position)] += 1
+	for id in picked_players:
+		if others.has(id):
+			count[view.fx.light_at(others[id]["node"].position)] += 1
+	var said := []
+	for i in [2, 1, 0]:
+		if count[i] > 0:
+			said.append(("%d " % count[i] if count[0] + count[1] + count[2] > 1 else "") + ["darkness", "low light", "fully lit"][i])
+	light_label.text = "Light: " + ", ".join(said)
+	light_label.visible = not said.is_empty()
+
+
 func _show_selection_parts() -> void:
 	var things: Array = builder.sel if edit_mode else []
 	var ids := selection.filter(func(i): return enemies.has(i))
@@ -1316,6 +1334,7 @@ func _show_selection_parts() -> void:
 		sel_label.text = "Stats and abilities of %s, %d/%d HP%s:" % [en["name"], int(en["hp"]), int(en["max_hp"]), " (dead)" if en["dead"] else ""]
 	effects_label.text = _status_text(ids, folk)
 	effects_label.visible = effects_label.text != ""
+	_show_light()
 	var alive: bool = ids.any(func(i): return not enemies[i]["dead"])
 	attack_button.disabled = not alive
 	for b in roll_buttons:
@@ -1567,8 +1586,11 @@ func _inspect_object_set(id: int, key: String, v) -> void:
 				if absf(v.x - rad_to_deg(float(o.get("rx", 0.0)))) < 0.02 and absf(v.z - rad_to_deg(float(o.get("rz", 0.0)))) < 0.02:
 					view.footing.keep(id, func(): view.turn_prop(id, deg_to_rad(v.y)))
 				else:
+					var stood: bool = view.footing.rests(id)
 					view.turn_prop(id, deg_to_rad(v.y))
 					view.set_prop_tilt(id, wrapf(deg_to_rad(v.x), -PI, PI), wrapf(deg_to_rad(v.z), -PI, PI))
+					if stood:
+						view.footing.turned(id)
 			"size":
 				view.footing.keep(id, func(): view.size_prop(id, v))
 			"v":
@@ -4438,6 +4460,10 @@ func _process(delta: float) -> void:
 	if not active:
 		return
 	_inspect_refresh()
+	_light_wait -= delta
+	if _light_wait <= 0.0:
+		_light_wait = 0.25  # lights and creatures move
+		_show_light()
 	if show_pending != "":
 		show_wait -= delta
 		if show_wait <= 0.0:
@@ -4925,6 +4951,10 @@ func _build_creature_box(box: VBoxContainer) -> void:
 	creature_buttons["status"].tooltip_text = "Puts Foundry's status effects, such as stunned or poisoned, on the picked creatures and characters, and takes them off."
 	effects_label = _label(creature_play, "")
 	effects_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	light_label = _label(creature_play, "")
+	light_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	light_label.mouse_filter = Control.MOUSE_FILTER_STOP
+	light_label.tooltip_text = "Fully lit = within the bright range of a light, low light = within its dim range, darkness = neither. Walls, shut doors and floors stop light.\nThe scene's Base light counts too: above 10 % it is low light everywhere, above 50 % fully lit. Without Lighting everything is fully lit."
 	behave = Behave.new()
 	creature_play.add_child(behave)
 	behave.setup(self)
@@ -4955,7 +4985,7 @@ func _build_creature_box(box: VBoxContainer) -> void:
 	name_check = CheckBox.new()
 	name_check.text = "Name shown to players"
 	name_check.focus_mode = Control.FOCUS_NONE
-	name_check.tooltip_text = "Off: players see no name above the picked creatures, and read \"Unknown creature\" with a number wherever one is needed. Every new creature starts like that.\nIt is Foundry's own Display Name of the token. All at once: World."
+	name_check.tooltip_text = "Off: players see no name above the picked creatures, and read \"Unknown Creature\" wherever one is needed. Every new creature starts like that.\nIt is Foundry's own Display Name of the token. All at once: World."
 	name_check.toggled.connect(func(on: bool):
 		for id in selection.filter(func(i): return enemies.has(i)):
 			enemies[id]["shown"] = on  # until the rules bot says so too
@@ -5172,6 +5202,8 @@ var splash: DmSplash           # "Log-in picture..."
 var status_window: StatusWindow # "Status effects..."
 var turn_rules: TurnRules       # "Turn rules..."
 var effects_label: Label
+var light_label: Label         # how well lit the picked ones are, by the rules (scene_fx.gd light_at)
+var _light_wait := 0.0
 var clean_up: CleanUp          # "Clean up..."
 var fill: DmFill               # "Fill the scene...", and "Shop..." of a creature
 var give_menu: MenuButton

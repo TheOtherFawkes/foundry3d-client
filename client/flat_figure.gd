@@ -176,11 +176,11 @@ func _face(cam: Camera3D) -> void:
 	var view := cam.global_basis.get_euler()
 	# Square to the view, as in Doom. From the side it stands upright; from above it leans
 	# back, else the GM would only see its upper edge.
-	var above := smoothstep(TILT_FROM, TILT_FULL, atan2(to.y - tall * lerpf(1.0, 0.3, lying), maxf(flat, 0.001)))
+	var above := smoothstep(TILT_FROM, TILT_FULL, atan2(to.y - tall, maxf(flat, 0.001)))
 	var q := Quaternion.from_euler(Vector3(minf(view.x, 0.0) * above, view.y, 0))
-	if lying > 0.0:
+	if lying > 0.0:  # flat on the ground, from wherever it is seen
 		# A body on the ground stays put when the view above it turns.
-		q = q.slerp(Quaternion.from_euler(Vector3(-PI / 2.0, global_basis.get_euler().y + PI, 0)), above * lying)
+		q = q.slerp(Quaternion.from_euler(Vector3(-PI / 2.0, global_basis.get_euler().y + PI, 0)), lying)
 	var roll := lying * PI / 2.0
 	var at := global_position
 	var k: float = size.y / MODEL_SCALE

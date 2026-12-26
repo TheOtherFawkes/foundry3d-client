@@ -138,7 +138,7 @@ async function rules() {
   const ring = Object.assign(new Doc({ id: "ring", name: "Ring of flying", img: "icons/svg/fly.svg" }), { statuses: new Set(["fly"]), parent: {} });
   gret.given.push(ring); // (it comes from an item)
   await until(() => p1.see("m.hud.effect_list.size() == 2"), "effects made in Foundry show too");
-  check((await p1.see("m.hud.effect_list[0][\"name\"]")) === "Cursed by Unknown creature 1", "... a hidden creature's name stays hidden in them: " + (await p1.see("m.hud.effect_list[0][\"name\"]")));
+  check((await p1.see("m.hud.effect_list[0][\"name\"]")) === "Cursed by Unknown Creature", "... a hidden creature's name stays hidden in them: " + (await p1.see("m.hud.effect_list[0][\"name\"]")));
   check(!JSON.stringify(relayedTo("p1", "positions")).includes("Goblin 1"), "... in all that is sent to players");
   check((await p1.see("m.hud.effects.get_child(0).get_child(1).get_child(0).text")).endsWith("(3 Rounds)"), "... how long it lasts is there");
   await p1.shot("own");

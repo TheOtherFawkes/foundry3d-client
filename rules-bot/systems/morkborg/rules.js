@@ -67,16 +67,18 @@ module.exports = (data) => {
   const plainText = (html) => String(html || "").replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
   // The same for players, without what only the GM may read.
   const openText = (html) => plainText(String(html || "").replace(/<section[^>]*class="(?![^"]*\brevealed\b)[^"]*\bsecret\b[^"]*"[^>]*>[\s\S]*?<\/section>/gi, " "));
+  // A creature's own armor and attack: the system keeps each as { name: "Bite d6" }; older actors have the text alone.
+  const ownText = (actor, key) => { const v = actor.system?.[key]; return plainText(v && typeof v === "object" ? v.name : v); };
   // A creature's attack is free text such as "Bite d6 or claws d4": each part with its own die is an attack.
   function creatureAttacks(actor) {
-    const text = plainText(actor.system?.attack);
+    const text = ownText(actor, "attack");
     const parts = text.split(/\s+or\s+|[,;/]/i).map((p) => p.trim()).filter((p) => DICE.test(p));
     return parts.length > 1 ? parts : [text];
   }
 
   // [[id, name]]: its attacks from that text, which may be empty when it has a weapon.
   const ownAttacks = (actor) => creatureAttacks(actor).map((text, i) => ["#" + i, text || t("MB.Attack")])
-    .filter(([, name], i) => i || plainText(actor.system?.attack) || !actor.items.contents.some((o) => o.type === "weapon"));
+    .filter(([, name], i) => i || ownText(actor, "attack") || !actor.items.contents.some((o) => o.type === "weapon"));
   // (Of two weapons the one in the right hand.)
   const heldBy = (actor, type) => {
     const all = actor.items.contents.filter((i) => i.type === type && i.system?.equipped);
@@ -89,8 +91,8 @@ module.exports = (data) => {
     const own = !itemId || itemId[0] === "#";
     if (own && !isCharacter(actor)) {
       const text = creatureAttacks(actor)[Number(String(itemId || "#0").slice(1))] ?? "";
-      const words = data.ranges?.rangedCreatureWords || [];
-      return { id: "", name: text, ranged: text.toLowerCase().split(/[^\p{L}]+/u).some((w) => words.includes(w)), critOn: 20, fumbleOn: 1,
+      const has = (words) => text.toLowerCase().split(/[^\p{L}]+/u).some((w) => (words || []).includes(w));
+      return { id: "", name: text, ranged: has(data.ranges?.rangedCreatureWords), ...(has(data.rules.biteWords) ? { act: "bite" } : {}), critOn: 20, fumbleOn: 1,
         die: DICE.exec(text)?.[0].replace(/\s/g, "") || data.rules.creatureAttackDie };
     }
     const item = own ? null : actor.items.get(itemId);
@@ -487,7 +489,7 @@ module.exports = (data) => {
       const { s, target } = x;
       if (!isCharacter(target)) {
         // The armor it wears, else its own: free text such as "-d2", only its die. A shield counts with both.
-        const worn = armorOf(target), own = /\d*d\d+/i.exec(String(target.system?.armor || ""))?.[0] || "";
+        const worn = armorOf(target), own = /\d*d\d+/i.exec(ownText(target, "armor"))?.[0] || "";
         const die = target.equippedArmor?.() ? worn.die : target.equippedShield?.() ? (own || "0") + "+1" : own;
         if (die) {
           const roll = await evaluate(die);
@@ -819,7 +821,7 @@ module.exports = (data) => {
     const light = s.light.attack || s.light.enemyAttack || null;
     await tell(`<b>${esc(x.names.attacker)}</b> attacks <b>${esc(x.names.target)}</b>${s.w.name ? ` (${esc(s.w.name)})` : ""}. ` +
       (isCharacter(target) ? `${esc(x.names.target)}: ${hp} HP left${dead ? " (dead)" : ""}.` : `${esc(x.names.target)}: ${r.damage > 0 ? `-${r.damage} HP` : "unhurt"}${dead ? " (dead)" : ""}.`), light, attacker);
-    out.result = { weapon: s.w.name, ranged: s.w.ranged, hand: s.w.hand || "", ...(s.area ? { area: true } : {}), ...r, hpBefore: before.value, hp, maxHp: before.max, dead };
+    out.result = { weapon: s.w.name, ranged: s.w.ranged, ...(s.w.act ? { act: s.w.act } : {}), hand: s.w.hand || "", ...(s.area ? { area: true } : {}), ...r, hpBefore: before.value, hp, maxHp: before.max, dead };
     if (r.damage > 0 && isCharacter(target) && before.value > 0 && hp === 0) out.next.push({ state: { kind: "broken", at: "brokenAsk", easier: {} } });
     return "end";
   }
@@ -1084,7 +1086,7 @@ module.exports = (data) => {
     about({ actor }) {
       const sys = actor.system || {};
       const held = actor.items.contents.filter((i) => i.system?.equipped).map((i) => i.name).join(", ");
-      return [["Armour", sys.armor], ["Attack", sys.attack], ["Holds and wears", held], ["Morale", sys.morale ?? "?"], ["Special", plainText(sys.special).slice(0, 400)]]
+      return [["Armour", ownText(actor, "armor")], ["Attack", ownText(actor, "attack")], ["Holds and wears", held], ["Morale", sys.morale ?? "?"], ["Special", plainText(sys.special).slice(0, 400)]]
         .filter(([, v]) => String(v || "") !== "" || v === 0).map(([k, v]) => `${k}: ${v}`);
     },
 
@@ -1226,8 +1228,10 @@ module.exports = (data) => {
       add("hp.value", "Hit points", { kind: "number" });
       add("hp.max", "Most hit points", { kind: "number" });
       if (doc.type === "creature") {
-        add("armor", "Own armor", { hint: "The die it takes off the damage, such as -d2. Armor from its items that it wears counts instead of this." });
-        add("attack", "Own attack", { hint: "Name and die, such as: Bite d6 or claws d4 (two attacks). A weapon from its items that it holds goes first." });
+        // Where the system keeps them: older actors have the text alone (ownText).
+        const at = (key) => (typeof doc.system?.[key] === "string" && doc.system[key] ? key : key + ".name");
+        add(at("armor"), "Own armor", { hint: "The die it takes off the damage, such as -d2. Armor from its items that it wears counts instead of this." });
+        add(at("attack"), "Own attack", { hint: "Name and die, such as: Bite d6 or claws d4 (two attacks). A weapon from its items that it holds goes first." });
         add("special", t("MB.CreatureSpecial"), { kind: "html", hint: "What else it can do. Dice in this text can be rolled when it is used." });
       }
       if (["creature", "follower"].includes(doc.type)) add("morale", t("MB.Morale"), { kind: "number", hint: "A morale check over this number on 2d6 and it flees or gives up. 0 = never." });
@@ -1409,7 +1413,7 @@ module.exports = (data) => {
         return m ? ((Number(m[1]) || 1) * (Number(m[2]) + 1)) / 2 + (m[3] === "-" ? -1 : 1) * (Number(m[4]) || 0) : 0;
       };
       const w = weaponOf(actor, (isCharacter(actor) && heldBy(actor, "weapon")?.id) || "");
-      const armor = armorOf(actor).die || (isCharacter(actor) ? "" : plainText(actor.system?.armor));
+      const armor = armorOf(actor).die || (isCharacter(actor) ? "" : ownText(actor, "armor"));
       return hpOf(actor).max * how.hp + mean(w.die) * how.damage + mean(armor) * how.armor;
     },
     // What the GM can switch in Settings > Gameplay (README, "Settings of the game system"). set: { id: on }, null = as usual.

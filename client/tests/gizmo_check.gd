@@ -56,6 +56,7 @@ func _ready() -> void:
 	await _squares()
 	await _turning()
 	await _several()
+	await _on_its_side()
 	_is("undo gave back everything, to the last number", JSON.stringify(v.to_data()) == start)
 	print("All good." if bad == 0 else "%d WRONG" % bad)
 	get_tree().quit(mini(bad, 1))
@@ -235,7 +236,8 @@ func _turning() -> void:
 			_is("%s turns it (%.0f°)" % [name, rad_to_deg(turn.get_angle())], turn.get_angle() > 0.2)
 			_is("%s: about that line only" % name, absf(turn.get_axis().dot(axis)) > 0.999)
 			await _wait(2)
-			_is("%s: around its middle" % name, g.transform.origin.distance_to(mid) < 0.02)
+			var gone: Vector3 = g.transform.origin - mid
+			_is("%s: around its middle" % name, Vector2(gone.x, gone.z).length() < 0.02 and (id == table or absf(gone.y) < 0.02))  # (what stood on the ground comes to lie on it)
 			await dm.undo_step(false)
 	await _look([chair], true, 0.9)
 	_is("own axes are the object's", g.transform.basis.y.normalized().dot(_node(chair).global_basis.y.normalized()) > 0.999)
@@ -261,6 +263,55 @@ func _several() -> void:
 	await _wait(2)
 	_is("the gizmo goes along", Vector2(g.transform.origin.x - mid.x, g.transform.origin.z - mid.z).distance_to(Vector2(by.x, by.z)) < 0.05)
 	await dm.undo_step(false)
+
+
+# An animal put on its side: it lies on the ground, goes along it over a hill, and its arrows work.
+func _on_its_side() -> void:
+	v.terrain.brush(Vector2(30, 0), 8.0, 2.5)
+	v.rebuild_terrain()
+	dm.undo_commit()
+	var kinds: Array = Models.list().map(func(x): return str(x["kind"])).filter(func(k): return k.to_lower().contains("cow") or k.to_lower().contains("horse"))
+	var cow: int = v.add_prop(kinds[0] if not kinds.is_empty() else "chair", 18, 0, 0.7, 1.0)
+	v.footing.put(cow)
+	print("(on its side: %s)" % v.props[cow]["kind"])
+	dm._inspect_object_set(cow, "rot", Vector3(0, 40, 90))
+	_is("tipped over, it lies on the ground (%.2f)" % _gap(cow), absf(_gap(cow)) < 0.03)
+	var turned: Vector3 = _node(cow).rotation
+	# Along the ground by hand, up the hill and down again.
+	for x in [22.0, 26.0, 30.0, 38.0]:
+		dm.builder.sel = [{"t": "prop", "i": cow}]
+		dm.builder._take_snapshot(dm.builder.sel)
+		dm.builder._move_by(Vector2(x - float(v.props[cow]["x"]), 0), 0.0, Vector2.ZERO)
+		_is("moved to %d it still lies on the ground (%.2f, ground %.2f)" % [x, _gap(cow), v.terrain.height_at(x, 0)], absf(_gap(cow)) < 0.03 and _node(cow).rotation.is_equal_approx(turned))
+	# With the gizmo's arrows.
+	for own in [false, true]:
+		for i in 3:
+			await _look([cow], own, 0.8)
+			var axis: Vector3 = g.transform.basis[i].normalized()
+			var at := _arrow(i)
+			var from := _node(cow).global_position
+			var way: Vector2 = (at - dm.camera.unproject_position(g.transform.origin)).normalized()
+			await _move(at)
+			await _button(true, at)
+			for k in range(1, 9):
+				await _move(at + way * k * 8)
+			await _button(false, at)
+			var by := _node(cow).global_position - from
+			var name := "%s axes, arrow %d" % ["own" if own else "world", i]
+			if absf(axis.y) > 0.9:
+				_is("%s lifts it (%.2f)" % [name, by.y], by.y * axis.y > 0.15 and Vector2(by.x, by.z).length() < 0.05)
+			else:
+				_is("%s moves it along the ground (%.2f)" % [name, Vector2(by.x, by.z).length()], Vector2(by.x, by.z).length() > 0.15 and absf(_gap(cow)) < 0.03)
+			_is("... as it lay", _node(cow).global_basis.orthonormalized().get_rotation_quaternion().angle_to(Quaternion.from_euler(turned)) < 0.01)
+			await dm.undo_step(false)
+	v.remove_prop(cow)
+	v.terrain.clear()
+	v.rebuild_terrain()
+
+
+# How far the lowest point of its box is above the ground under it.
+func _gap(id: int) -> float:
+	return float(v.props[id]["h"]) + v.footing._lowest(v.props[id]) - v.footing._ground_of(v.props[id])
 
 
 func _shots(folder: String) -> void:

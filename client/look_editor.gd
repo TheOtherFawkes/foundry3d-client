@@ -27,7 +27,7 @@ const SQUARE := preload("res://models.gd").SQUARE
 signal changed(look: Dictionary)   # live preview
 signal saved(look: Dictionary)
 signal saved_default(look: Dictionary, placed: bool)  # the same for new creatures of its kind; placed: also for those already there
-signal cancelled
+signal cancelled                     # closed without saving
 signal reset_view
 signal seat_changed(at: Array)      # how they sit on what they ride (riding.gd own_seat), while trying it out
 signal eye_picked(key: String, y)   # an eye height was clicked (null = automatic again): saved at once, for the model
@@ -79,6 +79,9 @@ var _own_head := ""                # the head to go back to from the one made in
 var tabs: TabContainer
 var face_view := false             # the Face tab is open: look_camera.gd moves closer
 var saved_look := {}               # the look as opened (Reset goes back to its body sliders)
+var leave := Callable()        # set by main.gd: (then) closes this, asks first if something isn't saved
+var _ask: ConfirmationDialog
+var _answer := Callable()
 var touched := {}                  # what was changed since: with several creatures picked only that goes to the others (over)
 var default_button: Button         # only for creatures
 var placed_check: CheckBox
@@ -240,14 +243,12 @@ func _ready() -> void:
 	box.add_child(row)
 	random_button = _button(row, "Random", _randomize)
 	random_button.tooltip_text = "Any mix of parts, colours and sizes."
-	_button(row, "Save", func():
-		if _ready_to_save():
-			saved.emit(look.duplicate(true))).tooltip_text = "Keeps this look, for everyone."
+	_button(row, "Save", save).tooltip_text = "Keeps this look, for everyone."
 	default_button = _button(row, "Save as default for this kind", func():
 		if _ready_to_save():
 			saved_default.emit(look.duplicate(true), placed_check.button_pressed))
 	default_button.tooltip_text = "Saves it, and every new creature of this kind then looks the same: picture or model, size, height and shape.\nHas the kind several looks (Looks of its kind...), it changes the one this creature has."
-	_button(row, "Cancel", func(): cancelled.emit()).tooltip_text = "Closes this; everything looks as before."
+	_button(row, "Cancel", func(): leave.call(Callable())).tooltip_text = "Closes this without saving. It asks first if something was changed."
 	_button(row, "Reset view", func(): reset_view.emit()).tooltip_text = "The camera back to the front, with the whole character in view."
 	placed_check = CheckBox.new()
 	placed_check.text = "As default: also change the ones already placed"
@@ -259,6 +260,18 @@ func _ready() -> void:
 	status = _label(box, HANDS)
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	status.custom_minimum_size = Vector2(360, 0)
+	_ask = ConfirmationDialog.new()
+	_ask.title = "The look isn't saved"
+	_ask.dialog_autowrap = true
+	_ask.min_size = Vector2i(460, 0)
+	_ask.ok_button_text = "Save"
+	_ask.cancel_button_text = "Keep editing"
+	_ask.add_button("Don't save", true, "lose")
+	_ask.confirmed.connect(func(): _answer.call(true))
+	_ask.custom_action.connect(func(_a):
+		_ask.hide()
+		_answer.call(false))
+	add_child(_ask)
 	eye_picker = EyePicker.new()
 	eye_picker.position = Vector2(480, 12)
 	add_child(eye_picker)
@@ -288,6 +301,21 @@ func _place() -> void:
 # What was changed and not saved yet, to go on with later; {} = nothing.
 func draft() -> Dictionary:
 	return {} if touched.is_empty() and look == saved_look else {"look": look.duplicate(true), "touched": touched.duplicate()}
+
+
+func save() -> bool:
+	if not _ready_to_save():
+		return false
+	saved.emit(look.duplicate(true))
+	return true
+
+
+# Something was changed: keep it? answer(true) = save it, answer(false) = lose it; nothing = go on here.
+func ask(answer: Callable) -> void:
+	_answer = answer
+	_ask.dialog_text = "Save it, and everyone sees the new look. Don't save, and your changes are lost."
+	_ask.theme = panel.theme  # (a window doesn't get it from what it is in)
+	_ask.popup_centered()
 
 
 func go_on(with: Dictionary) -> void:
@@ -336,6 +364,7 @@ func set_lively(on: bool) -> void:
 
 func close() -> void:
 	panel.visible = false
+	_ask.hide()
 	eye_picker.close()
 
 

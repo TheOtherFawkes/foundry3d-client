@@ -724,7 +724,8 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 
 - **This replaces the character sheet's and the player's character editor's window of earlier slices.** Of that proposal the owner approved only this and a way to hide creatures; nothing else in it.
 - One window with tabs: C opens it, V goes straight to Look. Character, Items and Abilities come from the module's rule `sheet` (`summary`, `tabs`, lists of `items`; `rules-bot/systems/README.md`), Story and Look are the game's own. A new kind of thing on a sheet belongs in the module, not in `sheet.gd`.
-- Look is still `look_editor.gd` in a panel of its own (`own`), at the right side of the window's place; what isn't saved waits in `main.gd look_drafts`, one per character (`_whose()`). For creatures it is as before, without the tabs.
+- Look is still `look_editor.gd` in a panel of its own (`own`), at the right side of the window's place. For creatures it is as before, without the tabs.
+- **Leaving Look (owner, 2026-12-26):** whatever leads away from a look that isn't saved asks first: Save, Don't save or Keep editing (`look_editor.gd ask`). Only when something else closes it (the player is put into another character) does it wait in `main.gd look_drafts`, one per character.
 - `sheet.actions` = every button of all tabs, for hotkeys; only the open tab is built.
 - **Story:** `rules-bot/story.js`. Who I am = the system's own field (`story` in `data/system.json`), My notes = actor flag `foundry3d.notes`. Texts carry whose they are (`of`), so they reach the right character also after a switch; what is being typed is never replaced. `base` = the texts the writer knew: if Foundry has another by now, the bot writes nothing (`clash`) and the player picks Keep mine or Take the other. Reset turn leaves the story alone. A player never overwrites a text with secret blocks, and what its links point to is only worked out if that player may see it.
 - Messages: `item-read {itemId}` -> `item-text {itemId, list, first, last}`; `story-get` -> `story {of, who, notes, rich, fixed, list, first, last}`; `story-set {of, field, n, text, base, flat}` -> `story-saved {of, field, n, clash?, error?}`.
@@ -1180,7 +1181,8 @@ Build order (set 2026-12-12; one step per build):
 ### Names and hit points of creatures (owner ask, built 2026-12-23, awaiting the owner's test)
 
 - **Owner's words:** enemy HP being displayed "was explicitly requested against"; a toggle to show or hide names, and names of enemies hidden by default until the GM reveals them. Never put a creature's HP above it, for the GM neither, or in a text players get; the GM has them in Selection.
-- All creatures start hidden, friendly and neutral ones too; players' characters and their bodies keep their names. Shown = Foundry's own token setting `displayName` (hovered by anyone, always for everyone). Token flag `foundry3d.unknown` = its number in "Unknown creature 2"; a token without it was never decided on in the game and gets hidden (`foundry.js startNames`).
+- All creatures start hidden, friendly and neutral ones too; players' characters and their bodies keep their names. Shown = Foundry's own token setting `displayName` (hovered by anyone, always for everyone). Token flag `foundry3d.unknown` = it was decided on; a token without it was never decided on in the game and gets hidden (`foundry.js startNames`).
+- **No number, nothing above the dead (owner, 2026-12-26):** a hidden name is "Unknown Creature", always without a number. Nothing stands above dead creatures or characters; the one a player aims at shows its name, if it was ever shown.
 - `rules-bot/names.js` is the one place: `bot.js send()` passes everything through it, so each player gets their own version, without hidden names and HP. A new message that carries a name, a text or HP of a creature has to be in its TYPES. Whoever plays or owns a creature knows both.
 - Each version names who it is for (`to`, or `not` on one for all others), and the client ignores the rest. Whether Foundry really keeps the others' copies from a modified client is not checked.
 - Messages: GM `enemy-names {ids or none = the whole scene, scene, on}`; `positions` creatures carry `u` (unknown) for players, `ns` (shown) for GMs. After a change everybody gets positions, turn order, log and questions anew.
@@ -1344,3 +1346,12 @@ Build order (set 2026-12-12; one step per build):
 - **Owner's words:** "If players run off in totally random directions during a travel scene, they should all be coralled back to the road when the GM selects, "Head off"."
 - `travel.js gather`: at Set off, whoever isn't with the group on the road is put beside it at once, connected or not, also creatures that follow a player or that one plays. The group is where those on the road are, else where most are. Other creatures stay (friendly ones within 12 squares come along, as before).
 - Check: `node tools/check_travel.js`.
+
+### Bugs file, first round (owner reports, built 2026-12-26, awaiting the owner's test)
+
+- **Creatures' own data:** a system may keep armor and attack as `{name}` or as text; the module's rules read both (`data/creatures.json`). A creature's armor counts and its attack has its own move, such as "bite".
+- **Vehicles** let go of stand still at once, on every screen: the bot takes the place the clients see, never one from further along the way.
+- **Dead flat pictures** lie on the ground and no longer turn to the viewer.
+- **Tipped objects and creatures** (`footing.gd`): what lies on its side rests on the ground with its real lowest side and follows slopes; the gizmo's arrows turn with it.
+- **Night horizon:** sky pictures are evened out around the horizon (`scene_sky.gd _evened`), so no glow of the photographed place is left. Check: `tests/night_check.tscn`.
+- **Light levels** are the rules' own three (`scene_fx.gd light_at`: darkness, low light, fully lit), by each light's bright and dim range. Floors between storeys stop light too. The GM reads them in Selection > Light (Play mode). Check: `tests/light_check.tscn`.

@@ -258,6 +258,7 @@ func _lay_body(delta: float) -> void:
 		top = _headroom(here)
 		var b := Vector3(0, 0, 1).rotated(Vector3.UP, main.token.rotation.y)
 		back = Vector3.ZERO if main.view.blocks_line(here, here + b * (BACK + 0.3)) else b * BACK
+		_keep_inside(here)
 	body.stand_on(main.view.footing)
 	body.set_motion(0.0, false, delta)
 
@@ -279,6 +280,25 @@ func _headroom(p: Vector3) -> float:
 	if v.WALL_HEIGHT > p.y + 0.5 and v.roofs.has(v.floor_key(roundi(p.x), roundi(p.z))):
 		low = minf(low, v.WALL_HEIGHT)
 	return clampf(low - 0.3 - p.y, 0.6, RISE)
+
+
+# The way up ends before the rock of a carved cave and before whatever would stop the camera of the
+# character editor (look_camera.gd).
+func _keep_inside(p: Vector3) -> void:
+	var from := p + Vector3(0, minf(eye, top), 0)
+	var way := p + Vector3(0, top, 0) + back - from
+	var far := way.length()
+	if far < 0.01:
+		return
+	var free: float = main.look_camera.free_way(from, from + way)
+	var rock = main.view.rock
+	if rock.ceiling(Vector2(p.x, p.z), p.y) > -INF:
+		var d := 0.0
+		while d < free and rock.at(from + way * (d / far)) > 0.3:
+			d += 0.05
+		free = minf(free, d)
+	top = from.y - p.y + way.y * free / far
+	back *= free / far
 
 
 # ---------------- The reaper ----------------
@@ -311,12 +331,12 @@ func _watch(delta: float) -> void:
 # Somewhere near the body where it can be seen from here, but isn't right now.
 func _find_spot() -> bool:
 	var v = main.view
-	for i in 24:  # the first ones with room for the scythe
+	for i in 60:  # the first ones with room for the scythe, the last ones for narrow tunnels
 		var q := Vector2.from_angle(randf() * TAU) * randf_range(1.6, 5.5) + Vector2(at.x, at.z)
 		var p := Vector3(q.x, v.ground_at(q, at.y), q.y)
 		if absf(p.y - at.y) > 1.2 or (placed and p.distance_to(reaper.position) < 1.5):
 			continue
-		if not v.can_stand(p, 0.35) or v._wall_gap(p, 0.35) < (1.2 if i < 14 else 0.3) or _on_screen(p) or not _clear(p):
+		if not v.can_stand(p, 0.35) or (i < 24 and v._wall_gap(p, 0.35) < (1.2 if i < 14 else 0.3)) or _on_screen(p) or not _clear(p):
 			continue
 		reaper.position = p + Vector3(0, v.footing.foot(q, p.y), 0)
 		reaper.visible = true

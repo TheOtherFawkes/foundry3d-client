@@ -92,12 +92,14 @@ Moving characters as the GM (Play mode, Select): drag a player's character, a cr
 
 ### Names and hit points of creatures
 
-- Players see nothing above a creature until the GM shows its name. This goes for friendly ones too, for new ones, and for all that were placed before. In texts such as the turn order it is "Unknown creature 2".
+- Players see nothing above a creature until the GM shows its name. This goes for friendly ones too, for new ones, and for all that were placed before. In texts such as the turn order it is "Unknown Creature".
 - One or several: pick them in Play mode, then Selection > **Name shown to players**. All in the scene: World window in Play mode, **Show all names** / **Hide all names**. It can be switched back at any time and stays as set after a restart.
 - It is Foundry's own setting of the token ("Display Name"): "Hovered by Anyone" and "Always for Everyone" show it in the game too.
 - **Names** in the bottom line only switches the names on the GM's own screen. While the GM plays a character, they see what its player sees.
 - Hit points of creatures are never shown above them or told to players. The GM finds them in Selection.
 - Players' characters always show their names.
+- Nothing stands above the dead. Click a body to aim at it, and its name shows, if it was ever shown to players.
+- **Light** in Selection (Play mode) says how well lit the picked ones are: fully lit (within a light's bright range), low light (within its dim range) or darkness. Walls, shut doors and floors stop light; furniture doesn't. The scene's Base light counts as well: above 10 % it is low light everywhere, above 50 % fully lit. Without Lighting everything is fully lit.
 
 ### What a kind of creature looks like
 
@@ -323,7 +325,7 @@ Esc (with no window open and no target) opens the Game menu: Character, Look, Ch
 - **C opens the Character window.** The figure is on the left (drag turns it, the wheel comes closer); on the right are the tabs Character, Items, Abilities, Story and Look. What stands on the first three comes from the game system's module.
 - **Items:** click one to read what Foundry says about it, with all its buttons below. Search and the filters above the list narrow it down. Any button can be dragged to a hotkey.
 - **Story:** "Who I am" is the character's description in Foundry, "My notes" are the player's own. Both save by themselves and stay with the character in Foundry, where the GM can read them. A text with formatting (headings, pictures) is shown as it is; **Edit as plain text** keeps only its words once something is changed. If the GM changed the same text meanwhile, the player is asked which one stays.
-- **Look** (V goes straight there) changes how the character looks. Going to another tab or closing it doesn't lose what you changed: "Look *" means that it isn't saved yet. Save keeps it, Cancel drops it.
+- **Look** (V goes straight there) changes how the character looks. If you leave it with changes that aren't saved, it asks: Save (everyone sees it), Don't save (your changes are lost) or Keep editing.
 - The sheet translator imports Foundry characters or PDFs, including PDFs from online character generators. Scanned sheets aren't supported.
 - It guesses what each field is (HP and so on). Reassign any field it gets wrong.
 - Each finished mapping is saved. A PDF with exactly the same structure reuses it; anything else starts from the closest saved mapping.

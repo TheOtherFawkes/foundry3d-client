@@ -4992,6 +4992,8 @@ func light_blocked(a: Vector3, b: Vector3, kind: String) -> bool:
 		if _seg_door[i] != "" and not _seg_open(i) and _seg_meets(i, hy - 0.05) \
 				and Geometry2D.segment_intersects_segment(a2, b2, segments[i][0], segments[i][1]) != null:
 			return true
+	if kind == "l" and _floor_between(a2, a.y, b2, b.y):
+		return true
 	if kind == "l" and not _stones.is_empty() and _stone_between(a, b):
 		return true
 	if rock.between(a, b):
@@ -5492,12 +5494,8 @@ func blocks_line(a: Vector3, b: Vector3, stones := true) -> bool:
 		var y := lerpf(ya, yb, a2.distance_to(hit) / far if far > 0.0 else 0.0)
 		if y > float(_seg_y[i]) and y < float(_seg_y[i]) + float(_seg_height[i]):
 			return true
-	# A floor between two storeys, except where it has an opening.
-	for list in [shapes, grounds]:
-		for sh in list:
-			var fy := float(sh["y"])
-			if fy > minf(ya, yb) and fy < maxf(ya, yb) and Rooms.inside([sh], a2.lerp(b2, (fy - ya) / (yb - ya))):
-				return true
+	if _floor_between(a2, ya, b2, yb):
+		return true
 	if stones and not _stones.is_empty() and _stone_between(Vector3(a.x, ya, a.z), Vector3(b.x, yb, b.z)):
 		return true
 	if rock.between(Vector3(a.x, ya, a.z), Vector3(b.x, yb, b.z)):
@@ -5517,6 +5515,16 @@ func blocks_line(a: Vector3, b: Vector3, stones := true) -> bool:
 		for i in range(1, steps):
 			var p := a.lerp(b, float(i) / steps)
 			if absf(p.x - wx) <= hx and absf(p.z - wz) <= hz and p.y + EYE < WALL_HEIGHT:
+				return true
+	return false
+
+
+# A floor between two storeys, except where it has an opening.
+func _floor_between(a: Vector2, ya: float, b: Vector2, yb: float) -> bool:
+	for list in [shapes, grounds]:
+		for sh in list:
+			var fy := float(sh["y"])
+			if fy > minf(ya, yb) and fy < maxf(ya, yb) and Rooms.inside([sh], a.lerp(b, (fy - ya) / (yb - ya))):
 				return true
 	return false
 

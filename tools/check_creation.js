@@ -55,6 +55,11 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await mike.shot("create-roll-1024");
   await mike.ask({ size: [1280, 720] });
   await mike.shot("create-roll-1280");
+  await mike.ask({ size: [1920, 1080] });
+  await wait(500);
+  check(await mike.see("[m.char_creator.roll_scroll, m.char_creator.ticks.get_parent()].all(func(s): return not s.get_v_scroll_bar().visible)"), "on a big screen all of the roll shows without scrolling");
+  await mike.shot("create-roll-1920");
+  await mike.ask({ size: [1280, 720] });
   check(!(await mike.see("m.char_creator.roll_again.is_visible_in_tree() or m.char_creator.make_button.is_visible_in_tree()")), "Mörk Borg: the first roll stands");
   const stands = await mike.see("m.char_creator.roll_name.text");
   await mike.press("Leave game");
@@ -88,6 +93,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   check((await you(annGame)) === "You are Ann the Bold" && !(await annGame.see("m.char_creator.is_open()")), "... as " + (await you(annGame)));
   check(await annGame.see("m.others.has('p1') and m.looks.has('p1')"), "... and sees how the others look");
   leave("p2", bot);
+  await annGame.see("m._leave_game('')"); // (or it goes on saying "here", and they are back)
   const long = "Grimwald Aethelred von Schattenburg zu Untergrund the Thrice Cursed";
   await mike.see("m.hud.change('downloads', {'hidden': true})"); // (the stand-in has no library files, so it would stay)
   const order = ["Grimwald", "Skeleton Minion 1", "Skeleton Minion 2", "Skeleton Warrior 1", "Ann the Bold", "Skeleton Mage 1"];

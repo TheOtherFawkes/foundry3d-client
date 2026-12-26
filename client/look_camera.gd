@@ -146,26 +146,37 @@ func _gui_input(event: InputEvent) -> void:
 				_drag = 0
 		elif event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 			# From where it is, not from what a wall keeps it from.
-			want = clampf(minf(want, _dist + 0.05) * (0.9 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.1), NEAREST, FARTHEST)
+			want = zoomed(minf(want, _dist + 0.05), event.button_index)
 		accept_event()
 	elif event is InputEventMouseMotion and _drag != 0:
 		var cam: Camera3D = main.camera
 		if _pan:
 			# What is under the mouse stays under it.
 			var per_px := 2.0 * _dist * tan(deg_to_rad(cam.fov) / 2.0) / maxf(get_viewport_rect().size.y, 1.0)
-			offset = _in_reach(offset + (cam.global_basis.y * event.relative.y - cam.global_basis.x * event.relative.x) * per_px)
+			offset = in_reach(offset + (cam.global_basis.y * event.relative.y - cam.global_basis.x * event.relative.x) * per_px, _tall, _wide)
 		else:
-			var speed: float = main.dm.ORBIT_SPEED * float(main.settings.value("gm_orbit_speed"))
-			yaw -= event.relative.x * speed
-			var dy: float = -event.relative.y if bool(main.settings.value("gm_invert_orbit")) else event.relative.y
-			pitch = clampf(pitch + dy * speed, -1.35, 1.5)
+			var by := turn_of(main, event.relative)
+			yaw += by.x
+			pitch = clampf(pitch + by.y, -1.35, 1.5)
 		accept_event()
 
 
+# ---- the same for the figure in the Character window (figure_view.gd) ----
+
+# How far a drag turns (x) and tilts (y) the view.
+static func turn_of(m, by: Vector2) -> Vector2:
+	var speed: float = m.dm.ORBIT_SPEED * float(m.settings.value("gm_orbit_speed"))
+	return Vector2(-by.x, -by.y if bool(m.settings.value("gm_invert_orbit")) else by.y) * speed
+
+
+static func zoomed(far: float, button: int) -> float:
+	return clampf(far * (0.9 if button == MOUSE_BUTTON_WHEEL_UP else 1.1), NEAREST, maxf(FARTHEST, far))
+
+
 # Anywhere on the body and just around it.
-func _in_reach(o: Vector3) -> Vector3:
-	var side := Vector2(o.x, o.z).limit_length(maxf(_wide, _tall * 0.6) * 0.75)
-	return Vector3(side.x, clampf(o.y, -_tall * 0.5, _tall * 0.65), side.y)
+static func in_reach(o: Vector3, tall: float, wide: float) -> Vector3:
+	var side := Vector2(o.x, o.z).limit_length(maxf(wide, tall * 0.6) * 0.75)
+	return Vector3(side.x, clampf(o.y, -tall * 0.5, tall * 0.65), side.y)
 
 
 # ---------------- Where it stands ----------------
@@ -310,6 +321,19 @@ func _room(focus: Vector3, y: float, p: float, far: float) -> Array:
 	return [best, ground]
 
 
+# How far a camera can go on the straight way between two points (also death_scene.gd).
+func free_way(from: Vector3, to: Vector3) -> float:
+	var far := from.distance_to(to)
+	var dir := (to - from) / maxf(far, 0.001)
+	var x := dir.cross(Vector3.RIGHT if absf(dir.x) < 0.7 else Vector3.UP).normalized()
+	var best := far
+	for o in [Vector3.ZERO, x, -x, dir.cross(x), -dir.cross(x)]:
+		var h := _nearest(from, to + (dir + o) * MARGIN)
+		if not h.is_empty():
+			best = minf(best, maxf(float(h["d"]) - MARGIN, 0.0))
+	return best
+
+
 # ---------------- What is in the way ----------------
 
 # The scene's meshes the line meets: [{d, y, node, up (a floor or the ground), big}]
@@ -322,8 +346,9 @@ func _hits(from: Vector3, to: Vector3) -> Array:
 	var dir := (to - from) / far
 	for id in RenderingServer.instances_cull_ray(from, to, view.get_world_3d().scenario):
 		var mi := instance_from_id(id) as MeshInstance3D
+		# ("batched": a piece of a kit wall, drawn together with others)
 		if mi == null or mi.mesh == null or not view.is_ancestor_of(mi) or not mi.is_visible_in_tree() \
-				or mi.has_meta("dm_mark") or mi.has_meta("no_pick") or mi.layers & main.camera.cull_mask == 0:
+				or mi.has_meta("dm_mark") or mi.has_meta("no_pick") or (mi.layers & main.camera.cull_mask == 0 and not mi.has_meta("batched")):
 			continue
 		var xf := mi.global_transform
 		var box := xf * mi.get_aabb()

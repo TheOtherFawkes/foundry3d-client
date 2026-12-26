@@ -38,6 +38,7 @@ func _ready() -> void:
 	await _steady("classic", Avatar.default_look("x") if Avatar.default_look("x").get("base", "") == "" else Avatar.Parts.preset("Knight"))
 	await _steady("modular", Avatar.default_look("x"))
 	await _steady_flat()
+	await _dead_flat()
 	view.free()
 	print("MOVES CHECK: ", "all good" if bad == 0 else "%d wrong" % bad)
 	get_tree().quit(1 if bad else 0)
@@ -100,6 +101,36 @@ func _steady_flat() -> void:
 	print("flat: turned by %.3f after a change" % turned)
 	if turned > 0.01 or was.is_equal_approx(Basis.IDENTITY):
 		_wrong("flat", "turns away while its look is changed")
+	a.queue_free()
+	cam.queue_free()
+
+
+# A dead picture lies on the ground, whoever goes around it and however close they come.
+func _dead_flat() -> void:
+	var cam := Camera3D.new()
+	add_child(cam)
+	cam.make_current()
+	var a := Avatar.new()
+	add_child(a)
+	a.setup_look({"v": 1, "flat": 1, "art": PICTURE}, "x")
+	a.rotation.y = 0.8
+	a.set_dead(true, true)
+	var first = null
+	var most := 0.0
+	var stands := 0.0
+	for at in [Vector3(9, 0.9, 0), Vector3(4, 0.9, 3), Vector3(0.6, 0.9, 0.2), Vector3(-0.4, 0.9, -0.3), Vector3(-5, 3, 1), Vector3(0.1, 12, 0)]:
+		cam.look_at_from_position(at, Vector3(0, 0.1, 0.01))
+		a.set_motion(0.0, false, 0.1)
+		for i in 3:
+			await get_tree().process_frame
+		var b: Basis = a.model._quad.global_basis.orthonormalized()
+		stands = maxf(stands, maxf(absf(b.x.y), absf(b.y.y)))
+		if first == null:
+			first = b
+		most = maxf(most, (first as Basis).get_rotation_quaternion().angle_to(b.get_rotation_quaternion()))
+	print("flat, dead: turned by %.3f, sticks up %.3f" % [most, stands])
+	if most > 0.01 or stands > 0.01:
+		_wrong("flat, dead", "doesn't stay flat on the ground")
 	a.queue_free()
 	cam.queue_free()
 

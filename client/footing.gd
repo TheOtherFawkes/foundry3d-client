@@ -298,6 +298,7 @@ func set_sit(id: int, sit: int) -> void:
 		view.props[id].erase("sit")
 	else:
 		view.props[id]["sit"] = sit
+	view.props[id].erase("seat")  # (one that lies on its side stands up)
 	put(id)
 
 
@@ -326,14 +327,58 @@ func _find_out(o: Dictionary) -> bool:
 	var s := _seat_of(o)
 	if s.is_empty():
 		return false
+	if _is_tipped(o):  # it lies there, on its side perhaps
+		return absf(h + _lowest(o) - _ground_of(o)) < 0.12
 	var near := 0.08 if s["uneven"] else 0.021
 	return absf(h - float(s["h"])) < near and up.angle_to(Basis.from_euler(Vector3(s["rx"], 0.0, s["rz"])).y) < near * 2.0
 
 
+# Lying, not only at a slant: it stays as it was turned and touches the ground with its lowest point.
+func _is_tipped(o: Dictionary) -> bool:
+	return Basis.from_euler(Vector3(float(o.get("rx", 0.0)), 0.0, float(o.get("rz", 0.0)))).y.y < 0.8 and not _is_seat(o)
+
+
+# Tilted like this by the steep ground it stands on.
+func _is_seat(o: Dictionary) -> bool:
+	if o.has("seat") and o["seat"][5] and _is_known(o):
+		return true
+	var s := _seat_of(o)
+	return not s.is_empty() and absf(float(o.get("rx", 0.0)) - s["rx"]) < 0.02 and absf(float(o.get("rz", 0.0)) - s["rz"]) < 0.02
+
+
+# How far its lowest point is above its foot (mostly below: < 0) as it is turned now.
+func _lowest(o: Dictionary) -> float:
+	var b := Basis.from_euler(Vector3(float(o.get("rx", 0.0)), 0.0, float(o.get("rz", 0.0))))
+	var box := bounds(o["kind"])
+	var low := INF
+	for i in 8:
+		low = minf(low, (b * (box.get_endpoint(i) * view.prop_scale(o))).y)
+	return low
+
+
+func tipped(id: int) -> bool:
+	var o: Dictionary = view.props[id]
+	return int(o.get("p", 0)) == 0 and stands(o["kind"], str(o.get("m", ""))) and _is_tipped(o)
+
+
+# It stood or lay on the ground and was turned by hand: it goes on touching the ground.
+func turned(id: int) -> void:
+	if tipped(id):
+		_lay(id)
+	elif absf(float(view.props[id].get("rx", 0.0))) < 0.01 and absf(float(view.props[id].get("rz", 0.0))) < 0.01:
+		put(id)
+
+
+func _lay(id: int) -> void:
+	var o: Dictionary = view.props[id]
+	view.set_prop_h(id, _tidy(_ground_of(o) - _lowest(o)))
+	_know(o, true)
+
+
 # What is known of an object on the GM's screen, "seat": [h, rx, rz, the ground under its middle
-# over its level, whether it stands on it]. So one can tell when the floor under it was changed.
-func _know(o: Dictionary, stood: bool) -> void:
-	o["seat"] = [o.get("h", 0.0), o.get("rx", 0.0), o.get("rz", 0.0), _ground_of(o), stood]
+# over its level, whether it stands on it, whether its tilt is the ground's]. So one can tell when the floor under it was changed.
+func _know(o: Dictionary, stood: bool, seated := false) -> void:
+	o["seat"] = [o.get("h", 0.0), o.get("rx", 0.0), o.get("rz", 0.0), _ground_of(o), stood, seated]
 
 
 func _is_known(o: Dictionary) -> bool:
@@ -383,6 +428,9 @@ func put(id: int) -> void:
 	var o: Dictionary = view.props[id]
 	if not view.rock.is_empty():
 		_on_slope(id, o)
+	if o.has("seat") and o["seat"][4] and not o["seat"][5] and _is_tipped(o):
+		_lay(id)
+		return
 	var s := _seat_of(o)
 	if s.is_empty():
 		return
@@ -390,7 +438,7 @@ func put(id: int) -> void:
 		view.set_prop_tilt(id, s["rx"], s["rz"])
 	if o.get("h", 0.0) != s["h"]:
 		view.set_prop_h(id, s["h"])
-	_know(o, true)
+	_know(o, true, true)
 
 
 # In a carved cave the floor rises and falls: what is moved along it is on a floor of another height

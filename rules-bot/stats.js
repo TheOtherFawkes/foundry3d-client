@@ -111,7 +111,7 @@ async function stats({ who, all, item: wanted, change, METRES = 1.5 }) {
     const walk = (o, at) => {
       for (const [k, v] of Object.entries(o || {})) {
         if (v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length) walk(v, at + "." + k);
-        else if (!known.has(at + "." + k)) add({ p: at + "." + k, g: "More" });
+        else if (!known.has(at + "." + k) && ![...known].some((p) => p.startsWith(at + "." + k + "."))) add({ p: at + "." + k, g: "More" });
       }
     };
     walk(source.system, "system");
