@@ -1438,8 +1438,8 @@ func _show(rec: Dictionary, j: Dictionary, made: Array) -> void:
 		node.mesh = fx._mesh(made[0], made[1], made[2], [[j["mat"], made[3], PackedInt32Array(range(made[0].size()))]])
 		node.set_meta("join", j["on"])
 		if j.get("roof", false):
-			node.set_meta("roof", true)
-			node.visible = view.roofs_visible
+			node.set_meta("roof", node.mesh.get_aabb().end.y)  # (the points are where they are in the scene)
+			node.visible = view.sees_roof(node.get_meta("roof"))
 		parent.add_child(node)
 		node.transform = (j["shut"] if j.has("shut") else parent.global_transform).affine_inverse()  # (a leaf may stand open)
 		rec["fresh"].append(node)

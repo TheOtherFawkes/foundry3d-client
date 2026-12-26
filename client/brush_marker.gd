@@ -63,7 +63,7 @@ void fragment() {
 	vec3 p = seen(SCREEN_UV, INV_PROJECTION_MATRIX, INV_VIEW_MATRIX);
 	vec3 n = normal_at(p, eye);
 	vec3 dir = normalize(p - eye);
-	bool ok = inside(p.xz) && abs(p.y - ground(p.xz)) < near && n.y > 0.25;
+	bool ok = inside(p.xz) && abs(p.y - ground(p.xz)) < near && (eye.y < level ? -n.y : n.y) > 0.25;  // (a ceiling is seen from below)
 	if (!ok && abs(dir.y) > 0.0001) {
 		// Nothing there yet: the flat build level.
 		float t = (level - eye.y) / dir.y;
@@ -198,7 +198,7 @@ func area(screen: Vector2) -> Dictionary:
 		return _spot(at, maxf(mark["r"], view.terrain.cell * 0.5), 0.0, 2 if fades else 1)
 	if dm.tool == "paint":
 		var on = dm._surface_point(screen)
-		return _paint_area(screen, on) if on != null else {}
+		return _paint_area(screen, on)
 	if dm.tool == "smooth":
 		var on = dm._surface_point(screen)
 		return _smooth_area(screen, on) if on != null else {}
@@ -320,7 +320,7 @@ func _cells_or_masked(res: Dictionary, y: float) -> Dictionary:
 
 # Smooth edges: dm_smooth.gd click.
 func _smooth_area(screen: Vector2, ground: Vector3) -> Dictionary:
-	var target: Dictionary = dm._paint_target(screen, ground)
+	var target: Dictionary = dm._paint_target(screen, ground, false)
 	var reach: int = dm.smoother.reach_list.selected
 	var y: float = view.edit_level
 	if target.is_empty():
@@ -367,7 +367,7 @@ func _edge(e: Dictionary) -> Array:
 
 
 # Paint > Surfaces: the same choices as dm_mode.gd _paint.
-func _paint_area(screen: Vector2, ground: Vector3) -> Dictionary:
+func _paint_area(screen: Vector2, ground) -> Dictionary:
 	var target: Dictionary = dm._paint_target(screen, ground)
 	if target.is_empty():
 		return {}
@@ -378,6 +378,14 @@ func _paint_area(screen: Vector2, ground: Vector3) -> Dictionary:
 	match target["kind"]:
 		"prop":
 			return {"prop": target["id"]}
+		"roof":
+			if scope == 3:
+				return _once(["roofs"], func(): return {"floors": view._roof_shapes.filter(func(e): return view.may_paint(e[1]["r"]) and view._shown(float(e[1]["y"]))).map(func(e): return _roof(e[0], e[1]))
+						+ (view.roofs.values().filter(func(r): return view.may_paint(r["spec"])).map(_roof_square))})
+			if not view.may_paint(target["spec"]):
+				return {}
+			var hit: Dictionary = target["hit"]
+			return {"floors": [_roof_square(view.roofs[hit["key"]]) if hit.has("key") else _once(["roof", hit["shape"]], func(): return _roof(hit["shape"], hit["rooms"][0]))]}
 		"wall":
 			var long: float = 1.0 + SceneView.WALL_THICK
 			var basis := Basis(Vector3.UP, 0.0 if target["axis"] == "x" else PI / 2.0)
@@ -440,6 +448,14 @@ func _paint_area(screen: Vector2, ground: Vector3) -> Dictionary:
 					out.append_array(_all_faces(i, kit))
 				return _faces(out))
 	return _faces(out)
+
+
+func _roof(shape: Dictionary, room: Dictionary) -> Dictionary:
+	return {"shapes": [shape], "g": 0.25, "y": float(room["y"]) + float(room["h"])}
+
+
+func _roof_square(r: Dictionary) -> Dictionary:
+	return {"rect": Rect2(r["x"] - 0.5, r["z"] - 0.5, 1.0, 1.0), "y": SceneView.WALL_HEIGHT + SceneView.FLOOR_THICK / 2.0}
 
 
 static func _faces(list: Array) -> Dictionary:
