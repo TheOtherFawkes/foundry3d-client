@@ -249,6 +249,7 @@ async function install() {
   // The rules of the world's game system: systems/<system id>/ (systems.js).
   gameSystem = await Systems.start(tab, s.systemId, config.lightRules ? { rules: { light: config.lightRules } } : {});
   await learnSystem(tab);
+  await tab.evaluate((torch) => Object.assign(foundry3dCore.plainTorch, torch), { bright: TORCH.bright * Systems.METRES, dim: TORCH.dim * Systems.METRES, color: TORCH.color.slice(1) });
   await tab.evaluate(F.installRolls);
   await tab.evaluate(F.installAreas, Systems.METRES);
   await tab.evaluate(F.installCards);
@@ -767,9 +768,8 @@ function systemMessage() {
     initiative, hideRolls, abilities, testDR: Number(own.testDR) || 12, useKinds: useKinds(), initiativeWords: own.initiative || null, gmRolls: rolls(own.gmRolls), creatureRolls: rolls(own.creatureRolls) };
 }
 
-// The torch players light and douse themselves: radii in grid squares. Editable data:
-// put "torch": {...} in config.json to change it. A light set on a token in Foundry
-// is that character's own torch: dousing remembers it, lighting brings it back.
+// The light of a plain torch: radii in grid squares. Editable data: put "torch": {...} in
+// config.json to change it. Every item can have a light of its own (core.js lightSettings).
 const TORCH = (() => {
   const t = config.torch && typeof config.torch === "object" ? config.torch : {};
   const radius = (v, or) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : or);
@@ -3424,7 +3424,7 @@ async function settle(from) {
   const mine = last && isHere(from) && partyOf(from).find((c) => (c.tokenId ? "t:" + c.tokenId : c.actorId) === last && !c.by && !c.current);
   if (mine) await playCharacter(from, mine).catch((e) => console.warn("Could not go on with another character: " + e.message));
   await sendEyes(from).catch((e) => console.warn("Could not read the eye heights: " + e.message));
-  await torchesOut([from]); // (lit before torches had to be held)
+  await heldLights([from]);
 }
 
 // The bot starts: the characters that were in the scene when it last stopped come back,
@@ -4294,7 +4294,7 @@ async function handle(from, msg) {
         break;
       }
       case "torch": {
-        // Lights or douses the torch of whoever they play (any time, even off-turn).
+        // Takes the torch of whoever they play in the hand, or puts it away (any time, even off-turn).
         const s = actingSession(from);
         if (!s) throw new Error("Join first.");
         await toggleTorch(from, s);
@@ -6994,24 +6994,31 @@ async function rollTest(from, s, ability, light) {
   return r;
 }
 
+// L: their torch in the hand, or away.
 async function toggleTorch(from, s) {
-  s.light = await foundry(F.toggleTorch, { sceneId: s.sceneId, tokenId: s.tokenId, torch: TORCH });
-  const owner = s.ownerId ? sessions.get(s.ownerId) : null;
-  if (owner) owner.light = s.light;
-  send({ to: from, type: "torch", light: s.light });
-  await broadcastPositions();
+  const key = s.ownerId || (s.enemy ? "" : from);
+  await showLight(s, key, from, await foundry(F.tokenTorch, { sceneId: s.sceneId, tokenId: s.tokenId, metres: Systems.METRES, press: true }));
+  if (key) await sendSheets(key);
 }
 
-// The torch of these characters goes out if it is no longer in their hand (keys of sessions).
-async function torchesOut(keys) {
+// The light of these characters (keys of sessions) is that of what they hold now.
+async function heldLights(keys) {
   for (const key of keys) {
     const s = sessions.get(key);
-    if (!s?.light || !(await foundry(F.toggleTorch, { sceneId: s.sceneId, tokenId: s.tokenId, torch: TORCH, check: true }).catch(() => false))) continue;
-    s.light = null;
-    for (const p of possessed.values()) if (!p.enemy && p.ownerId === key) p.light = null;
-    sendTo(key, { type: "torch", light: null });
-    await broadcastPositions();
+    const r = s && await foundry(F.tokenTorch, { sceneId: s.sceneId, tokenId: s.tokenId, metres: Systems.METRES }).catch(() => null);
+    if (r?.changed && sessions.get(key) === s) await showLight(s, key, "", r);
   }
+}
+
+async function showLight(s, key, from, { light, name }) {
+  s.light = light;
+  const owner = sessions.get(key);
+  if (owner) owner.light = light;
+  for (const p of possessed.values()) if (key && !p.enemy && p.ownerId === key) p.light = light;
+  const msg = { type: "torch", light, name };
+  if (key) sendTo(key, msg);
+  else send({ to: from, ...msg });
+  await broadcastPositions();
 }
 
 // A button of the sheet that is no attack, test or use.
@@ -7021,6 +7028,7 @@ async function sheetButton(from, ref, a, one = null, free = false) {
     itemId: a.itemId ? String(a.itemId) : null,
     delta: Number(a.delta) || 0,
     ammoId: String(a.ammoId || ""),
+    hand: String(a.hand || ""),
     length: String(a.length || ""), food: String(a.food || ""), infected: a.infected === true, // a rest
   };
   let result;
@@ -7332,7 +7340,7 @@ async function refreshSheets() {
   }
   for (const [key, s] of sessions) if (changed.has(s.actorId)) await sendSheets(key);
   await handsFull(changed);
-  await torchesOut([...sessions].filter(([, s]) => changed.has(s.actorId)).map(([key]) => key));
+  await heldLights([...sessions].filter(([, s]) => changed.has(s.actorId)).map(([key]) => key));
   await refreshBodies(changed);
   await trades.changed(changed);
   for (const [from, p] of possessed) {

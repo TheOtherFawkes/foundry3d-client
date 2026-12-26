@@ -112,7 +112,7 @@ static var ACTIONS := [
 	{"id": "roll_log", "mode": "player", "keys": [[KEY_T, 0]], "label": "chat and dice: write, roll, and read every roll so far"},
 	{"id": "handouts", "mode": "player", "keys": [[KEY_N, 0]], "label": "handouts: what the GM has shown you"},
 	{"id": "animate", "mode": "player", "keys": [[KEY_Q, 0]], "label": "animations: wave, bow, sit, dance ..."},
-	{"id": "torch", "mode": "player", "keys": [[KEY_L, 0]], "label": "light or douse your torch"},
+	{"id": "torch", "mode": "player", "keys": [[KEY_L, 0]], "label": "take your torch or put it away"},
 	{"id": "next_character", "mode": "player", "keys": [[KEY_X, 0]], "group": "party", "label": "your next / previous character (in a fight: the one whose turn it is)", "name": "next character"},
 	{"id": "previous_character", "mode": "player", "keys": [[KEY_X, M_SHIFT]], "group": "party", "name": "previous character"},
 	{"id": "followers", "mode": "player", "keys": [[KEY_Z, 0]], "group": "followers", "label": "your followers: stay here or follow / go to where you look", "name": "followers: stay here / follow me"},

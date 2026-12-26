@@ -1,0 +1,7 @@
+{
+  "kinds": [
+    { "words": ["torch", "torches"] },
+    { "words": ["lamp", "lamps", "lantern", "lanterns"], "bright": 3, "dim": 6.75, "color": "ffd08a" }
+  ],
+  "not": ["lamp oil", "lantern oil"]
+}

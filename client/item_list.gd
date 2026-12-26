@@ -10,6 +10,7 @@ var items: Array = []
 var picked := ""               # the id of the one that is open below
 var search: LineEdit
 var _filters: HFlowContainer
+var _top: VBoxContainer        # what stands above the list
 var _group := ""               # "" = all
 var _groups: Array = []
 var _scroll: ScrollContainer
@@ -29,6 +30,8 @@ func _ready() -> void:
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
 	add_theme_constant_override("separation", 6)
+	_top = VBoxContainer.new()
+	add_child(_top)
 	search = LineEdit.new()
 	search.placeholder_text = "Search what you carry"
 	search.clear_button_enabled = true
@@ -75,7 +78,17 @@ func _ready() -> void:
 	_show_detail()
 
 
-func show_items(list: Array, with_search: bool) -> void:
+func show_items(list: Array, with_search: bool, top: Array = []) -> void:
+	_empty(_top)
+	_top.visible = not top.is_empty()
+	for block in top:
+		if block.has("row"):
+			var line := HFlowContainer.new()
+			_top.add_child(line)
+			for part in sheet._blocks(block, "row"):
+				sheet._add_part(line, part)
+		else:
+			sheet._add_block(_top, block)
 	items = list
 	search.visible = with_search
 	_groups = []
@@ -180,6 +193,13 @@ func _add_row(i: Dictionary) -> void:
 	if bool(i.get("on", false)):
 		title.add_theme_color_override("font_color", sheet.tone("head"))
 	row.add_child(title)
+	if Color.html_is_valid(str(i.get("color", ""))):  # the light it gives
+		var dot := Label.new()
+		dot.text = "●"
+		dot.tooltip_text = "The colour of its light"
+		dot.mouse_filter = Control.MOUSE_FILTER_PASS
+		dot.add_theme_color_override("font_color", Color.html(str(i["color"])))
+		row.add_child(dot)
 	if str(i.get("note", "")) != "":
 		var note := _dim(Label.new(), str(i["note"]))
 		note.size_flags_horizontal = Control.SIZE_EXPAND_FILL

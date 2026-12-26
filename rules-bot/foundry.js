@@ -347,36 +347,50 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
   return { players: out, enemies, fxs };
 }
 
-// Lights or douses the light on a token (Foundry's own token light settings).
-// torch: { bright, dim } in grid squares and color, for a token without a light of
-// its own. A light that isn't that torch is remembered in flag foundry3d.torch when
-// doused. Returns the light as the clients get it (see lightOf), or null.
-// The torch itself needs one in the hand, if the rules module says so (rule "torch"); a light somebody
-// gave the token in Foundry doesn't. check: only put it out if it burns without one; returns whether it did.
-async function toggleTorch({ sceneId, tokenId, torch, check = false }) {
+// The light on a token (Foundry's own token light settings) follows what its character holds: core.js heldLight.
+// L (press) takes their torch in the hand or puts it away. Whoever holds nothing that gives light, or can't (a creature,
+// a game system without the rule "lights"), has the plain torch, as long as that rule isn't there; and a light somebody
+// gave the token in Foundry is their own: it is left alone, L douses it (flag foundry3d.torch remembers it) and lights it.
+// metres: one grid square. Flag foundry3d.itemLight = the light the game gave the token.
+// Returns { changed, light (as the clients get it, see lightOf, or null), name: of what gives it }.
+async function tokenTorch({ sceneId, tokenId, metres, press = false }) {
   const scene = game.scenes.get(sceneId);
   const t = scene?.tokens.get(tokenId);
   if (!t) throw new Error("Your token no longer exists in Foundry.");
-  const per = Number(scene.grid.distance) || 1;
-  const plain = { bright: torch.bright * per, dim: torch.dim * per, color: torch.color };
-  const l = t.light || {};
-  const color = typeof l.color === "string" ? l.color : l.color?.css || "";
-  const why = () => (t.actor && globalThis.foundry3dRules?.torch?.({ actor: t.actor })) || "";
-  const now = { bright: Math.max(0, Number(l.bright) || 0), dim: Math.max(0, Number(l.dim) || 0), color: /^#[0-9a-f]{6}$/i.test(color) ? color : null };
-  if (now.bright > 0 || now.dim > 0) {
-    const same = now.bright === plain.bright && now.dim === plain.dim && String(now.color).toLowerCase() === plain.color.toLowerCase();
-    if (check && (!same || !why())) return false;
-    await t.update({ "light.bright": 0, "light.dim": 0, "flags.foundry3d.torch": same ? null : now });
-    return check ? true : null;
-  }
-  if (check) return false;
+  const core = foundry3dCore, per = Number(scene.grid.distance) || 1;
+  const r2 = (v) => Math.round(v * 100) / 100;
+  const units = (l) => ({ bright: r2((l.bright / metres) * per), dim: r2((l.dim / metres) * per), color: "#" + l.color });
+  const css = (c) => { const v = typeof c === "string" ? c : c?.css || ""; return /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : null; };
+  const now = () => ({ bright: Math.max(0, Number(t.light?.bright) || 0), dim: Math.max(0, Number(t.light?.dim) || 0), color: css(t.light?.color) });
+  const lit = (l) => !!l && (Number(l.bright) > 0 || Number(l.dim) > 0);
+  const same = (a, b) => !!a && !!b && Math.abs(a.bright - b.bright) < 0.02 && Math.abs(a.dim - b.dim) < 0.02 && (a.color || "") === (b.color || "");
+  const ours = () => same(now(), t.flags?.foundry3d?.itemLight) || same(now(), units(core.plainTorch));
+  const put = (l, flags) => t.update({ "light.bright": l?.bright || 0, "light.dim": l?.dim || 0, ...(l?.color ? { "light.color": l.color } : {}), ...flags });
+  const done = (changed, name = "") => {
+    const l = now(), negative = t.light?.negative || Number(t.light?.luminosity) < 0 ? 1 : 0;
+    return { changed, name, light: lit(l) ? [r2(l.bright / per), r2(Math.max(l.bright, l.dim) / per), (l.color || "#ffcc88").slice(1), negative] : null };
+  };
   const kept = t.getFlag("foundry3d", "torch");
-  const next = kept && (Number(kept.bright) > 0 || Number(kept.dim) > 0) ? kept : plain;
-  if (next === plain && why()) throw new Error(why());
-  await t.update({ "light.bright": next.bright, "light.dim": next.dim, "light.color": next.color });
-  const r2 = (v) => Math.round((v / per) * 100) / 100;
-  const negative = t.light?.negative || Number(t.light?.luminosity) < 0 ? 1 : 0;
-  return [r2(next.bright), r2(Math.max(next.bright, next.dim)), String(next.color || "#ffcc88").slice(1).toLowerCase(), negative];
+  if (press) {
+    const torch = core.torchOf(t.actor);
+    if (lit(now()) && !ours()) {
+      await put(null, { "flags.foundry3d.torch": now() });
+      if (!torch?.on) return done(true);
+    } else if (torch?.item) await core.holdTorch(t.actor, !torch.on);
+    else if (lit(now())) {
+      await put(null, { "flags.foundry3d.itemLight": null });
+      return done(true);
+    } else if (lit(kept) || !torch) {
+      await put(lit(kept) ? kept : units(core.plainTorch), {});
+      return done(true);
+    } else throw new Error("You have no torch.");
+  }
+  const held = core.heldLight(t.actor);
+  if (held === undefined || (lit(now()) && !ours())) return done(false);
+  const want = held && units(held);
+  if (want ? same(now(), want) : !lit(now())) return done(false, held?.item.name);
+  await put(want, { "flags.foundry3d.itemLight": want });
+  return done(true, held?.item.name);
 }
 
 // Who of these is down, by the game system's rules: [{ actorId } or { tokenId } (a creature)] ->
@@ -1726,6 +1740,16 @@ async function sheetAction({ actorId, sceneId, tokenId, action }) {
   try {
     const done = await globalThis.foundry3dRules?.act?.({ actor, item, action, say });
     if (done) return done;
+    // Which thing is their torch, and the hand it goes in (core.js torchOf). In the hand already: changed at once.
+    if (kind === "torch-item" || kind === "torch-hand") {
+      const t = foundry3dCore.torchOf(actor);
+      if (kind === "torch-item" ? !t?.all.includes(item) : !["left", "right"].includes(action.hand)) throw new Error("That can't be your torch.");
+      if (kind === "torch-item" && t.on && t.item !== item) await foundry3dCore.holdTorch(actor, false);
+      await actor.update({ [`flags.foundry3d.torch.${kind === "torch-item" ? "item" : "hand"}`]: kind === "torch-item" ? item.id : action.hand });
+      if (t.on) await foundry3dCore.holdTorch(actor, true);
+      const now = foundry3dCore.torchOf(actor);
+      return { text: `Your torch: ${now.item?.name || "none"}, ${now.hand} hand.` };
+    }
     if (kind === "use") {
       const qty = item?.system?.quantity;
       if (!item || !foundry3dCore.usable(item)) throw new Error("That can't be used.");
@@ -2588,7 +2612,7 @@ module.exports = {
   tokenVision,
   getPositions,
   hideToken,
-  toggleTorch,
+  tokenTorch,
   rollAbility,
   installCards,
   checkSession,

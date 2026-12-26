@@ -91,7 +91,56 @@ function install(system) {
   const lively = (t) => (typeof t.flags?.foundry3d?.lively === "boolean" ? t.flags.foundry3d.lively : livelyByKind(t));
   // Only what differs from its kind is kept with a token.
   const setLively = (t, on) => t.update({ "flags.foundry3d.lively": on === livelyByKind(t) ? null : on });
-  globalThis.foundry3dCore = { lively, setLively, system, hpPath, hp, setHp, abilityList, abilityOf, usable, noHp, isDead, moneyAt, moneyOf, loot };
+
+  // ---- What sheds light ----
+  // Every item has its own light: flag foundry3d.light = { on, bright, dim, color } in metres, "rrggbb". For what it
+  // leaves out: what the GM set for every item of that name (flag foundry3d.itemLights of the bot's user, JSON: name in
+  // lower case -> the same), then the module's rule "itemLight", then the plain torch. dim = how far it reaches at all.
+  const plainTorch = { bright: 3, dim: 6, color: "ffa04a" }; // (bot.js puts "torch" of config.json here)
+  const lightsByName = () => { try { return JSON.parse(game.user?.flags?.foundry3d?.itemLights || "{}") || {}; } catch { return {}; } };
+  const nameKey = (item) => String(item?.name || "").trim().toLowerCase();
+  // { on, bright, dim, color }, or null: a thing nobody can hold or wear.
+  const lightSettings = (item) => {
+    const usual = item && globalThis.foundry3dRules?.itemLight?.({ item });
+    if (!usual) return null;
+    const all = [item.flags?.foundry3d?.light, lightsByName()[nameKey(item)], usual, { on: false, ...foundry3dCore.plainTorch }];
+    const first = (k, ok) => all.find((o) => o && ok(o[k]))[k];
+    const metres = (v) => isNumber(v) && Number(v) >= 0;
+    const bright = Number(first("bright", metres));
+    return { on: first("on", (v) => typeof v === "boolean"), bright, dim: Math.max(bright, Number(first("dim", metres))), color: first("color", (v) => /^[0-9a-f]{6}$/i.test(v || "")).toLowerCase() };
+  };
+  // The light it gives while it is held or worn: { bright, dim, color }, or null.
+  const lightOf = (item) => {
+    const l = lightSettings(item);
+    return l?.on && l.dim > 0 ? { bright: l.bright, dim: l.dim, color: l.color } : null;
+  };
+  // The light they hold: that of the thing that reaches furthest. { item, bright, dim, color } or null;
+  // undefined: what they hold makes no difference (no rule "lights", or a creature).
+  const heldLight = (actor) => {
+    const list = actor && globalThis.foundry3dRules?.lights?.({ actor });
+    if (!list) return undefined;
+    return list.filter((e) => e.on).map((e) => ({ item: e.item, ...lightOf(e.item) })).filter((l) => l.dim > 0).sort((a, b) => b.dim - a.dim || b.bright - a.bright)[0] || null;
+  };
+  // Their torch, which the key L takes in the hand and puts away: { item (null: they have none), hand, all: what it could be }.
+  // Flag foundry3d.torch of the actor: { item, hand, back: what it took the place of }. Nothing picked: the one they hold,
+  // else the first. null: as above.
+  const torchOf = (actor) => {
+    const list = actor && globalThis.foundry3dRules?.lights?.({ actor });
+    if (!list) return null;
+    const f = actor.flags?.foundry3d?.torch || {}, all = list.filter((e) => e.hand);
+    const e = all.find((o) => o.item.id === f.item) || all.find((o) => o.on) || all[0];
+    return { item: e?.item || null, on: !!e?.on, hand: f.hand === "right" ? "right" : "left", back: Array.isArray(f.back) ? f.back : [], all: all.map((o) => o.item) };
+  };
+  // Takes it in the hand, or puts it away; what it took the place of comes back then, if there is still room.
+  const holdTorch = async (actor, on) => {
+    const t = torchOf(actor), { hold } = globalThis.foundry3dRules;
+    if (!t?.item) throw new Error("You have no torch.");
+    const back = await hold({ actor, item: t.item, hand: on ? t.hand : "" });
+    if (!on) for (const id of t.back) if (actor.items.get(id)) await hold({ actor, item: actor.items.get(id), ifRoom: true });
+    await actor.update({ "flags.foundry3d.torch": { item: t.item.id, hand: t.hand, back: on ? back : [] } });
+    return t.item;
+  };
+  globalThis.foundry3dCore = { plainTorch, nameKey, lightsByName, lightSettings, lightOf, heldLight, torchOf, holdTorch, lively, setLively, system, hpPath, hp, setHp, abilityList, abilityOf, usable, noHp, isDead, moneyAt, moneyOf, loot };
 }
 
 module.exports = { install };
