@@ -62,6 +62,8 @@ module.exports = (data) => {
 
   const DICE = /\d*d\d+(?:\s*[+-]\s*\d+)?/i;
   const plainText = (html) => String(html || "").replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
+  // The same for players, without what only the GM may read.
+  const openText = (html) => plainText(String(html || "").replace(/<section[^>]*class="(?![^"]*\brevealed\b)[^"]*\bsecret\b[^"]*"[^>]*>[\s\S]*?<\/section>/gi, " "));
   // A creature's attack is free text such as "Bite d6 or claws d4": each part with its own die is an attack.
   function creatureAttacks(actor) {
     const text = plainText(actor.system?.attack);
@@ -942,7 +944,7 @@ module.exports = (data) => {
         { choice: [["eat", "Eat and drink"], ["donteat", "No food or drink"], ["starve", "Starving"]], form: "rest", field: "food" }] });
       left.push({ row: [{ tick: "Infected", form: "rest", field: "infected" }, { ...button("Rest", { kind: "rest", length: "short", food: "eat", infected: false }, "Rest"), form: "rest" }] });
       if (typeof actor.isEncumbered === "function" && actor.isEncumbered()) left.push({ text: "Encumbered (Strength and Agility tests DR +2)", size: 14, tone: "warn" });
-      const right = cls && plainText(cls.system?.description) ? [{ section: cls.name.toUpperCase() }, { text: plainText(cls.system.description), size: 15, wrap: true }] : [];
+      const right = cls && openText(cls.system?.description) ? [{ section: cls.name.toUpperCase() }, { text: openText(cls.system.description), size: 15, wrap: true }] : [];
 
       // ---- Items ----
       const items = [];
@@ -1127,9 +1129,9 @@ module.exports = (data) => {
       if (!isCharacter(actor)) ownAttacks(actor).forEach(([id, name]) => list.push({ id: "attack:" + id, name, group: "Attacks" }));
       for (const i of items("weapon")) list.push({ id: "attack:" + i.id, name: i.name, hint: String(i.system?.damageDie || ""), group: "Attacks" });
       if (isCharacter(actor)) list.push({ id: "attack:", name: "Fists", hint: data.rules.unarmedDie, group: "Attacks" });
-      for (const i of items("feat")) list.push({ id: "use:" + i.id, name: i.name, hint: plainText(i.system?.description), group: "Abilities", many: true });
-      for (const i of items("scroll")) list.push({ id: "use:" + i.id, name: i.name, hint: plainText(i.system?.description), group: "Powers", many: true });
-      for (const i of items("misc")) list.push({ id: "use:" + i.id, name: i.name, hint: plainText(i.system?.description), group: "Items (uses one up)", many: true });
+      for (const i of items("feat")) list.push({ id: "use:" + i.id, name: i.name, hint: openText(i.system?.description), group: "Abilities", many: true });
+      for (const i of items("scroll")) list.push({ id: "use:" + i.id, name: i.name, hint: openText(i.system?.description), group: "Powers", many: true });
+      for (const i of items("misc")) list.push({ id: "use:" + i.id, name: i.name, hint: openText(i.system?.description), group: "Items (uses one up)", many: true });
       for (const k of CONFIG.MB.abilitySheetOrder) list.push({ id: "test:" + k, name: `${t("MB.Test")}: ${t("MB.Ability" + k[0].toUpperCase() + k.slice(1))}`, group: "Tests", alone: true });
       const special = plainText(actor.system?.special);
       if (special) list.push({ id: "use:special", name: "Special", hint: special, group: "Abilities", many: true });

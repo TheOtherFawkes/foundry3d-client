@@ -117,7 +117,8 @@ var look_camera: LookCamera    # circles whoever is being dressed
 var preview_pending = null     # the newest look to show (applied a few times a second)
 var preview_timer := 0.0
 var look_saving := false
-var look_draft := {}               # changes on the Look tab that wait to be saved: {of, look, touched, seat}
+var look_drafts := {}              # changes on the Look tab that wait to be saved: _whose() -> {look, touched, seat}
+var my_char := ""                  # the Foundry actor (or placed creature) we are in
 var my_body: Avatar            # our own body in first person: no head, no shadow (avatar.gd view_mode 1)
 var my_shadow: Avatar          # the same body, shadow only; the camera sits at its eyes
 var my_body_key := ""          # what the two show now (rebuilt when it changes)
@@ -510,7 +511,7 @@ func _ready() -> void:
 			_save_entry_look(l)
 			return
 		look_saving = true
-		look_draft = {}
+		look_drafts.erase(_whose())
 		riding.keep_seat()
 		Avatar.ObjectFigure.remember(look_editor.without_kind(l))
 		if possessing:
@@ -528,7 +529,7 @@ func _ready() -> void:
 		if not npc_edit.is_empty():
 			_close_npc_edit()
 		else:
-			look_draft = {}
+			look_drafts.erase(_whose())
 			_close_look_editor())
 	dm.enemies = enemies
 	dm.enemy_looks = enemy_looks
@@ -585,9 +586,16 @@ func _notification(what: int) -> void:
 			load_quit = true  # a half-built scene must not be saved: ask once it is complete
 			return
 		if is_dm and joined:
-			dm.ask_save(func(): get_tree().quit())
+			dm.ask_save(_quit)
 		else:
-			get_tree().quit()
+			_quit()
+
+
+# What is still being typed on the Story tab goes out first.
+func _quit() -> void:
+	if joined and sheet.story.flush():
+		await get_tree().create_timer(0.4).timeout
+	get_tree().quit()
 
 
 # ---------------- 3D world ----------------
@@ -1384,6 +1392,8 @@ func _leave_game(message: String) -> void:
 	_on_turn_state({"active": false})
 	sheet.stop()
 	_close_look_editor()
+	look_drafts.clear()
+	my_char = ""
 	looks.clear()
 	my_look = {}
 	look_saving = false
@@ -1412,8 +1422,9 @@ func _setup_player(c: Dictionary, pos: Dictionary, hotbar: String, light) -> voi
 	hud.set_light(light)
 	token_label.text = str(c.get("name", ""))
 	hud.set_name_text(token_label.text)
-	sheet.set_character(_my_key())
-	sheet.tabs.mark("look", str(look_draft.get("of", "")) == _my_key())
+	my_char = str(c.get("id", ""))
+	sheet.set_character(_whose())
+	sheet.tabs.mark("look", look_drafts.has(_whose()))
 	my_targets.clear()
 	me_led = {}
 	token.position = Vector3(float(pos.get("x", 0.0)), float(pos.get("y", 0.0)), float(pos.get("z", 0.0)))
@@ -1621,6 +1632,8 @@ func _return_to_gm() -> void:
 # Back to the GM view: camera, mode, tool and selection as the GM left them.
 func _end_possession(reason: String) -> void:
 	area.stop()
+	if look_editor.is_open():
+		_leave_look()
 	possessing = false
 	me_led = {}
 	if enemies.has(possess_id):
@@ -4688,6 +4701,11 @@ func _my_key() -> String:
 	return "p:" + link.user_id if not possessing else "e:" + possess_id if possess_enemy else "p:" + possess_owner
 
 
+# The character itself, whoever plays it: drafts and texts belong to it.
+func _whose() -> String:
+	return my_char if my_char != "" else _my_key()
+
+
 # What the rules bot gets of an area: the shape, who is in it, and the light on each.
 func _on_everyone(at: Dictionary, who: Array) -> Dictionary:
 	who = who.filter(func(k): return k == _my_key() or _target_entry(k) != null)
@@ -4920,7 +4938,8 @@ func _open_look_editor() -> void:
 	look_editor.show_eyes(preview.model)
 	preview.position = token.position
 	preview_pending = null
-	if str(look_draft.get("of", "")) == _my_key():
+	var look_draft: Dictionary = look_drafts.get(_whose(), {})
+	if not look_draft.is_empty():
 		look_editor.go_on(look_draft)
 		if look_draft.get("seat") != null and not riding.mine().is_empty():
 			riding.trial = look_draft["seat"]
@@ -4931,12 +4950,14 @@ func _open_look_editor() -> void:
 # Away from the Look tab without Save or Cancel: what was changed waits there.
 func _leave_look() -> void:
 	if not look_saving:
-		look_draft = look_editor.draft()
+		var look_draft: Dictionary = look_editor.draft()
 		if riding.trial != null:
 			look_draft = {"look": look_editor.look.duplicate(true), "touched": look_editor.touched.duplicate()}
 			look_draft["seat"] = riding.trial
-		if not look_draft.is_empty():
-			look_draft["of"] = _my_key()
+		if look_draft.is_empty():
+			look_drafts.erase(_whose())
+		else:
+			look_drafts[_whose()] = look_draft
 	_close_look_editor()
 
 
@@ -4955,7 +4976,7 @@ func _close_look_editor() -> void:
 	if look_then.is_valid():
 		look_then = Callable()
 		dm.looks_window.back()
-	sheet.tabs.mark("look", str(look_draft.get("of", "")) == _my_key())
+	sheet.tabs.mark("look", look_drafts.has(_whose()))
 	if joined and _playing():
 		hud.visible = true
 	if preview != null:

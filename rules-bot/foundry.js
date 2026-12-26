@@ -103,6 +103,7 @@ async function joinCharacter({ userId, actorId, sceneName }) {
     sceneId: scene.id,
     tokenId: token.id,
     character: {
+      id: actor.id,
       name: actor.name,
       hp: hp.value,
       maxHp: hp.max,
@@ -1165,6 +1166,7 @@ async function possessInfo({ sceneId, tokenId }) {
   return {
     actorId: t.actorId,
     character: {
+      id: t.actorLink ? actor.id : t.id,
       name: t.name,
       hp: hp.value,
       maxHp: hp.max,
@@ -1582,7 +1584,8 @@ async function actorSnapshot({ actorId }) {
   return { system: data.system, items: data.items, purse };
 }
 
-async function actorRestore({ actorId, snap }) {
+// story: what was written about them since then stays (story.js).
+async function actorRestore({ actorId, snap, story }) {
   const actor = game.actors.get(actorId);
   if (!actor) throw new Error("Character not found in Foundry.");
   const keep = new Set(snap.items.map((i) => i._id));
@@ -1600,6 +1603,11 @@ async function actorRestore({ actorId, snap }) {
     const keys = p.split("."), last = keys.pop(), o = keys.reduce((x, k) => x?.[k], back);
     back[foundry3dCore.moneyAt(actor, p)] = Number(o?.[last]) || 0;
     if (o) delete o[last];
+  }
+  const path = story ? foundry3dStory.path(actor) : "";
+  if (path.startsWith("system.")) {
+    const keys = path.split("."), last = keys.pop(), o = keys.reduce((x, k) => x?.[k], back);
+    if (o) o[last] = foundry3dStory.at(actor, path);
   }
   await actor.update(back);
   const hp = foundry3dCore.hp(actor);

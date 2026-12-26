@@ -32,49 +32,73 @@ function install() {
   };
 
   // Foundry's HTML as plain text, or null if that would lose something.
-  S.plain = (html) => {
-    const t = String(html ?? "").replace(/\s+/g, " ").replace(/<\/p>\s*<p>/gi, "\n\n").replace(/<br\s*\/?>\s*/gi, "\n").replace(/<\/?p>/gi, "");
-    if (/<[a-z!/]/i.test(t) || /@\w+\[|\[\[/.test(t)) return null;
-    return t.replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&").trim();
+  S.plain = (html, links) => { // links: also with links and rolls in it, which stay as they were typed
+    // (a space that must stay is a &nbsp;: html below)
+    const t = String(html ?? "").replace(/[ \t\r\n\f]+/g, " ").replace(/<\/p>\s*<p>/gi, "\n\n").replace(/<br\s*\/?>\s*/gi, "\n").replace(/<\/?p>/gi, "");
+    if (/<[a-z!/]/i.test(t) || (!links && /@\w+\[|\[\[/.test(t))) return null;
+    return t.replace(/&nbsp;|\u00a0/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&").trim();
   };
   S.html = (text) => {
-    const esc = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-    return String(text).replace(/\r/g, "").trim().split(/\n{2,}/).filter(Boolean).map((p) => `<p>${esc(p).replace(/\n/g, "<br>")}</p>`).join("");
+    const esc = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/^ +| {2,}| +$/gm, (s) => "&nbsp;".repeat(s.length));
+    const words = String(text).replace(/\r/g, "").replace(/\t/g, "    ").trimEnd();
+    return !words.trim() ? "" : words.split("\n\n").map((p) => `<p>${esc(p).replace(/\n/g, "<br>")}</p>`).join("");
   };
 
-  // Foundry's HTML -> blocks to show (journal.js f3dBlocks), with its links and rolls worked out.
-  S.blocks = async (html, of, gm) => {
+  // Parts only the GM may see.
+  S.secret = (html) => /class="(?![^"]*\brevealed\b)[^"]*\bsecret\b/.test(html);
+
+  // The bot is a GM, so Foundry would show it whatever a text points to: what this player may not see stays a mere name.
+  const allowed = async (html, user) => {
+    const parts = await Promise.all([...html.matchAll(/@(\w+)\[([^\]]*)\](?:\{([^}]*)\})?/g)].map(async (m) => {
+      const id = m[2].trim().split(/[\s#]/)[0];
+      const doc = m[1] === "UUID" || m[1] === "Embed" ? await globalThis.fromUuid?.(id)?.catch?.(() => null) : game.collections?.get?.(m[1])?.get?.(id);
+      const may = !doc || (doc.pack ? game.packs.get(doc.pack)?.testUserPermission?.(user, "LIMITED") !== false : doc.testUserPermission?.(user, m[1] === "Embed" ? "OBSERVER" : "LIMITED"));
+      return [m[0], may ? m[0] : m[3] || "..."];
+    }));
+    for (const [was, now] of parts) html = html.replace(was, () => now);
+    return html;
+  };
+
+  // Foundry's HTML -> blocks to show (journal.js f3dBlocks), with its links and rolls worked out. userId: who reads it.
+  S.blocks = async (html, of, gm, userId) => {
     if (!html) return [];
+    if (!gm) html = await allowed(html, game.users.get(userId));
     const editor = foundry.applications?.ux?.TextEditor?.implementation ?? globalThis.TextEditor;
     return globalThis.f3dBlocks((await editor?.enrichHTML?.(html, { secrets: gm, relativeTo: of })) ?? html, gm);
   };
 }
 
 // What an item is: blocks to show. gm: secret parts too.
-async function item({ itemId, gm, ...ref }) {
+async function item({ itemId, gm, reader, ...ref }) {
   const i = foundry3dStory.actor(ref).items.get(itemId);
   if (!i) throw new Error("That item is no longer on your sheet.");
-  const d = i.system?.description;
-  return foundry3dStory.blocks(typeof d === "string" ? d : typeof d?.value === "string" ? d.value : "", i, gm);
+  const d = !gm && i.system?.identified === false ? i.system.unidentified?.description : i.system?.description; // (magic nobody has recognised yet)
+  return foundry3dStory.blocks(typeof d === "string" ? d : typeof d?.value === "string" ? d.value : "", i, gm, reader);
 }
 
 // { who, notes, list, fixed }: list = who they are has formatting: as blocks to show; who is then only its words.
 // fixed = it can only be changed in Foundry.
-async function read({ gm, ...ref }) {
+async function read({ gm, reader, ...ref }) {
   const actor = foundry3dStory.actor(ref);
   const html = foundry3dStory.at(actor, foundry3dStory.path(actor)) || "";
   const who = foundry3dStory.plain(html), notes = String(actor.getFlag("foundry3d", "notes") ?? "");
   if (who !== null) return { who, notes, list: null };
-  const list = await foundry3dStory.blocks(html, actor, gm);
+  const list = await foundry3dStory.blocks(html, actor, gm, reader);
   const words = list.map((b) => b.h || (b.t || "").replace(/\[(?!lb\]|rb\])[^\]]*\]/g, "")).filter(Boolean).join("\n\n");
   // (somebody who doesn't see its secret parts must not write over them)
-  return { who: words.replace(/\[lb\]/g, "[").replace(/\[rb\]/g, "]"), notes, list, fixed: !gm && /class="[^"]*\bsecret\b/.test(html) };
+  return { who: words.replace(/\[lb\]/g, "[").replace(/\[rb\]/g, "]"), notes, list, fixed: !gm && foundry3dStory.secret(html) };
 }
 
-// field: "who" or "notes".
-async function write({ field, text, ...ref }) {
+// field: "who" or "notes". base: the texts the writer knew; if Foundry has another one by now, somebody else changed it
+// meanwhile, and nothing is written (false). flat: the writer knows that formatting goes. Without base it is written anyway.
+async function write({ field, text, base, flat, ...ref }) {
   const actor = foundry3dStory.actor(ref);
   const path = field === "who" ? foundry3dStory.path(actor) : "flags.foundry3d.notes";
+  const same = (a, b) => a.replace(/\s+/g, " ").trim() === b.replace(/\s+/g, " ").trim();
+  const now = String(foundry3dStory.at(actor, path) ?? "");
+  const words = field === "who" ? foundry3dStory.plain(now, true) : now;
+  if (field === "who" && foundry3dStory.secret(now) && !(game.users.get(ref.userId)?.role >= CONST.USER_ROLES.GAMEMASTER)) return false;
+  if (words === null ? !flat : Array.isArray(base) && ![...base, text].some((b) => same(String(b), words))) return false;
   await actor.update({ [path]: field === "who" ? foundry3dStory.html(text) : String(text) });
   return true;
 }

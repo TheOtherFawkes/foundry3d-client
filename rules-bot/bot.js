@@ -4359,7 +4359,7 @@ async function handle(from, msg) {
         const s = actingSession(from);
         if (!s) throw new Error("Join first.");
         const itemId = String(msg.itemId || "");
-        const list = await foundry(Story.item, { ...actorRef(s), itemId, gm: dms.has(from) }).catch((e) => (console.warn("Could not read an item: " + pageError(e)), [])); // (used up a moment ago)
+        const list = await foundry(Story.item, { ...actorRef(s), itemId, gm: dms.has(from), reader: from }).catch((e) => (console.warn("Could not read an item: " + pageError(e)), [])); // (used up a moment ago)
         await sendBlocks({ to: from, type: "item-text", itemId }, list);
         break;
       }
@@ -4367,7 +4367,7 @@ async function handle(from, msg) {
         // Who their character is, and their notes about it.
         const s = actingSession(from);
         if (!s) throw new Error("Join first.");
-        const r = await foundry(Story.read, { ...actorRef(s), gm: dms.has(from) });
+        const r = await foundry(Story.read, { ...actorRef(s), gm: dms.has(from), reader: from });
         const of = s.enemy ? "t:" + s.tokenId : "a:" + s.actorId;
         await sendBlocks({ to: from, type: "story", of, who: r.who, notes: r.notes, rich: !!r.list, fixed: !!r.fixed }, r.list || []);
         break;
@@ -4379,8 +4379,9 @@ async function handle(from, msg) {
         try {
           if (!what || !["who", "notes"].includes(msg.field)) throw new Error("There is nothing to save there.");
           const ref = what === "t" ? { sceneId: syncSceneId, tokenId: id } : { actorId: id };
-          await foundry(Story.write, { ...ref, userId: from, field: msg.field, text: String(msg.text ?? "") });
-          send(answer);
+          const base = Array.isArray(msg.base) ? msg.base.map(String) : [];
+          const done = await foundry(Story.write, { ...ref, userId: from, field: msg.field, text: String(msg.text ?? ""), base, flat: !!msg.flat });
+          send(done ? answer : { ...answer, clash: true }); // clash: somebody else changed it meanwhile
         } catch (e) {
           send({ ...answer, error: pageError(e) });
         }
@@ -4576,7 +4577,7 @@ async function handle(from, msg) {
           endScripts(playerRef(uid));
           // Their character: HP, items, everything as at the start of the turn.
           await tradesBack(p);
-          await foundry(F.actorRestore, { actorId: s.actorId, snap: p.snap });
+          await foundry(F.actorRestore, { actorId: s.actorId, snap: p.snap, story: true });
           // Enemies whose HP changed this turn get it back.
           const r = await foundry(F.getPositions, { sceneId: syncSceneId, tokens: [], sceneTag: s.scene });
           for (const e of r.enemies) {

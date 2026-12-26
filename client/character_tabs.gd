@@ -15,6 +15,7 @@ var skin := Callable()         # -> hud_skin.gd: what the open tab looks like. W
 var buttons := {}              # id -> Button
 var current := ""
 var _names := {}
+var _marked := {}
 
 
 func _init() -> void:
@@ -53,6 +54,8 @@ func set_tabs(list: Array) -> void:
 		move_child(b, buttons.size() + 1)  # (after the title, before Close)
 		buttons[id] = b
 		_names[id] = str(t[1])
+	for id in _marked:
+		mark(id, _marked[id])
 	show_current(current)
 
 
@@ -74,5 +77,6 @@ func show_current(id: String) -> void:
 
 # Something on this tab isn't saved yet.
 func mark(id: String, on: bool) -> void:
+	_marked[id] = on
 	if buttons.has(id):
 		buttons[id].text = _names[id] + (" *" if on else "")

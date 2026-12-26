@@ -116,6 +116,38 @@ const long = "The deserter kept nothing but the blade. ".repeat(12).trim();
   await mike.ask({ key: "C" });
   await until(() => mike.see(`m.sheet.tab == "story" and ${field("who")}.text.begins_with("<b>Teeth</b> & all")`), "opened again: the same tab, the same words");
 
+  // Spaces and empty lines stay, and saving never moves the caret.
+  const setWho = (html) => bot.run(`foundry(({ id, html }) => game.actors.get(id).update({ "system.description": html }).then(() => 1), { id: "${gret.id}", html: ${JSON.stringify(html)} })`);
+  await mike.ask({ do: `${field("who")}.text = "Two  spaces.\n\n\n  - a list\n"` });
+  await click(`${field("who")}.get_global_rect()`);
+  await mike.ask({ do: `${field("who")}.set_caret_line(3); ${field("who")}.set_caret_column(5)` });
+  await mike.ask({ do: "m.sheet.story.flush()" });
+  await until(() => /list/.test(gret.system.description), "saved while the field is open");
+  await bot.run(`sendSheets("p1")`); await wait(400);
+  check((await mike.see(`[${field("who")}.text, ${field("who")}.get_caret_line(), ${field("who")}.get_caret_column()]`)).join("|") === "Two  spaces.\n\n\n  - a list\n|3|5", "the text and the caret stay: " + JSON.stringify(await mike.see(`${field("who")}.text`)));
+  check((await bot.run(`foundry(Story.read, { actorId: "${gret.id}", gm: true })`)).who.trim() === "Two  spaces.\n\n\n  - a list", "Foundry gives it back as it was typed");
+  await setWho("<p>The GM's words.</p>"); await bot.run(`sendSheets("p1")`);
+  await until(() => mike.see(`${field("who")}.text == "The GM's words."`), "a change in Foundry shows, as nothing is unsaved here");
+  // Both change it.
+  await mike.ask({ do: `${field("who")}.text = "Mine."` });
+  await setWho("<p>The GM's newer words.</p>");
+  await mike.ask({ do: "m.sheet.story.flush()" });
+  await until(() => mike.see(`m.sheet.story.fields["who"]["row"].is_visible_in_tree()`), "both changed it: the player is asked");
+  check(/newer/.test(gret.system.description) && await mike.see(`${field("who")}.text == "Mine."`), "neither text is lost meanwhile");
+  await mike.shot("story_both");
+  await mike.press("Keep mine");
+  await until(() => gret.system.description === "<p>Mine.</p>", "Keep mine writes it");
+  await setWho('<p>Seen</p><section class="secret"><p>The GM only</p></section>');
+  await mike.ask({ do: `m._send({"type": "story-set", "of": "a:${gret.id}", "field": "who", "n": 5000, "text": "Gone", "flat": true})` });
+  await wait(300);
+  check(/The GM only/.test(gret.system.description), "a player can't write over the GM's secret part");
+  await setWho("<p>Mine.</p>"); await bot.run(`sendSheets("p1")`);
+  await until(() => mike.see(`${field("who")}.is_visible_in_tree() and ${field("who")}.text == "Mine."`), "plain again");
+  const snap = await bot.run(`foundry(F.actorSnapshot, { actorId: "${gret.id}" })`);
+  await setWho("<p>Written this turn.</p>");
+  await bot.run(`foundry(F.actorRestore, { actorId: "${gret.id}", snap: ${JSON.stringify(snap)}, story: true })`);
+  check(/this turn/.test(gret.system.description), "Reset turn leaves the story alone");
+
   // Into another character with something not saved yet.
   await click(`${field("notes")}.get_global_rect()`);
   await mike.ask({ type: "z" });
