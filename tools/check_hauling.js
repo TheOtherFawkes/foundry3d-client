@@ -1,7 +1,7 @@
 // Checks animals and vehicles from a character's starting gear, and hauling: two players near each other, slopes,
 // doors, a fight, letting go and picking up, an animal that pulls, riding, things on the cart, leaving and
 // coming back, the next scene, Reset turn. The whole rules bot and three real games around a stand-in for Foundry:
-//   node tools/check_hauling.js        (LOG=1: what they say; SHOTS=<folder>: pictures, in a window)
+//   node tools/check_hauling.js        (LOG=1: what they say; STOP=drop: only up to letting go; SHOTS=<folder>: pictures, in a window)
 const path = require("path");
 const { root, wait, check, until, newId, clone, Doc, Actor, relay, newWorld, files, server, startBot, startGame, problems, shots } = require("./stand_in");
 const hall = { format: 1, rooms: [{ p: [[-15, -7], [15, -7], [15, 7], [-15, 7]], h: 2.5 }], lines: [{ a: [0, -7], b: [0, 7], h: 2.5, w: -1 }], doors: [[0, 3, 1, 0, "Gate", 0]],
@@ -189,9 +189,26 @@ Actor.prototype.update = async function (c) { await write(); return plainUpdate.
   await until(async () => (await by(cart)) === "p:p1" && sword.system.equipped === false, "picked up again: the sword is away");
   await wait(600);
   check(/let go/.test(await hint(mike)), await hint(mike));
+  // Let go of while walking, with a slow Foundry: it stands still at once on both screens, no jerk and no turn.
+  const store = sync.updateEmbeddedDocuments;
+  sync.updateEmbeddedDocuments = async function (...a) { await wait(400); return store.apply(this, a); };
+  await walk("p1", 3, 1);
+  const goesOn = walk("p1", -2, 2);
+  await wait(700);
   await mike.ask({ key: "E" });
-  await until(async () => (await by(cart)) === "", "E lets go");
+  const how = (g) => g.see(`(func(n): return [n.position.x, n.position.z, n.rotation.y]).call(m.enemies["${cart}"]["node"])`);
+  const still = [[], []];
+  for (const t0 = Date.now(); Date.now() - t0 < 4000; await wait(30)) (await Promise.all([how(mike), how(gm)])).forEach((p, i) => still[i].push(p));
+  await goesOn;
+  check((await by(cart)) === "", "E lets go");
+  sync.updateEmbeddedDocuments = store;
+  for (const [i, who] of [[0, "whoever let go"], [1, "somebody else"]]) {
+    const l = still[i].slice(i ? 20 : 3), sum = l.slice(1).reduce((m, p, n) => m + apart(p, l[n]), 0), turn = l.slice(1).reduce((m, p, n) => m + Math.abs(Math.atan2(Math.sin(p[2] - l[n][2]), Math.cos(p[2] - l[n][2]))), 0);
+    check(sum < 0.3 && turn < 0.4, `it settles quietly for ${who}: moved ${sum.toFixed(2)}, turned ${turn.toFixed(2)} (${l.length} looks)`);
+    if (process.env.LOG) console.log(l.map((p) => p.map((n) => n.toFixed(2)).join(" ")).join(" | "));
+  }
 
+  if (process.env.STOP === "drop") process.exit(problems() ? 1 : 0);
   // ---------- A fight ----------
   await wait(500);
   await beside("p1", cart);

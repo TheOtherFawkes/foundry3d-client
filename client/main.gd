@@ -4022,7 +4022,9 @@ func _move_enemy(en: Dictionary, delta: float) -> void:
 		var step := minf(dist, (float(en.get("speed", ENEMY_SPEED)) if not path.is_empty() else ENEMY_SPEED) * delta)
 		node.position += offset / dist * step
 		speed = step / maxf(delta, 0.0001)
-		node.rotation.y = lerp_angle(node.rotation.y, atan2(-offset.x, -offset.z), clampf(delta * 10.0, 0.0, 1.0))
+		# (A last little bit is no walk: it doesn't turn that way first.)
+		var face := atan2(-offset.x, -offset.z) if dist > 0.15 or not path.is_empty() else float(en["rot"])
+		node.rotation.y = lerp_angle(node.rotation.y, face, clampf(delta * 10.0, 0.0, 1.0))
 	else:
 		node.position = to if dist <= 0.01 or en["dead"] else node.position
 		node.rotation.y = lerp_angle(node.rotation.y, float(en["rot"]), clampf(delta * 8.0, 0.0, 1.0))

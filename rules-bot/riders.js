@@ -160,6 +160,7 @@ module.exports = (on) => {
   // Whoever pulls something already takes it behind that.
   function hook(sc, id, key, gap, at) {
     const v = checkHook(sc, id, key);
+    v.left = null;
     v.by = ""; // (from whoever pulled it so far)
     const last = train(sc, key).at(-1);
     Object.assign(v, { by: last ? "e:" + last.id : key, gap: gap > 0.2 && gap < 20 ? r2(gap) : GAP, trail: [], at: { y: 0, rot: 0, ...at } });
@@ -169,13 +170,16 @@ module.exports = (on) => {
   // It stays where it is. at: where they saw it, if that is about there; false = it is put elsewhere right now.
   function unhook(sc, id, at = null) {
     const v = all(sc).get(id);
+    if (v) v.left = null;
     if (!v?.by) return null;
     v.by = "";
     v.trail = [];
     if (at && v.at && flat(at, v.at) < 2) v.at = { ...v.at, ...at };
     if (v.at && at !== false) {
       on.set(sc, "e:" + id, v.at);
-      on.write(sc, ["e:" + id], v.at);
+      // Until Foundry has it, everybody goes on hearing this place from us, not the one it had before.
+      const left = (v.left = v.at);
+      Promise.resolve(on.write(sc, ["e:" + id], v.at)).finally(() => setTimeout(() => { if (v.left === left) v.left = null; }, 300));
     }
     on.hook(id, null);
     return v;
@@ -273,7 +277,7 @@ module.exports = (on) => {
   function entry(sc, e) {
     const v = all(sc).get(e.id);
     if (!v) return {};
-    const at = (v.driver || v.by) && v.at ? { x: v.at.x, z: v.at.z, y: v.at.y, rot: v.at.rot } : {};
+    const at = (v.driver || v.by || v.left) && v.at ? { x: v.at.x, z: v.at.z, y: v.at.y, rot: v.at.rot } : {};
     return { ...at, rv: { m: v.m, r: v.r, n: v.n, s: v.s, h: v.h, f: v.f, c: v.c, k: v.keys, d: v.driver, ...ownSeats(sc, v), ...(v.by ? { by: v.by, g: v.gap } : {}) } };
   }
 
