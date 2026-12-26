@@ -296,6 +296,7 @@ A scene the party walks through by itself while the players talk: an endless roa
 - A fight stops the trip. Set off again afterwards.
 - Everybody sees the same scenery, also those who join on the way. "Another layout" places it differently. Nobody bumps into it, and none grows where a floor, a room or an object is.
 - Camps and places for encounters can be built along the road: it starts at the middle of the map and goes up. The GM's camera goes along with the party while it is near it; **P** (or View > Go to the players) brings it back to them, in any scene.
+- Every scene opens with the GM's view over what is built in it. **Shift+Home** (or View > Go to what is built, or **F** with nothing picked) brings the view back there at any time.
 - Scenery pops up instead of fading in: Draw distance is off.
 
 ## Rain and snow

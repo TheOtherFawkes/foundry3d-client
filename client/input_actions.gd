@@ -58,8 +58,9 @@ static var ACTIONS := [
 	{"id": "pan_fast", "mode": "gm", "keys": [[KEY_SHIFT, 0]], "label": "(hold) move the camera faster"},
 	{"id": "cam_turn_left", "mode": "gm", "pos": true, "keys": [[KEY_Q, 0]], "group": "cam_turn", "label": "turn the camera 45°", "name": "turn camera left"},
 	{"id": "cam_turn_right", "mode": "gm", "pos": true, "keys": [[KEY_E, 0]], "group": "cam_turn", "name": "turn camera right"},
-	{"id": "frame_selection", "mode": "gm", "keys": [[KEY_F, 0]], "label": "frame the selection"},
+	{"id": "frame_selection", "mode": "gm", "keys": [[KEY_F, 0]], "label": "frame the selection, or all that is built if nothing is picked"},
 	{"id": "find_players", "mode": "gm", "keys": [[KEY_P, 0]], "label": "go to the players"},
+	{"id": "show_built", "mode": "gm", "keys": [[KEY_HOME, M_SHIFT]], "label": "go to what is built"},
 	{"id": "view_reset", "mode": "gm", "keys": [[KEY_HOME, 0]], "label": "reset the view (angle and zoom)"},
 	{"id": "select_add", "mode": "gm", "keys": [[KEY_SHIFT, 0]], "label": "(hold) a click adds to the selection"},
 	{"id": "delete", "mode": "gm", "keys": [[KEY_DELETE, 0], [KEY_BACKSPACE, 0]], "label": "remove the selection"},
@@ -235,6 +236,19 @@ static func is_typing(from: Node) -> bool:
 	# A dialog (Save as, Open, ...) is a Window with its own focus: check every
 	# open window embedded in the main one as well.
 	return from.is_inside_tree() and _text_focused(from.get_tree().root)
+
+
+# A field one is done typing in (Enter, Esc) gives the keyboard back. Godot leaves it with the
+# focus, and then no hotkey worked any more, Esc neither, until the map was clicked.
+static func let_go_when_done(c: Control) -> void:
+	if not c is LineEdit or c.has_meta("lets_go"):
+		return
+	c.set_meta("lets_go", true)
+	(c as LineEdit).editing_toggled.connect(func(on: bool):
+		if not on:
+			(func():
+				if is_instance_valid(c) and c.has_focus() and not (c as LineEdit).is_editing():
+					c.release_focus()).call_deferred())
 
 
 # True if a text field has focus in vp or in a visible window embedded in it.

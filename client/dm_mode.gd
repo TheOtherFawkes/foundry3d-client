@@ -162,6 +162,7 @@ var orbit_button := 0          # mouse button turning the camera (0 = none)
 var orbit_from := Vector2.ZERO # where that drag began
 var orbit_at := Vector3.ZERO   # what it turns around
 var orbit_moved := false       # false = still a click
+var await_party := false       # an empty travel scene was opened: the view goes to the party once the rules bot says where it is
 var cam_yaw := 0.0             # camera turn around the focus (0 = looking north)
 var cam_pitch := CAM_PITCH_DEFAULT  # camera height angle above the ground
 var cam_glide := {}            # Q / E / F / Home: the glide in progress {yaw0, yaw1, pitch0, pitch1, focus0, focus1, zoom0, zoom1, t, d}; {} = none
@@ -798,6 +799,9 @@ func on_message(msg: Dictionary) -> void:
 				if _same_state(keep["state"], undo_last):
 					undo_stack = keep["undo"]
 					redo_stack = keep["redo"]
+			else:
+				builder.level_spin.value = 0.0
+				look_at_built()
 			builder.sync_sky()
 			fx_panel.sync()
 			mixer.sync_scene()
@@ -3094,6 +3098,8 @@ func _on_view_menu(id: int) -> void:
 			panels.open_all(false)
 		8:
 			_find_players()
+		9:
+			_show_built()
 
 
 func _on_help_menu(_id: int) -> void:
@@ -3966,6 +3972,8 @@ func _on_new() -> void:
 func _new_scene() -> void:
 	builder.clear_selection()
 	view.clear()
+	builder.level_spin.value = 0.0
+	look_at_built()
 	view.set_sky({})
 	view.door_open.clear()
 	view.set_weather_over(null)
@@ -4740,6 +4748,8 @@ func _camera_keys(event: InputEvent) -> bool:
 		_frame_selection()
 	elif k.is_action_pressed("find_players"):
 		_find_players()
+	elif k.is_action_pressed("show_built"):  # (first: Shift+Home also matches Home)
+		_show_built()
 	elif k.is_action_pressed("view_reset"):
 		_reset_view()
 	else:
@@ -4771,13 +4781,88 @@ func _turn_camera(dir: int) -> void:
 func _frame_selection() -> void:
 	var box = _selection_box()
 	if box == null:
-		var msg := "Nothing is selected, so %s has nothing to frame." % InputActions.key_text("frame_selection")
-		if edit_mode:
-			_status(msg)
-		else:
-			_gm_status(msg)
+		_show_built()
 		return
 	_frame(box, 2.0)  # a single object still gets room around it
+
+
+# Shift+Home, or F with nothing picked: to what is built in this scene, all of it in the picture.
+func _show_built() -> void:
+	var to := _built_view()
+	_glide_to(cam_yaw, cam_pitch, to[0], to[1], FRAME_GLIDE_TIME)
+
+
+# The same at once and from the usual angle: another scene has been opened. Without this the
+# camera stays wherever the last scene left it, and after a journey that is thousands of squares away.
+func look_at_built() -> void:
+	await_party = view.road.on() and view.spawn == null and _built_box() == null
+	_stop_glide()
+	orbit_button = 0
+	cam_yaw = 0.0
+	cam_pitch = CAM_PITCH_DEFAULT
+	var to := _built_view()
+	focus = to[0]
+	zoom = to[1]
+	_update_camera()
+
+
+# After another map was generated here: only when it can't be seen from where the camera is.
+func look_if_lost() -> void:
+	var box = _built_box()
+	if box != null and (camera.is_position_behind(box.get_center()) or not get_viewport().get_visible_rect().has_point(camera.unproject_position(box.get_center()))):
+		look_at_built()
+
+
+# [focus, zoom] with all that is built in view; in an empty scene the spawn point, else where the
+# party walks on its road, else the middle of the map.
+func _built_view() -> Array:
+	var box = _built_box()
+	if box == null:
+		var at := Vector3.ZERO
+		if view.spawn != null:
+			at = view.spawn
+		elif view.road.on():
+			at.z = -float(view.road.trip.get("s", 0.0))
+		return [at, ZOOM_DEFAULT]
+	return [box.get_center(), maxf(_zoom_for(maxf(box.size.x, box.size.z) * 0.6), ZOOM_DEFAULT)]
+
+
+# The box around what is built, or null. A few things far away from all others (distant
+# mountains, something that got lost) don't count.
+func _built_box():
+	var pts: Array = []
+	for r in view.rooms:
+		for p in r["pts"]:
+			pts.append(Vector3(p.x, r.get("y", 0.0), p.y))
+	for l in view.lines + view.ramps:
+		for p in [l["a"], l["b"]]:
+			pts.append(Vector3(p.x, l.get("y", l.get("y0", 0.0)), p.y))
+	for o in view.props.values():
+		if not o.get("far", false):
+			pts.append((o["node"] as Node3D).position)
+	for list in [view.roofs, view.walls]:
+		for o in list.values():
+			pts.append((o["node"] as Node3D).position)
+	for b: Vector3i in view.rock.blocks:
+		pts.append((Vector3(b) + Vector3(0.5, 0.0, 0.5)) * view.rock.N * view.rock.CELL)
+	if pts.is_empty():  # only shaped or painted ground
+		for g in view.grounds:
+			for p in g["outer"]:
+				pts.append(Vector3(p.x, 0.0, p.y))
+	if pts.is_empty():
+		return null
+	var axes: Array = [[], [], []]
+	for p: Vector3 in pts:
+		for i in 3:
+			axes[i].append(p[i])
+	var out := pts.size() / 20 if pts.size() >= 40 else 0  # (this many at each end of each axis)
+	var a := Vector3.ZERO
+	var b := Vector3.ZERO
+	for i in 3:
+		axes[i].sort()
+		a[i] = axes[i][out]
+		b[i] = axes[i][-1 - out]
+	return AABB(a, b - a)
 
 
 # P: to the players' characters in the scene that is open, wherever the view was.
@@ -4796,13 +4881,16 @@ func _find_players() -> void:
 # Glides to a view with all of the box in it, and at least `least` squares.
 func _frame(b: AABB, least: float) -> void:
 	var size := maxf(maxf(b.size.x, b.size.z), least)
-	# Godot's field of view is vertical by default: at this distance the
-	# selection takes about half the view's height.
-	var dist := size / tan(deg_to_rad(camera.fov) * 0.5)
 	var gliding := not cam_glide.is_empty()
 	var yaw: float = float(cam_glide["yaw1"]) if gliding else cam_yaw
 	var pitch: float = float(cam_glide["pitch1"]) if gliding else cam_pitch
-	_glide_to(yaw, pitch, b.get_center(), clampf(dist / CAM_DIST_PER_ZOOM, ZOOM_LEAST, ZOOM_MOST), FRAME_GLIDE_TIME)
+	_glide_to(yaw, pitch, b.get_center(), _zoom_for(size), FRAME_GLIDE_TIME)
+
+
+# Godot's field of view is vertical by default: at this distance something of that size
+# takes about half the view's height.
+func _zoom_for(size: float) -> float:
+	return clampf(size / tan(deg_to_rad(camera.fov) * 0.5) / CAM_DIST_PER_ZOOM, ZOOM_LEAST, ZOOM_MOST)
 
 
 # The box around what F frames, or null when nothing is selected.
@@ -8709,6 +8797,7 @@ const EDIT_ITEMS := [
 ]
 const VIEW_ITEMS := [
 	[8, "Go to the players", "find_players", "Moves your view to the players' characters, all of them in the picture. Only your view moves."],
+	[9, "Go to what is built", "show_built", "Moves your view over everything that is built in this scene, all of it in the picture."],
 	[-1],
 	[6, "Open all windows", "", "Open every window of this mode; those beyond the four side windows float."],
 	[7, "Close all windows", "", "Close them all. The tool strip opens each one again."],

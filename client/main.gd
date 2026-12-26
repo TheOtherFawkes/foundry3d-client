@@ -325,6 +325,7 @@ var roll_label                 # rolls and answers, a line in the messages (hud.
 func _ready() -> void:
 	add_child(DebugLog.new())  # first: the debug log (user://debug/<session>/) catches everything after it
 	InputActions.setup()  # named key actions first: every panel and hotkey uses them
+	get_viewport().gui_focus_changed.connect(InputActions.let_go_when_done)
 	get_tree().set_auto_accept_quit(false)  # closing the window asks first when the GM has unsaved changes (_notification)
 	link = FoundryLink.new()
 	add_child(link)
@@ -2263,6 +2264,9 @@ func _on_module_message(msg: Dictionary) -> void:
 			view.road.trip = {"p": bool(msg.get("p", false)), "on": bool(msg.get("on", false)), "s": float(msg.get("s", 0.0)), "v": maxf(0.0, float(msg.get("v", 0.0)))}
 			if is_dm:
 				dm.travel_ui.sync()
+				if dm.await_party:
+					dm.look_at_built()
+					dm.await_party = false
 		"route-get":
 			_answer_route(msg)
 		"place-get":

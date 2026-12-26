@@ -604,6 +604,8 @@ func _row_at(pos: Vector2) -> Dictionary:
 func _on_tree_input(e: InputEvent) -> void:
 	if not e is InputEventMouseButton or not e.pressed:
 		return
+	if not groups_only and _search.has_focus():
+		_search.release_focus()  # done searching: Esc and the other keys are the map's again
 	var m := _row_at(e.position)
 	if groups_only and e.button_index == MOUSE_BUTTON_LEFT and m.has("group") and not e.double_click \
 			and _tree.get_column_at_position(e.position) == NAME:

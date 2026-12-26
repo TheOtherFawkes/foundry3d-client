@@ -801,6 +801,7 @@ func _generate() -> void:
 	dm.mixer.sync_scene()
 	dm._redraw_logic()
 	dm.undo_commit()
+	dm.look_if_lost()
 	var msg := "Made %d %s" % [r["rooms"], {"cave": "chambers", "town": "houses", "land": "trees"}.get(s["kind"], "rooms")]
 	if r["rooms"] < r["wanted"]:
 		msg += " (%d asked; no room for more with these sizes)" % r["wanted"]
