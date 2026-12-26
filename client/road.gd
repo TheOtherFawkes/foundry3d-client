@@ -181,7 +181,7 @@ func material() -> Material:
 	if _mat == null:
 		_mat = ShaderMaterial.new()
 		_mat.shader = Shader.new()
-		_mat.shader.code = SHADER + SceneFx.LIGHT_CODE.replace("instance uniform float holds_light", "const float holds_light")
+		_mat.shader.code = SceneFx.with_light(SHADER)
 	var path: Dictionary = view.travel["path"]
 	_like = [view.material_for(path) if not path.is_empty() else view.floor_mat, view.material_for(view.base) if not view.base.is_empty() else view.floor_mat]
 	for i in 2:

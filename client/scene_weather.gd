@@ -77,13 +77,17 @@ float cover_at(vec2 p) {
 """
 # The scene's lights light it from every side (the falloff of scene_fx.gd LIGHT_CODE).
 const LIT := """
+global uniform sampler2D lamps_info : filter_nearest, repeat_disable;  // lamp_share.gd
 void light() {
 	float lit = ATTENUATION * 0.5;
+	if (LIGHT_IS_DIRECTIONAL) {
+		DIFFUSE_LIGHT += LIGHT_COLOR / PI * lit;
+	}
 	if (!LIGHT_IS_DIRECTIONAL) {
 		float x = pow(max(1.0 - sqrt(clamp(ATTENUATION, 0.0, 1.0)), 0.0), 0.25);
-		lit = pow(clamp((1.0 - x) / max(1.0 - SPECULAR_AMOUNT * 0.5, 0.001), 0.0, 1.0), 2.2);
+		lit = pow(clamp((1.0 - x) / max(1.0 - texelFetch(lamps_info, ivec2(int(SPECULAR_AMOUNT * 0.5), 1), 0).w, 0.001), 0.0, 1.0), 2.2);
+		DIFFUSE_LIGHT = max(DIFFUSE_LIGHT, LIGHT_COLOR / PI * lit);
 	}
-	DIFFUSE_LIGHT += LIGHT_COLOR / PI * lit;
 }
 """
 const HEADER := """

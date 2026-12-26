@@ -19,6 +19,7 @@ extends Node3D
 # hides one character from another. Visuals are plain point lights
 # with shadows by quality; nothing is ray traced. LIGHT_CODE gives them their
 # falloff: full light to the bright radius, then evenly down to nothing at the dim one.
+# Lights don't add up: the brightest one counts (light_at, and lamp_share.gd on screen).
 #
 # Walls, floors, roofs and shut doors block every light at every quality: a light
 # that can't cast shadows doesn't shine. Quality (0 low, 1 medium, 2 high) limits
@@ -32,6 +33,7 @@ const SceneSky := preload("res://scene_sky.gd")
 const SceneWeather := preload("res://scene_weather.gd")
 const DarkVolume := preload("res://dark_volume.gd")
 const MistLight := preload("res://mist_light.gd")
+const LampShare := preload("res://lamp_share.gd")
 
 const BASE_WORDS := {"dark": 0.0, "dim": 0.27, "bright": 1.0}  # base light in older scenes (dim: as bright as it was)
 const BASE_DIM := 0.1              # rules: less base light than this counts as dark ...
@@ -44,23 +46,73 @@ const SHADOW_BIAS := 0.1           # Godot's own values push shadows so far that
 const SHADOW_NORMAL_BIAS := 0.4    # much less than this draws stripes
 const HOLDER_LAYERS := 16          # visual layers 5-20: one per object or character in whose light objects cast shadows
 # Added to every standard material's shader (all materials with the same settings
-# share one shader). ATTENUATION is Godot's falloff (1 - x^4)^2 times the shadow,
-# x = distance / range; a light carries its bright / dim radius in light_specular.
+# share one shader), by with_light(). ATTENUATION is Godot's falloff (1 - x^4)^2 times the
+# shadow, x = distance / range; light_specular tells which lamp of lamp_share.gd it is.
 const LIGHT_MARK := "scene_fx_light"
+const HOLDS := "instance uniform float holds_light = 0.0;  // 1 on what holds a light: lit on every side"
 const LIGHT_CODE := """
 // scene_fx_light
-instance uniform float holds_light = 0.0;  // 1 on what holds a light: lit on every side
 void light() {
-	float amount;
 	if (LIGHT_IS_DIRECTIONAL) {
-		amount = clamp(dot(NORMAL, LIGHT), 0.0, 1.0) * ATTENUATION;
+		float amount = clamp(dot(NORMAL, LIGHT), 0.0, 1.0) * ATTENUATION;
+		DIFFUSE_LIGHT += LIGHT_COLOR / PI * amount;
+		SPECULAR_LIGHT += LIGHT_COLOR / PI * amount * ALBEDO * METALLIC;
 	} else {
-		float x = pow(max(1.0 - sqrt(clamp(ATTENUATION, 0.0, 1.0)), 0.0), 0.25);
-		float level = clamp((1.0 - x) / max(1.0 - SPECULAR_AMOUNT * 0.5, 0.001), 0.0, 1.0);
-		amount = pow(level, 2.2) * max(smoothstep(0.0, 0.15, dot(NORMAL, LIGHT)), holds_light * 0.7);
+		// (l_: names the shaders this goes into don't have)
+		int l_me = int(SPECULAR_AMOUNT * 0.5);
+		vec4 l_at = texelFetch(lamps_info, ivec2(l_me, 0), 0);
+		vec4 l_look = texelFetch(lamps_info, ivec2(l_me, 1), 0);
+		float l_x = distance(lamp_spot, l_at.xyz) / max(l_at.w, 0.001);
+		float l_all_sides = holds_light * 0.7;
+		float l_side = max(smoothstep(0.0, 0.15, dot(NORMAL, LIGHT)), l_all_sides);
+		float l_amount = pow(lamp_even(l_x, l_look.w), 2.2) * l_side;
+		if (l_amount > 0.0) {
+			// ATTENUATION without Godot's own falloff = the shadow.
+			float l_x4 = l_x * l_x * l_x * l_x;
+			float l_shadow = clamp(ATTENUATION / max((1.0 - l_x4) * (1.0 - l_x4), 0.0001), 0.0, 1.0);
+			vec3 l_share = vec3(1.0);
+			int l_others = int(texelFetch(lamps_info, ivec2(l_me, 2), 0).r);
+			if (l_others > 0 && l_shadow > 0.0) {
+				// How bright each lamp looks here, in even steps for the eye (hence no pow 2.2).
+				vec3 l_own = l_look.rgb * lamp_even(l_x, l_look.w) * sqrt(l_side);
+				vec3 l_sum = l_own;
+				vec3 l_most = l_own;
+				vec3 l_normal = (INV_VIEW_MATRIX * vec4(NORMAL, 0.0)).xyz;
+				ivec4 l_four;
+				for (int l_i = 0; l_i < l_others; l_i++) {
+					if (l_i % 4 == 0) {
+						l_four = ivec4(texelFetch(lamps_info, ivec2(l_me, 3 + l_i / 4), 0));
+					}
+					int l_k = l_four[l_i % 4];
+					vec4 l_its = texelFetch(lamps_info, ivec2(l_k, 0), 0);
+					vec3 l_d = lamp_spot - l_its.xyz;
+					if (dot(l_d, l_d) >= l_its.w * l_its.w) {
+						continue;
+					}
+					float l_far = length(l_d);
+					float l_face = max(smoothstep(0.0, 0.15, dot(l_normal, -l_d) / max(l_far, 0.001)), l_all_sides);
+					if (l_face <= 0.0) {
+						continue;
+					}
+					vec4 l_shine = texelFetch(lamps_info, ivec2(l_k, 1), 0);
+					vec3 l_gives = l_shine.rgb * lamp_even(l_far / l_its.w, l_shine.w) * sqrt(l_face);
+					if (max(l_gives.r, max(l_gives.g, l_gives.b)) < 0.004) {
+						continue;  // (too little to see; what follows is the slow part)
+					}
+					l_gives *= sqrt(lamp_seen(l_k, l_d + l_normal * 0.2));
+					l_sum += l_gives;
+					l_most = max(l_most, l_gives);
+				}
+				if (l_sum != l_own) {
+					vec3 l_mine = max(ALBEDO, vec3(0.002)) * LIGHT_COLOR / PI * l_amount;
+					l_share = lamp_linear(lamp_encoded(l_mine) * l_most / max(l_sum, vec3(0.00001))) / max(l_mine, vec3(0.00001));
+				}
+			}
+			vec3 l_light = LIGHT_COLOR / PI * l_amount * l_shadow * l_share;
+			DIFFUSE_LIGHT += l_light;
+			SPECULAR_LIGHT += l_light * ALBEDO * METALLIC;
+		}
 	}
-	DIFFUSE_LIGHT += LIGHT_COLOR / PI * amount;
-	SPECULAR_LIGHT += LIGHT_COLOR / PI * amount * ALBEDO * METALLIC;
 }
 """
 const MAX_ON := [6, 12, 24]        # lights shining at once, by quality
@@ -103,6 +155,7 @@ var find_character: Callable      # set by main: a character's name (lower case)
 var own: Node3D                   # set by main: our own character ...
 var own_bodies: Array = []        # ... and the bodies shown for it (one casts its shadow)
 
+var lamps := LampShare.new()      # what each lamp gives where several shine
 var _sources: Array = []          # {node: OmniLight3D (neg: DarkVolume), b, d, neg, prop: id or -1, name, pos, h, holder, person}
 var _old_sources := {}            # while rebuilding: those from before not used again yet, by how they shine
 var _players: Array = []          # {node: AudioStreamPlayer3D, r, v, prop, name, pos, muffled, holder}
@@ -121,7 +174,12 @@ var _t_dark := 0.0
 var _dark_at := 0                 # msec when _update_dark last ran
 
 
+func _exit_tree() -> void:
+	lamps.clear()
+
+
 func _ready() -> void:
+	lamps.fx = self
 	_marks = Node3D.new()
 	add_child(_marks)
 	sky.fx = self
@@ -147,7 +205,6 @@ func _ready() -> void:
 	_vision_light.light_color = Color(0.85, 0.88, 1.0)
 	_vision_light.light_energy = 0.55
 	_vision_light.omni_attenuation = 0.0  # LIGHT_CODE works out the falloff
-	_vision_light.light_specular = 0.0
 	_vision_light.light_cull_mask = 0xFFFFFFFF & ~MistLight.LAYER
 	_vision_light.shadow_bias = SHADOW_BIAS
 	_vision_light.shadow_normal_bias = SHADOW_NORMAL_BIAS
@@ -229,14 +286,21 @@ func _sort_shadow(n: GeometryInstance3D) -> void:
 func _inspect_shader(shader: RID) -> void:
 	var code := RenderingServer.shader_get_code(shader)
 	if code != "" and not code.contains(LIGHT_MARK):
-		RenderingServer.shader_set_code(shader, code + LIGHT_CODE)
+		RenderingServer.shader_set_code(shader, with_light(code, true))
+
+
+# A shader's code with the scene's own light(). holds: its things can hold a light.
+static func with_light(code: String, holds := false) -> String:
+	LampShare.setup()
+	var head := LampShare.HEAD + (HOLDS if holds else "const float holds_light = 0.0;") + "\n"
+	return code.replace("void fragment() {", head + "void fragment() {\n\tlamp_spot = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;") + LIGHT_CODE
 
 
 # The radii, falloff and strength of a light (LIGHT_CODE reads them).
 static func _shape(n: OmniLight3D, b: float, d: float, strength := 1.0) -> void:
 	n.omni_range = maxf(d, 0.5)
 	n.omni_attenuation = 0.0
-	n.light_specular = clampf(b / n.omni_range, 0.0, SOFTEST)
+	n.set_meta("bright", clampf(b / n.omni_range, 0.0, SOFTEST))
 	n.light_energy = strength
 	n.light_cull_mask = 0xFFFFFFFF & ~MistLight.LAYER  # the mist works its light out itself
 	n.shadow_bias = SHADOW_BIAS
@@ -599,6 +663,7 @@ func _process(delta: float) -> void:
 	if _t_pick <= 0.0:
 		_t_pick = 0.5
 		_pick_lights()
+	lamps.update(shining(), delta)
 
 
 # Finds what each light and sound belongs to: its own object, or the object or

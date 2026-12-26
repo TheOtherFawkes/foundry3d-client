@@ -388,7 +388,9 @@ func to_data() -> Dictionary:
 		var se := snappedf(float(v.get("se", 0.0)), 0.001)  # how far the ground climbs up on it (soft_joins.gd)
 		var sit := int(v.get("sit", 0))  # how it stands on uneven ground (footing.gd)
 		var like := int(v.get("as", 0))  # floor, wall or ceiling for what is put on it (resting.gd)
-		var more := link or mnt != "" or tall != 1.0 or far == 1 or se > 0.0 or sit != 0 or like != 0
+		var plain: bool = v.get("ns", false)  # casts no shadow
+		var last := like != 0 or plain
+		var more := link or mnt != "" or tall != 1.0 or far == 1 or se > 0.0 or sit != 0 or last
 		if str(v.get("name", "")) != "" or blk >= 0 or hh != 0.0 or tilt or more:
 			oa.append(str(v.get("name", "")))
 		if blk >= 0 or hh != 0.0 or tilt or more:
@@ -401,20 +403,22 @@ func to_data() -> Dictionary:
 		if more:
 			oa.append(int(v["u"]) if link else 0)
 			oa.append(pu)
-		if mnt != "" or tall != 1.0 or far == 1 or se > 0.0 or sit != 0 or like != 0:
+		if mnt != "" or tall != 1.0 or far == 1 or se > 0.0 or sit != 0 or last:
 			oa.append(mnt)
-		if tall != 1.0 or far == 1 or se > 0.0 or sit != 0 or like != 0:
+		if tall != 1.0 or far == 1 or se > 0.0 or sit != 0 or last:
 			oa.append(tall)
-		if far == 1 or se > 0.0 or sit != 0 or like != 0:
+		if far == 1 or se > 0.0 or sit != 0 or last:
 			oa.append(far)
-			if v.get("fa", 0.0) > 0.0 or se > 0.0 or sit != 0 or like != 0:
+			if v.get("fa", 0.0) > 0.0 or se > 0.0 or sit != 0 or last:
 				oa.append(v.get("fa", 0.0))
-		if se > 0.0 or sit != 0 or like != 0:
+		if se > 0.0 or sit != 0 or last:
 			oa.append(se)
-		if sit != 0 or like != 0:
+		if sit != 0 or last:
 			oa.append(sit)
-		if like != 0:
+		if last:
 			oa.append(like)
+		if plain:
+			oa.append(1)
 		o.append(oa)
 	var rm := []
 	for r in rooms:
@@ -1028,6 +1032,7 @@ func _load_prop(o, spec_at: Callable) -> int:
 		set_prop_soft(pid, float(o[20]))
 	if pid >= 0:
 		_read_sit(props[pid], o)
+		set_prop_shadow(pid, not _no_shadow(o))
 	if pid >= 0 and o.size() >= 10 and o[9] is String:
 		props[pid]["name"] = str(o[9]).strip_edges()
 	return pid
@@ -1039,6 +1044,17 @@ func _read_sit(p: Dictionary, o: Array) -> void:
 		p["sit"] = int(o[21])
 	if o.size() >= 23 and _is_num(o[22]) and int(o[22]) in [1, 2, 3]:
 		p["as"] = int(o[22])  # what it counts as for what is put on it (resting.gd)
+
+
+# Casts no shadow: entry 23 of an object in the scene data.
+func _no_shadow(o: Array) -> bool:
+	return o.size() > 23 and _flag(o[23])
+
+
+func set_prop_shadow(id: int, on: bool) -> void:
+	if props.has(id) and props[id].get("ns", false) == on:
+		props[id]["ns"] = not on
+		_build_prop(props[id])
 
 
 const SHAPE_PARTS := ["rooms", "lines", "doors", "windows", "pieces", "ramps"]
@@ -1484,7 +1500,8 @@ func _change_prop(id: int, o: Array, spec_at: Callable) -> void:
 	_links_ok = false
 	var spec: Dictionary = spec_at.call(o, 5)
 	var far := o.size() > 18 and _flag(o[18])
-	var other: bool = far != p.get("far", false) or _far_fog(o) != p.get("fa", 0.0)
+	var other: bool = far != p.get("far", false) or _far_fog(o) != p.get("fa", 0.0) or _no_shadow(o) != p.get("ns", false)
+	p["ns"] = _no_shadow(o)
 	p["far"] = far
 	p["fa"] = _far_fog(o)
 	if other or (Textures.spec_key(spec) != Textures.spec_key(p["spec"]) and not Props.is_sprite_kind(p["kind"])):
@@ -4474,6 +4491,9 @@ func _build_prop(o: Dictionary) -> void:
 		_never_fade(n, o.get("fa", 0.0))
 		if Models.Pic.is_pic(o["kind"]):
 			_far_picture(n)
+	if o.get("ns", false):
+		for g: GeometryInstance3D in n.find_children("*", "GeometryInstance3D", true, false) + ([n] if n is GeometryInstance3D else []):
+			g.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(n)
 	o["node"] = n
 	if fx != null and fx.dm:

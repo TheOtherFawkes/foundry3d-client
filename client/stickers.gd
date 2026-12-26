@@ -69,6 +69,7 @@ void fragment() {
 	}
 	NORMAL = n;
 	LIGHT_VERTEX = v.xyz;
+	lamp_spot = (INV_VIEW_MATRIX * vec4(v.xyz, 1.0)).xyz;  // (scene_fx.gd with_light)
 	ALBEDO = c.rgb;
 	ALPHA = c.a;
 	ROUGHNESS = 0.92;
@@ -712,7 +713,7 @@ func _stand(s: Dictionary) -> void:
 	if mi == null:
 		if _stand_shader == null:
 			_stand_shader = Shader.new()
-			_stand_shader.code = STAND_SHADER + SceneFx.LIGHT_CODE.replace("instance uniform float holds_light", "const float holds_light")
+			_stand_shader.code = SceneFx.with_light(STAND_SHADER)
 			_stand_box = BoxMesh.new()
 		mi = MeshInstance3D.new()
 		mi.mesh = _stand_box
@@ -775,7 +776,7 @@ func _material(id: String, tint: String, a: float, order: int) -> ShaderMaterial
 		return m
 	if _shader == null:
 		_shader = Shader.new()
-		_shader.code = SHADER + SceneFx.LIGHT_CODE.replace("instance uniform float holds_light", "const float holds_light")
+		_shader.code = SceneFx.with_light(SHADER)
 	m = ShaderMaterial.new()
 	m.shader = _shader
 	m.render_priority = order

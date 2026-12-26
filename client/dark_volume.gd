@@ -121,12 +121,12 @@ void fragment() {
 		vec3 p = o + dir * (t0 + (float(i) + at) * len);
 		float more = amount(p) * len * sigma;
 		if (smoke && more > 0.0) {
-			vec3 light = even_light;
+			vec3 light = vec3(0.0);  // the brightest lamp counts, as everywhere (lamp_share.gd)
 			for (int k = 0; k < lamps; k++) {
 				float x = clamp((lamp_at[k].w - distance(p, lamp_at[k].xyz)) / max(lamp_at[k].w - lamp_light[k].w, 0.01), 0.0, 1.0);
-				light += lamp_light[k].rgb * pow(x, 2.2);
+				light = max(light, lamp_light[k].rgb * pow(x, 2.2));
 			}
-			seen += light * exp(-sum) * (1.0 - exp(-more));
+			seen += (even_light + light) * exp(-sum) * (1.0 - exp(-more));
 		}
 		sum += more;
 		if (sum > 7.0) {
@@ -222,7 +222,7 @@ func light_smoke(even: Color, wind: Vector2, delta: float) -> void:
 		var p: Vector3 = n.global_position - _at
 		var l: Color = n.light_color.srgb_to_linear() * n.light_energy
 		at.append(Vector4(p.x, p.y, p.z, n.omni_range))
-		light.append(Vector4(l.r, l.g, l.b, n.light_specular * n.omni_range))
+		light.append(Vector4(l.r, l.g, l.b, fx.LampShare.bright_of(n) * n.omni_range))
 	_mat.set_shader_parameter("lamps", at.size())
 	at.resize(LAMPS)
 	light.resize(LAMPS)

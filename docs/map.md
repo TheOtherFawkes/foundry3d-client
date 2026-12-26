@@ -144,6 +144,8 @@ there. "Target" notes below say where a job moves a part.
   in the World window.
 - `client/scene_weather.gd` (GM and players, made by `scene_fx.gd`): rain and snow, their
   sound, where it is dry, and whether somebody is inside (`inside`).
+- `client/lamp_share.gd` (GM and players, made by `scene_fx.gd`): where lamps overlap the brightest counts: what each
+  lamp gives, and how far each sees past walls, floors and rock. `client/tests/lamp_check.tscn`.
 - `client/mist_light.gd` (GM and players): how lamps light the mist of `client/scene_fog.gd`.
 - `client/dark_volume.gd` (GM and players, made by `scene_fx.gd`): a darkness source:
   its shape, how it looks, the light it stops, and what it hides for the rules.
