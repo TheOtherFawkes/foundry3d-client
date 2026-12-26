@@ -39,7 +39,7 @@ function tow(v, to) {
     const a = to.rot || 0;
     trail.length = 0;
     v.at = { x: to.x + Math.sin(a) * v.gap, z: to.z + Math.cos(a) * v.gap, y: to.y || 0, rot: a };
-    return;
+    return true;
   }
   // Back over their own tracks: what lies between is not walked twice.
   const again = trail.findIndex((p) => flat(p, to) < 0.3 && Math.abs(p.y - (to.y || 0)) < 0.5);
@@ -209,7 +209,13 @@ module.exports = (on) => {
     v.lost = null;
     const was = (v.at ??= on.place(sc, "e:" + v.id));
     if (!was) return;
-    tow(v, to);
+    if (tow(v, to) && on.spot) {
+      const guess = v.at;
+      on.spot(sc, to, guess).then((p) => {
+        if (v.by && flat(v.at, guess) < 0.01) v.at = { ...v.at, x: p.x, z: p.z, y: p.y };
+        v.fresh = true;
+      }).catch(() => {});
+    }
     if (flat(was, v.at) < 0.005 && Math.abs(was.y - v.at.y) < 0.01) return;
     on.set(sc, "e:" + v.id, v.at);
     on.zone(sc, "e:" + v.id, v.at.x, v.at.z, v.at.y);

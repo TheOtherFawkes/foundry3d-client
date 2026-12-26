@@ -165,8 +165,7 @@ func _tow(en: Dictionary, v: Dictionary, to: Vector3, face: float, delta: float)
 	var end: Vector3 = trail[-1] if not trail.is_empty() else at
 	if _flat(end, to) > JUMP or _flat(at, to) > gap + 3.0 * JUMP:
 		trail.clear()
-		at = to + Vector3(sin(face), 0, cos(face)) * gap
-		at.y = main.view.ground_at(Vector2(at.x, at.z), to.y)
+		at = main.view.spot_towards(to, Vector2(to.x + sin(face) * gap, to.z + cos(face) * gap))  # (behind them, not in the wall)
 		rot = face
 	else:
 		for i in trail.size():
@@ -479,7 +478,7 @@ func _free_side(en: Dictionary) -> Vector3:
 	for turn in [0.5, -0.5, 1.0, 0.0, 0.75, -0.75, 0.25, -0.25]:
 		for far in [maxf(box.x, 0.4) / 2.0 + 0.4, 0.7]:
 			var p := from + Vector3(0, 0, -1).rotated(Vector3.UP, node.rotation.y + turn * PI) * maxf(far, box.z / 2.0 + 0.4 if absf(turn) != 0.5 else far)
-			p.y = main.view.ground_at(Vector2(p.x, p.z), from.y)
+			p.y = main.view.floor_under(Vector2(p.x, p.z), from.y)
 			if absf(p.y - from.y) < 0.6 and main.view.can_stand(p, main.BODY_RADIUS) \
 					and main.view.slide_move(from, p - from, main.BODY_RADIUS).distance_to(p) < 0.3:
 				return p

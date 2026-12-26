@@ -2444,7 +2444,10 @@ func _inspect_char(add: Callable, id: String) -> void:
 		return now.call("pos", Vector3(snappedf(t.x, 0.01), snappedf((it.call()["node"] as Node3D).position.y, 0.05), snappedf(t.z, 0.01)))
 	var turn := func() -> float: return now.call("rot", snappedf(rad_to_deg(float(it.call().get("rot", 0.0))), 0.01))
 	var move := func(v: Vector3, rot: float) -> Dictionary: return {"type": "enemy-move", "x": v.x, "z": v.z, "y": maxf(0.0, v.y), "rot": deg_to_rad(rot)}
-	add.call("Position", TYPE_VECTOR3, pos, func(v): tell.call("creature position", "pos", v, move.call(v, turn.call()), move.call(pos.call(), turn.call())), "In metres; Y is the height.")
+	add.call("Position", TYPE_VECTOR3, pos, func(v):
+		if not is_equal_approx(v.x, pos.call().x) or not is_equal_approx(v.z, pos.call().z) or not view.rock.is_empty():
+			v.y = snappedf(floor_for(Vector2(v.x, v.z), maxf(v.y, 0.0)), 0.01)  # (never inside the rock, or under it)
+		tell.call("creature position", "pos", v, move.call(v, turn.call()), move.call(pos.call(), turn.call())), "In metres; Y is the height.")
 	add.call("Rotation", TYPE_FLOAT, turn, func(v): tell.call("creature rotation", "rot", v, move.call(pos.call(), wrapf(v, -180.0, 180.0)), move.call(pos.call(), turn.call())), "In degrees.")
 	add.call("Height", TYPE_INT, func(): return now.call("h", int(it.call().get("height", 50))), func(v):
 		tell.call("creature height", "h", int(v), {"type": "enemy-height", "h": int(v)}, {"type": "enemy-height", "h": now.call("h", int(it.call().get("height", 50)))}),
@@ -2940,7 +2943,7 @@ func _on_edit_menu(id: int) -> void:
 			builder.copy_selection()
 		3:
 			undo_mark("Paste")
-			builder.paste_at(focus)  # a menu paste goes to the middle of the view (Inkscape, GIMP)
+			builder.paste_at(focus, camera.unproject_position(focus))  # a menu paste goes to the middle of the view (Inkscape, GIMP)
 			undo_commit()
 		4:
 			if edit_mode:
@@ -5024,8 +5027,8 @@ func free_spot() -> Vector3:
 			for dx in range(-r, r + 1):
 				var n := c + Vector2i(dx, dz)
 				if not taken.has(n) and view.is_free(Vector2(n), view.edit_level) and (cave.is_empty() or cave.has(n) or _in_room(Vector2(n))):
-					return Vector3(n.x, view.ground_at(Vector2(n), view.edit_level), n.y)
-	return Vector3(focus.x, view.ground_at(Vector2(focus.x, focus.z), view.edit_level), focus.z)
+					return Vector3(n.x, floor_for(Vector2(n), view.edit_level), n.y)
+	return Vector3(focus.x, floor_for(Vector2(focus.x, focus.z), view.edit_level), focus.z)
 
 
 func _in_room(p: Vector2) -> bool:
@@ -5556,7 +5559,7 @@ func _gm_input(event: InputEvent) -> bool:
 			if selected_id != "" and enemies.has(selected_id):
 				var en: Dictionary = enemies[selected_id]
 				var t: Vector3 = en["target"]
-				_send_move(selected_id, Vector2i(roundi(t.x), roundi(t.z)),
+				_send_move(selected_id, Vector2(t.x, t.z),
 					wrapf(float(en["rot"]) - step, -PI, PI), -1.0, true)
 			return true
 		if event.is_action_pressed("delete"):
@@ -5747,9 +5750,8 @@ func _pick_one(hit: String, pid: String) -> void:
 # middle of a square, players' characters exactly there. All on the floor p is on.
 func _drop_spot(o: Dictionary, p: Vector3) -> Vector3:
 	var q: Vector3 = o["from"] + p - drag_floor
-	if not o["player"]:
-		q = q.round()
-	return Vector3(q.x, view.ground_at(Vector2(q.x, q.z), maxf(p.y, 0.0)), q.z)
+	var at: Vector3 = view.spot_towards(Vector3(p.x, maxf(p.y, 0.0), p.z), Vector2(q.x, q.z))  # (one of several: not in a cave's wall)
+	return at if o["player"] else _on_square(at, at.y)
 
 
 # The dragged ones are let go on floor point p (null: nowhere).
@@ -5764,7 +5766,7 @@ func _drop_group(p) -> void:
 				_send_here({"type": "player-move", "userId": o["id"], "x": snappedf(q.x, 0.01), "z": snappedf(q.z, 0.01), "y": snappedf(q.y, 0.01)})
 		elif enemies.has(o["id"]):
 			_new_order([o["id"]])
-			_send_move(o["id"], _cell_of(q), float(enemies[o["id"]]["rot"]), snappedf(q.y, 0.05))
+			_send_move(o["id"], Vector2(q.x, q.z), float(enemies[o["id"]]["rot"]), snappedf(q.y, 0.05))
 
 
 # Shows where the dragged ones would stand (null: nothing).
@@ -6196,7 +6198,7 @@ func _send_orders(orders: Array, text: String) -> void:
 
 # y < 0 keeps the enemy on the level it stands on (turning it); dragging puts it on the edited level.
 # turn: it only turns, wherever it is on its way.
-func _send_move(id: String, cell: Vector2i, rot: float, y := -1.0, turn := false) -> void:
+func _send_move(id: String, cell: Vector2, rot: float, y := -1.0, turn := false) -> void:
 	if y < 0.0:
 		y = snappedf((enemies[id]["node"] as Node3D).position.y, 0.05) if enemies.has(id) else view.edit_level
 	send.call({"type": "enemy-move", "id": id, "x": cell.x, "z": cell.y, "rot": rot, "y": y, "turn": turn})
@@ -6286,7 +6288,7 @@ func _on_duplicate() -> void:
 				var ey: float = snappedf((en["node"] as Node3D).position.y, 0.05)
 				if taken.has(n) or not (view.has_floor(Vector2(n), ey) if view.rock.is_empty() else view.is_free(Vector2(n), ey, (en["node"] as Node3D).position)):
 					continue
-				var copy := {"draw": en.get("drawn", false), "type": en["kind"], "model": en.get("model", ""), "x": n.x, "z": n.y, "rot": en["rot"], "y": ey,
+				var copy := {"draw": en.get("drawn", false), "type": en["kind"], "model": en.get("model", ""), "x": n.x, "z": n.y, "rot": en["rot"], "y": snappedf(view.floor_under(Vector2(n), ey), 0.01),
 					"attitude": ["enemy", "neutral", "friendly"][clampi(int(en.get("attitude", -1)), -1, 1) + 1]}
 				if str(en.get("lk", "")) != "" and enemy_looks.has(selected_id):
 					copy["look"] = creature_look.call(selected_id)  # a dressed NPC keeps its clothes
@@ -6366,7 +6368,7 @@ func _on_set_height() -> void:
 # The height of the floor somebody put down at p stands on, for the build level lv. Houses on a hill stand
 # at heights of their own: on the ground storey it is their floor, not the emptiness below it.
 func floor_for(p: Vector2, lv: float) -> float:
-	var y := view.ground_at(p, lv)
+	var y := view.floor_under(p, lv, true)
 	if view.on_floor == null and not view.on_ramp and view._on_terrain(lv):
 		y = view.ground_at(p, maxf(y, view.terrain_y(p)))  # (with the steps and slopes that lie on it)
 	return snappedf(y, 0.01)
@@ -6376,8 +6378,21 @@ func floor_for(p: Vector2, lv: float) -> float:
 func _creature_spot(screen: Vector2, plane: Vector3) -> Vector3:
 	var seen = _floor_point(screen, true)
 	var at: Vector3 = seen if seen != null else plane
-	var c := _cell_of(at)
-	return Vector3(c.x, floor_for(Vector2(c), maxf(at.y, 0.0)), c.y)
+	return _on_square(at, floor_for(Vector2(at.x, at.z), maxf(at.y, 0.0)))
+
+
+# The middle of the square at p on the floor at y. In a carved cave only where a body fits there on
+# that floor: else exactly at p, as close to the wall as one can stand.
+func _on_square(p: Vector3, y: float) -> Vector3:
+	var c := Vector2(_cell_of(p))
+	var g := floor_for(c, y)
+	if view.rock.is_empty() or view.rock.near(Vector2(p.x, p.z), y, 0.6) == -INF:
+		return Vector3(c.x, g, c.y)
+	var spot := Vector3(p.x, y, p.z)
+	var to: Vector3 = view.spot_towards(spot, c)
+	if Vector2(to.x, to.z).distance_to(c) < 0.02:
+		return Vector3(c.x, to.y, c.y)
+	return Vector3(snappedf(to.x, 0.01), snappedf(to.y, 0.01), snappedf(to.z, 0.01))
 
 
 # The free squares of the level in shuffled order: inside its rooms and carved caves, or around the view centre where there are none

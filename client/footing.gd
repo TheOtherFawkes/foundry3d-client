@@ -381,6 +381,8 @@ func floor_built(id: int) -> void:
 # Puts it on the ground where it is now.
 func put(id: int) -> void:
 	var o: Dictionary = view.props[id]
+	if not view.rock.is_empty():
+		_on_slope(id, o)
 	var s := _seat_of(o)
 	if s.is_empty():
 		return
@@ -389,6 +391,40 @@ func put(id: int) -> void:
 	if o.get("h", 0.0) != s["h"]:
 		view.set_prop_h(id, s["h"])
 	_know(o, true)
+
+
+# In a carved cave the floor rises and falls: what is moved along it is on a floor of another height
+# after a while, the one that is closest to where it is.
+func _on_slope(id: int, o: Dictionary) -> void:
+	var at := Vector2(o["x"], o["z"])
+	if what(at, o["y"], o.get("t", false)) is Dictionary:
+		return
+	var y := float(o["y"]) + float(o.get("h", 0.0))
+	var got: float = view.rock.near(at, y)
+	if got > view.terrain.height_at(at.x, at.y) and view.rock.inside(at, got):
+		relevel(id, got)
+
+
+# The object belongs to the floor at height y now, and what hangs on it too. It goes up or down with it.
+func relevel(id: int, y: float) -> void:
+	var o: Dictionary = view.props[id]
+	var up := snappedf(maxf(y, 0.0), 0.01) - float(o["y"])
+	if o.get("t", false):
+		o.erase("t")
+	(o["node"] as Node3D).position.y += up
+	view._follow(id)
+	o["y"] = float(o["y"]) + up
+	var on: Array = view.children_of(id)
+	var seen := {}
+	while not on.is_empty():
+		var c: int = on.pop_back()
+		if seen.has(c):
+			continue
+		seen[c] = true
+		view.props[c]["y"] = snappedf(float(view.props[c]["y"]) + up, 0.01)
+		view.props[c]["h"] = _tidy(float(view.props[c].get("h", 0.0)) - up)
+		on.append_array(view.children_of(c))
+	view._rel_update(id)
 
 
 # While many objects are dragged: as many as there is time for, the others when it ends.

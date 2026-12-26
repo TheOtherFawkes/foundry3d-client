@@ -2426,7 +2426,7 @@ func _queue_points(o: Dictionary, points: Array, led: bool) -> void:
 			var py: float = float(p[3]) if p.size() >= 4 and (p[3] is float or p[3] is int) else 0.0
 			if led:
 				var before: Vector3 = queue[-1][0] if not queue.is_empty() else o["to"]
-				py = view.ground_at(Vector2(float(p[0]), float(p[1])), maxf(before.y, py))
+				py = view.floor_under(Vector2(float(p[0]), float(p[1])), maxf(before.y, py))
 			queue.append([Vector3(float(p[0]), py, float(p[1])), yaw])
 	while queue.size() > MAX_QUEUED_SAMPLES:
 		queue.pop_front()
@@ -4025,7 +4025,7 @@ func _move_enemy(en: Dictionary, delta: float) -> void:
 		var full := Vector2(leg.x - path[0].x, leg.z - path[0].z).length()
 		var left := Vector2(at.x - path[0].x, at.y - path[0].z).length()
 		var way_y := lerpf(float(en["path_y"][0]), leg.y, clampf(left / maxf(full, 0.01), 0.0, 1.0))
-		var g := view.ground_at(at, maxf(keep_y, way_y))
+		var g := view.floor_under(at, maxf(keep_y, way_y))
 		node.position.y = g if g >= keep_y else maxf(g, keep_y - FALL_SPEED * delta)
 	else:
 		node.position.y = _follow_ground(at, keep_y, delta)
@@ -4090,6 +4090,15 @@ func _answer_place(msg: Dictionary) -> void:
 			"light": msg["them"].map(func(w):
 				var them = _place_of(w) if w is Dictionary else null
 				return light_pair(me, them) if them != null else null)})
+	elif msg.get("spots") is Array:
+		# Where the rules bot wants to put somebody: `from` = beside whom (their walls count), else the
+		# floor there, y = about how high.
+		_send({"type": "place", "req": msg.get("req"), "spots": msg["spots"].map(func(w):
+			var to := Vector2(float(w["x"]), float(w["z"]))
+			var f = w.get("from")
+			var at: Vector3 = view.spot_towards(Vector3(float(f[0]), float(f[2]), float(f[1])), to) if f is Array \
+					else Vector3(to.x, view.floor_under(to, float(w["y"]), true), to.y)
+			return [snappedf(at.x, 0.01), snappedf(at.z, 0.01), snappedf(at.y, 0.01)])})
 	elif msg.get("list") is Array:
 		_send({"type": "place", "req": msg.get("req"), "list": msg["list"].map(func(w): return _is_inside(w) if w is Dictionary else null)})
 	else:
@@ -4114,7 +4123,7 @@ func _place_of(who: Dictionary):
 # The height a body at y stands at next: up steps and ramps at once, down
 # (off an edge) falling.
 func _follow_ground(p: Vector2, y: float, delta: float) -> float:
-	var g := view.ground_at(p, y)
+	var g := view.floor_under(p, y)
 	if g >= y:
 		return g
 	return maxf(g, y - FALL_SPEED * delta)
@@ -5192,7 +5201,7 @@ func _landing(msg: Dictionary) -> Vector3:
 	var y = msg.get("y")
 	# Land on the highest floor at or just above that level (ground level when none is given).
 	var from_y := float(y) if (y is float or y is int) else 0.0
-	return Vector3(x, view.ground_at(Vector2(x, z), from_y), z)
+	return Vector3(x, view.floor_under(Vector2(x, z), from_y, true), z)
 
 
 # Someone jumped (a reset turn): snap them there instead of walking.
@@ -5210,6 +5219,8 @@ func _on_teleport(msg: Dictionary) -> void:
 	if msg.has("id") and enemies.has(str(msg["id"])):
 		var en: Dictionary = enemies[str(msg["id"])]
 		en["path"] = []
+		if en["entry"].get("rv") is Dictionary:
+			en["entry"]["rv"].erase("by")  # (let go: whoever pulls it doesn't take it along again)
 		(en["node"] as Node3D).position = _landing(msg)
 		en["target"] = Vector3(float(msg.get("x", 0.0)), 0, float(msg.get("z", 0.0)))
 		en["elev"] = float(msg.get("y", 0.0))

@@ -2952,6 +2952,46 @@ func ground_at(p: Vector2, from_y: float) -> float:
 	return best
 
 
+# The one rule for the floor under whoever or whatever is at p on height y: put there, walking,
+# lying, loaded. The same as ground_at(), but nothing falls through a carved cave's rock to the
+# bottom of the world: just in its wall, the cave's own floor beside it counts. far: put there with
+# only a rough idea of the height, so any floor of the cave there will do, the nearest first.
+func floor_under(p: Vector2, y: float, far := false) -> float:
+	var g := ground_at(p, y)
+	if rock.is_empty() or on_ramp or (on_floor != null and on_floor.has("rock")) or (g > y - 0.6 and not far):
+		return g
+	var got := -INF
+	for r in [0.0, 0.25, 0.5, 1.0]:
+		for i in (8 if r > 0.0 else 1):
+			got = maxf(got, rock.near(p + Vector2.from_angle(i * TAU / 8.0) * r, y, 1.5))
+		if got > g and g <= y - 0.6:
+			return got
+	if far and on_floor == null:
+		var d := 1.5
+		while d < 2000.0:
+			got = rock.near(p, y, d)
+			if got > g:
+				return got
+			d *= 1.5
+	return g
+
+
+# Where one comes to stand who goes from `from` towards `to`, on the floors there. Only from a carved
+# cave's floor do its walls stop them; elsewhere it is just the floor at `to`.
+func spot_towards(from: Vector3, to: Vector2) -> Vector3:
+	if rock.near(Vector2(from.x, from.z), from.y, 0.6) == -INF or not rock.inside(Vector2(from.x, from.z), from.y):
+		return Vector3(to.x, floor_under(to, from.y), to.y)
+	var at := from
+	var n := ceili(Vector2(from.x, from.z).distance_to(to) / 0.2)
+	for i in n:
+		var next := slide_move(at, (Vector3(to.x, at.y, to.y) - at) / float(n - i), 0.25)
+		next.y = floor_under(Vector2(next.x, next.z), at.y)
+		if absf(next.y - at.y) > 1.0:
+			break  # (over the edge of a ledge)
+		at = next
+	return at
+
+
 # ---------------- Terrain (terrain.gd) ----------------
 
 # True when level y is the ground storey standing on the terrain.
@@ -4235,7 +4275,7 @@ static func laid_models(list: Array) -> Array:
 # The height a laid item lies at: on the floor under the place it was given, or on the ground
 # if that place is inside a hill. Items laid before the GM's click found the floor are there.
 func laid_y(l: Dictionary) -> float:
-	return minf(ground_at(Vector2(l["x"], l["z"]), float(l.get("y", 0.0))), MAX_LEVEL)
+	return minf(floor_under(Vector2(l["x"], l["z"]), float(l.get("y", 0.0))), MAX_LEVEL)
 
 
 func set_loot(list: Array) -> void:
@@ -4329,7 +4369,14 @@ func move_prop(id: int, x: float, z: float) -> void:
 		props[id]["x"] = x
 		props[id]["z"] = z
 		if props[id].get("t", false):
-			props[id]["y"] = terrain_y(Vector2(x, z))
+			var y := terrain_y(Vector2(x, z))
+			if y < float(props[id]["y"]) - 0.6 and not rock.is_empty():
+				# Up a cave's slope: from here on it is higher than the ground storey reaches.
+				var on := rock.near(Vector2(x, z), props[id]["y"])
+				if on > y and rock.inside(Vector2(x, z), on):
+					y = on
+					props[id].erase("t")
+			props[id]["y"] = y
 		(props[id]["node"] as Node3D).position = Vector3(x, float(props[id]["y"]) + float(props[id].get("h", 0.0)), z)
 		if _stones.has(id):
 			_stone_moved[id] = true

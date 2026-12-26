@@ -1265,3 +1265,12 @@ Build order (set 2026-12-12; one step per build):
 - Too narrow or too tightly curved tunnels come apart in the walkable map: least half width 0.75, bends limited in `_fits`. `carved_ways.gd KNEE` stays.
 - Where two parts of a cave's floor meet, `pathfind.gd` lays links every half square and leaves out those that lead through an object (`_stands_in`); an object there blocks both parts.
 - Checks: `tests/carved_check.tscn` (slopes, both ways through every tunnel, rock between passages; `SHOTS=<folder>` with `xvfb-run` for pictures), `tests/ways_check.tscn -- --kind=carved`.
+
+### Which floor something is on (owner reports, built 2026-12-26, awaiting the owner's test)
+
+- **Owner's words:** in carved caves creatures and items "are always on the bottom of the world. X and Y position are perfect. It's the Z position that constantly breaks"; "When GM moving an creature or vehicle using the left mouse button, it shouldn't walk there like with the right mouse button, it should teleport there."
+- **One rule:** `scene_view.gd floor_under(p, y, far)` says how high somebody or something at p stands, y = about how high. Never use `ground_at` for that: inside rock it answers the bottom of the world (only `can_stand` needs that). `spot_towards(from, to)` = a place beside somebody, never through a cave's walls.
+- The bot knows no floors: `freeSpots` asks a client (`place-get` with `spots`). Whatever puts a creature elsewhere calls `creatureJumped`, which also sends `teleport` with the height to everybody; never send that message yourself.
+- A creature whose place changed without a way (`enemy-path`) is put there; clients never let it walk straight, as that leads through rock.
+- Loose things dragged with Select follow the cave floor under the mouse (`dm_builder.gd _on_cave`), copies keep their height above it.
+- Checks: `godot --headless --path client res://tests/cave_move_check.tscn`, `node tools/check_cave_moves.js` (a new way to move or make something needs its step there).

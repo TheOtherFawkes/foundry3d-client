@@ -6,6 +6,7 @@ extends "res://tests/ground_check.gd"
 
 const Pathfind := preload("res://pathfind.gd")
 var v
+var cave := {}
 var spot := Vector3.ZERO       # what _screen() points at
 var wait_sent: Array = []      # messages to the rules bot
 
@@ -28,7 +29,8 @@ func _ready() -> void:
 	while not v.rock.work():
 		await get_tree().process_frame
 	await _wait(3)
-	var spots := _spots(made["cave"])
+	cave = made["cave"]
+	var spots := _spots(cave)
 	print("%d spots, floors from %.1f to %.1f, %d of them over another passage" % [spots.size(), spots.map(func(p): return p.y).min(), spots.map(func(p): return p.y).max(), spots.filter(_over).size()])
 	ok("floors at other heights, and passages that cross", spots.any(func(p): return p.y > 6.0) and spots.any(_over))
 	for level in [0.0, 6.0]:
@@ -42,14 +44,14 @@ func _ready() -> void:
 
 # The middle of every chamber, and places along the tunnels, those over another passage first; only
 # what one sees from above, away from the walls.
-func _spots(cave: Dictionary) -> Array:
+func _spots(cave_: Dictionary) -> Array:
 	var out: Array = []
-	for t in cave["tunnels"]:
+	for t in cave_["tunnels"]:
 		for i in range(t["from"] + 2, t["to"] - 1, 3):
 			out.append(Vector3(t["pts"][i].x, t["y"][i], t["pts"][i].y))
-	for i in cave["chambers"].size():
-		var c: Vector2 = cave["chambers"][i]["c"]
-		out.append(Vector3(c.x, load("res://carved_gen.gd")._floor(cave, i, c), c.y))
+	for i in cave_["chambers"].size():
+		var c: Vector2 = cave_["chambers"][i]["c"]
+		out.append(Vector3(c.x, load("res://carved_gen.gd")._floor(cave_, i, c), c.y))
 	out = out.map(func(p): return Vector3(roundf(p.x), p.y, roundf(p.z)))
 	out = out.map(func(p): return Vector3(p.x, v.rock.near(Vector2(p.x, p.z), p.y + 0.2, 1.0), p.z)).filter(func(p):
 		return p.y > -INF and v.rock.gap(p, 0.4) >= 0.0 and v.rock.floor_at(Vector2(p.x, p.z), 60.0) < p.y + 0.1 \

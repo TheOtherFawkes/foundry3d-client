@@ -2116,7 +2116,7 @@ function startSpot(j, sc) {
   const near = along && !(spot && Math.abs(spot.z - along.z) < 30) ? along : null;
   const order = [near, spot, cp, spawn].filter(Boolean);
   const checkpointName = cp && j.checkpoint ? String(j.checkpoint.name || "") : "";
-  if (order.length === 0) return { pos: { ...j.position, y: 0 }, fallbacks: [], moved: false, checkpointName };
+  if (order.length === 0) return { pos: { ...j.position, y: j.position.y || 0 }, fallbacks: [], moved: false, checkpointName };
   return { pos: order[0], fallbacks: order.slice(1), moved: order[0] !== spot, checkpointName };
 }
 
@@ -3333,7 +3333,6 @@ async function placeBeing(sc, key, at) {
   const id = key.slice(2), to = { x: Number(at.x), z: Number(at.z), y: Number(at.y) || 0 };
   if (key[0] === "e") {
     creatureJumped(sc, id, to);
-    send({ to: "all", type: "teleport", scene: sc.name, id, ...to });
     await writeTokens([{ id, ...to, rot: sc.beings.get(id)?.rot || 0 }]);
     return;
   }
@@ -3375,6 +3374,7 @@ function creatureJumped(sc, id, at) {
   fallsOff(enemyKey(id), sc.name);
   riders.unhook(sc, id, false);
   behave.put(sc, id, at);
+  send({ to: "all", type: "teleport", scene: sc.name, id, x: at.x, z: at.z, y: at.y || 0 });
   const driver = riders.driverOf(sc, id);
   if (driver) placeBeing(sc, driver, at).catch((e) => console.warn("Could not move a driver: " + e.message));
   for (const [u, p] of possessed) {
@@ -3383,7 +3383,6 @@ function creatureJumped(sc, id, at) {
     teleportedAt.set(u, Date.now());
     p.scene = sc.name;
     p.at = at;
-    send({ to: u, type: "teleport", scene: sc.name, id, x: at.x, z: at.z, y: at.y || 0 });
   }
 }
 
@@ -3658,8 +3657,9 @@ async function bringCompanions(from, actorId) {
     const list = made.map((m) => ({ ...m, is: Companions.entryFor(c, m.kind) })).filter((m) => m.is || !(all.notCreatures || []).includes(m.type));
     if (!list.length) return "";
     const at = s.at || s.position;
+    const spots = await freeSpots(stateNow(s.scene), list.map((_m, i) => besideOf(at, i)), at);
     await placeEnemies(list.map((m, i) => ({
-      type: "actor:" + m.id, name: m.name, known: true, attitude: "friendly", ...besideOf(at, i), rot: s.rot || 0, scene: s.scene,
+      type: "actor:" + m.id, name: m.name, known: true, attitude: "friendly", ...spots[i], rot: s.rot || 0, scene: s.scene,
       // Without a model of the game's own: its picture in Foundry.
       ...bodyLook(cleanLook(m.is?.look || { flat: 1 })), h: undefined, model: "",
       ...(m.is?.vehicle ? { ride: Riders.clean(m.is.vehicle) } : {}),
@@ -6535,16 +6535,30 @@ function leaderAmong(sc, users, last, but = "", of = "") {
 }
 
 // A free spot beside a character, as good as the bot knows (the walls only the clients know).
+// (freeSpots asks one of them.)
 const besideOf = (at, i = 0) => ({ x: Math.round((at.x + Math.cos(i * 2.4) * 0.5) * 100) / 100, z: Math.round((at.z + Math.sin(i * 2.4) * 0.5) * 100) / 100, y: at.y || 0 });
 
 // Whom a creature follows was put somewhere else (teleported, dragged by the GM): it goes along.
 let brought = 0;
-function bringAlong(sc, b, lead) {
-  const at = besideOf(lead, ++brought);
+async function bringAlong(sc, b, lead) {
+  if (b.bringing) return;
+  b.bringing = true;
+  const [at] = await freeSpots(sc, [besideOf(lead, ++brought)], lead).finally(() => { b.bringing = false; });
+  if (sc.beings.get(b.id) !== b || b.dead) return;
   creatureJumped(sc, b.id, at);
-  send({ to: "all", type: "teleport", scene: sc.name, id: b.id, ...at });
   zoneUpdate(sc, enemyKey(b.id), at.x, at.z, at.y, null);
   writeTokens([{ id: b.id, ...at, rot: b.rot }]).then(broadcastPositions).catch((e) => console.warn(b.name + " could not go along: " + e.message));
+}
+
+// Where those who are put at these places really come to stand: on the floor there, and beside `from` not in
+// a cave's wall. Only a client knows that; if none answers, the places stay as they are.
+async function freeSpots(sc, list, from = null) {
+  const r2 = (n) => Math.round((n || 0) * 100) / 100;
+  const msg = await askClient(sc, { type: "place-get", spots: list.map((p) => ({ x: r2(p.x), z: r2(p.z), y: r2(p.y), ...(from ? { from: [r2(from.x), r2(from.z), r2(from.y)] } : {}) })) }, 3000);
+  return list.map((p, i) => {
+    const a = msg?.spots?.[i];
+    return Array.isArray(a) && a.length === 3 && a.every(Number.isFinite) ? { ...p, x: a[0], z: a[1], y: Math.max(0, a[2]) } : p;
+  });
 }
 
 // The characters nobody is in that follow; every tick.
@@ -6560,7 +6574,9 @@ async function followTick(sc) {
     if (!lead || !at) continue;
     const what = Behave.follows((s.after = s.after || {}), { ...at, y: at.y || 0 }, lead, Date.now(), !!walk, (s.keep = Behave.place(sc, lead.key, playerKey(key))));
     if (what === "jump") {
-      const to = besideOf(lead, ++brought);
+      s.asking = true;
+      const [to] = await freeSpots(sc, [besideOf(lead, ++brought)], lead).finally(() => { s.asking = false; });
+      if (sessions.get(key) !== s || s.scene !== sc.name || playerIn(key, "")) continue;
       jumped(key, to);
       zoneUpdate(sc, playerKey(key), to.x, to.z, to.y, null);
       foundry(F.moveToken, { scene: s.scene, sceneId: s.sceneId, tokenId: s.tokenId, ...to, rot: s.rot }).catch(() => {});
@@ -8377,7 +8393,7 @@ async function runAction(a, ctx) {
         if (!e) throw new Error("that enemy is gone.");
         noteSpot(sc, e);
         zoneUpdate(sc, ctx.key, c.x, c.z, c.y || 0, null);
-        await foundry(F.enemyMove, { sceneId: syncSceneId, id: who.id, x: c.x, z: c.z, rot: e.rot || 0 });
+        await foundry(F.enemyMove, { sceneId: syncSceneId, id: who.id, x: c.x, z: c.z, y: c.y || 0, rot: e.rot || 0 });
         creatureJumped(sc, who.id, { x: c.x, z: c.z, y: c.y || 0 });
         await broadcastPositions();
       }
@@ -8443,7 +8459,10 @@ async function runAction(a, ctx) {
         list.push({ type, x: Math.round((at.x + Math.cos(ang) * r) * 100) / 100, z: Math.round((at.z + Math.sin(ang) * r) * 100) / 100,
           rot: 0, y, scene: sc.name, spawned: true, draw: true });
       }
-      const ids = await placeEnemies(list);
+      // On the floor there, however high it is; the others beside the first.
+      const [first] = a.y == null ? await freeSpots(sc, [list[0]]) : list;
+      const rest = list.length > 1 ? await freeSpots(sc, list.slice(1).map((e) => ({ ...e, y: first.y })), first) : [];
+      const ids = await placeEnemies([first, ...rest]);
       if (a.mine) {
         const player = who.kind === "player" && (sessions.get(who.userId)?.extra ? playersOf(who.userId)[0] : who.userId);
         if (!player) throw new Error("FOR player needs a player who sets it off.");
@@ -8456,7 +8475,7 @@ async function runAction(a, ctx) {
     case "place": {
       if (!PROP_KINDS.includes(a.kind)) throw new Error(`no object '${a.kind}'.`);
       const at = a.at || whereNow(ctx);
-      const y = a.y != null ? a.y : ctx.y || 0;
+      const y = a.y != null ? a.y : (await freeSpots(sc, [{ x: at.x, z: at.z, y: ctx.y || 0 }]))[0].y;
       const o = [a.kind, Math.round(at.x * 100) / 100, Math.round(at.z * 100) / 100, 0, a.size, -1, 0, -1, y];
       sc.worldProps.push(o);
       send({ to: "all", type: "world-prop", scene: sc.name, prop: o });
@@ -8657,6 +8676,8 @@ function whereIs(sc, key) {
   return s.bodyElsewhere || downNow.get(id) === "dead" ? false : { y: 0, ...(s.at || s.position), rot: s.rot || 0 };
 }
 const riders = Riders({
+  // Behind whoever was put somewhere with it: not in a cave's wall.
+  spot: (sc, from, at) => freeSpots(sc, [at], from).then(([p]) => p),
   place: whereIs,
   playedBy: (sc, key) => (key[0] === "e" ? [...possessed].find(([, p]) => p.enemy && p.tokenId === key.slice(2))?.[0] || ""
     : playerIn(key.slice(2), "") || [...possessed].find(([, p]) => p.ownerId === key.slice(2))?.[0] || (led.has(key.slice(2)) ? "led" : "")),

@@ -1577,7 +1577,7 @@ func size_stickers(k: float) -> void:
 	_show_marks()
 
 
-func _select_press(p: Vector3, right: bool) -> void:
+func _select_press(p: Vector3, right: bool, at = null) -> void:  # at: the mouse, if it isn't where the window has it
 	if right:
 		clear_selection()
 		return
@@ -1603,6 +1603,13 @@ func _select_press(p: Vector3, right: bool) -> void:
 		sel = [hit]  # a click on a selected room's wall picks just that wall
 	moving = true
 	move_from = _snap(p)
+	cave_from = null
+	cave_up = 0.0
+	if sel.all(func(x): return x["t"] in ON_FLOORS):  # what stands about in a cave goes along its floor, as one sees it
+		cave_from = _cave_foot(hit)
+		if cave_from != null:
+			move_from = Vector2(cave_from.x, cave_from.z)
+			cave_grab = (dm.get_viewport().get_mouse_position() if at == null else at) - dm.camera.unproject_position(cave_from)
 	_take_snapshot()
 	if only_stickers():
 		press_at = dm.get_viewport().get_mouse_position()
@@ -1617,7 +1624,7 @@ func _covered(r: Dictionary) -> bool:
 	return _has({"t": "room" if r["t"] == "edge" else "line", "i": r["i"]})
 
 
-func _select_motion(p: Vector3) -> void:
+func _select_motion(p: Vector3, at = null) -> void:
 	if box_from != null:
 		var a: Vector2 = box_from
 		var b: Vector2 = dm.get_viewport().get_mouse_position()
@@ -1636,6 +1643,12 @@ func _select_motion(p: Vector3) -> void:
 		dm.stickers_ui.drag_to(mouse)
 		_show_marks()
 		return
+	if cave_from != null:
+		var on = dm._cave_point((dm.get_viewport().get_mouse_position() if at == null else at) - cave_grab)
+		if on == null:
+			return  # nothing to stand on there: it stays at the last place
+		p = on
+		cave_up = on.y - cave_from.y
 	var only_props := sel.all(func(x): return x["t"] == "prop")
 	var step := 0.25 if only_props else 0.5
 	var d := Vector2(p.x, p.z) - move_from
@@ -1646,6 +1659,8 @@ func _select_motion(p: Vector3) -> void:
 
 func _select_release(_p: Vector3) -> void:
 	moving = false
+	cave_from = null
+	cave_up = 0.0
 	var next: Variant = dm.picker.release(dm.get_viewport().get_mouse_position(), false)
 	if next != null:  # a second click on the same spot: the next thing behind
 		box_from = null
@@ -1719,7 +1734,7 @@ func _take_snapshot(only = null) -> void:
 		match r["t"]:
 			"light", "sound":
 				var e: Dictionary = (view.lights if r["t"] == "light" else view.sounds)[r["i"]]
-				move_snap["fx"][r["t"] + str(r["i"])] = Vector2(e["x"], e["z"])
+				move_snap["fx"][r["t"] + str(r["i"])] = [Vector2(e["x"], e["z"]), float(e["y"])]
 			"ramp":
 				var m: Dictionary = view.ramps[r["i"]]
 				move_snap["ramps"][r["i"]] = [m["a"], m["b"], float(m["y0"]), float(m["y1"])]
@@ -1733,7 +1748,7 @@ func _take_snapshot(only = null) -> void:
 						w["corners"][(int(r["e"]) + 1) % (w["pts"] as PackedVector2Array).size()] = true
 			"prop":
 				var o: Dictionary = view.props[r["i"]]
-				move_snap["props"][r["i"]] = [Vector2(o["x"], o["z"]), float(o["rot"]), view.footing.rests(r["i"])]
+				move_snap["props"][r["i"]] = [Vector2(o["x"], o["z"]), float(o["rot"]), view.footing.rests(r["i"]), float(o["y"])]
 	# What sits on those walls goes with them.
 	var taken := {}  # doors and windows that go with a wall
 	for w in move_snap["walls"].values():
@@ -1891,6 +1906,7 @@ func _move_by(d: Vector2, turn: float, pivot: Vector2, lift := 0.0) -> void:
 		x[0]["t"] = snappedf(wrapf(float(x[1]["t"]) + turn, -PI, PI), 0.00001)
 		x[0]["y"] = snappedf(float(x[1]["y"]) + lift, 0.01)
 	var changed := false
+	var loose: bool = not view.rock.is_empty() and move_snap["walls"].is_empty() and lift == 0.0
 	if not move_snap.has("soft"):  # (only when something really moves)
 		move_snap["soft"] = SoftMoves.new(view, move_snap.get("walls", {}).values())
 	for w in move_snap.get("walls", {}).values():
@@ -1905,11 +1921,13 @@ func _move_by(d: Vector2, turn: float, pivot: Vector2, lift := 0.0) -> void:
 			continue
 		match r["t"]:
 			"light", "sound":
-				var src: Vector2 = move_snap["fx"].get(r["t"] + str(r["i"]), Vector2.ZERO)
-				var to: Vector2 = tf.call(src)
+				var src: Array = move_snap["fx"].get(r["t"] + str(r["i"]), [Vector2.ZERO, 0.0])
+				var to: Vector2 = tf.call(src[0])
 				var e: Dictionary = (view.lights if r["t"] == "light" else view.sounds)[r["i"]]
 				e["x"] = snappedf(to.x, 0.01)
 				e["z"] = snappedf(to.y, 0.01)
+				if loose:
+					e["y"] = snappedf(src[1] + _cave_rise(src[0], src[1], to), 0.01)
 				if view.fx != null:
 					view.fx.moved = true
 			"ramp":
@@ -1923,6 +1941,10 @@ func _move_by(d: Vector2, turn: float, pivot: Vector2, lift := 0.0) -> void:
 			"prop":
 				var src: Array = move_snap["props"][r["i"]]
 				var to: Vector2 = tf.call(src[0])
+				var rise := _cave_rise(src[0], src[3], to) if loose else 0.0
+				if absf(rise) > 0.01 or absf(float(view.props[r["i"]]["y"]) - src[3]) > 0.01:
+					if absf(view.terrain_y(to) - src[3] - rise) > 0.3 or not view.props[r["i"]].get("t", false):
+						view.footing.relevel(r["i"], src[3] + rise)
 				view.move_prop(r["i"], to.x, to.y)
 				if turn != 0.0:
 					view.turn_prop(r["i"], float(src[1]) - turn)
@@ -1947,6 +1969,36 @@ func _move_by(d: Vector2, turn: float, pivot: Vector2, lift := 0.0) -> void:
 		view.moving_rooms = Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 		view.request_rebuild()
 	_show_marks()
+
+
+# Where on a carved cave's floor the picked thing r stands, or null.
+func _cave_foot(r: Dictionary):
+	var p: Vector3
+	match r["t"]:
+		"prop":
+			var o: Dictionary = view.props[r["i"]]
+			p = Vector3(o["x"], o["y"], o["z"])
+		"light", "sound":
+			var e: Dictionary = (view.lights if r["t"] == "light" else view.sounds)[r["i"]]
+			p = Vector3(e["x"], e["y"], e["z"])
+		"effect":
+			var e: Dictionary = view.effects[r["i"]]
+			p = Vector3(e["x"], e["y"], e["z"])
+		"checkpoint":
+			var c: Dictionary = dm.checkpoints[r["i"]]
+			p = Vector3(c["x"], dm.checkpoint_height(c), c["z"])
+		"spawn":
+			p = view.spawn
+		_:
+			return null
+	p.y = view.rock.near(Vector2(p.x, p.z), p.y, 1.6)
+	return p if p.y > -INF else null
+
+
+# How much higher the cave's floor is at `to` than at `from`, for what is there on level y (0: not in a cave).
+func _cave_rise(from: Vector2, y: float, to: Vector2) -> float:
+	var was: float = view.rock.near(from, y, 1.6)
+	return _on_cave(to, was) - was if was > -INF else 0.0
 
 
 # Ground areas are laid anew where they are now, over what lies there. An entry is
@@ -2088,7 +2140,8 @@ func _move_squares(tf: Callable, turn: float) -> void:
 			(e["node"] as Node3D).position.z = c.y
 			if e["y"] > 0.0:
 				(e["node"] as Node3D).position.y = view._effect_y(e)
-				to[k][2][4] = e["y"]
+				if cave_from == null:
+					to[k][2][4] = e["y"]
 			(e["node"] as Node3D).rotation.y = e["rot"]
 		all[to[k][1] if to.has(k) else k] = e
 	for k in to:
@@ -2097,9 +2150,17 @@ func _move_squares(tf: Callable, turn: float) -> void:
 		x[0]["i"] = x[1]
 
 
+const ON_FLOORS := ["prop", "light", "sound", "effect", "checkpoint", "spawn"]
+var cave_from = null           # dragging on a carved cave's floor: where on it the thing at the mouse stood (Vector3)
+var cave_grab := Vector2.ZERO  # and how far beside that the mouse took hold, on the screen
+var cave_up := 0.0             # and how much higher the floor under the mouse is now
+
+
 # The height of the carved cave's floor at p for what stood on one at y and is moved along it; else y.
 func _on_cave(p: Vector2, y: float) -> float:
-	var on: float = view.rock.near(p, y, 1.5)
+	var on: float = view.rock.near(p, y + cave_up, 1.5)
+	if on == -INF and cave_up != 0.0:
+		on = view.rock.near(p, y, 1.5)
 	return snappedf(on, 0.01) if on > -INF else y
 
 
@@ -2114,17 +2175,21 @@ func _move_marks(tf: Callable, turn: float, pivot: Vector2, d: Vector2, up: Call
 				var c := _square(tf.call(m[2]))
 				var y: float = up.call(m[3])
 				if is_equal_approx(y, m[3]):
-					m[3] = _on_cave(Vector2(c), y)
-					y = m[3]
+					y = _on_cave(Vector2(c), y)
+					if cave_from == null:
+						m[3] = y
 				if not dm.checkpoints.any(func(o): return not is_same(o, m[1]) and int(o["x"]) == c.x and int(o["z"]) == c.y and absf(float(o["y"]) - y) < 0.01):
 					m[1]["x"] = c.x
 					m[1]["z"] = c.y
 					m[1]["y"] = y
 			"spawn":
 				var q: Vector2 = tf.call(m[2])
-				if is_equal_approx(up.call(m[3]), m[3]):
-					m[3] = _on_cave(q, m[3])
-				view.spawn = Vector3(q.x, up.call(m[3]), q.y)
+				var y: float = up.call(m[3])
+				if is_equal_approx(y, m[3]):
+					y = _on_cave(q, y)
+					if cave_from == null:
+						m[3] = y
+				view.spawn = Vector3(q.x, y, q.y)
 			"zone":
 				var quarter := roundf(turn / (PI / 2.0)) * PI / 2.0
 				var cells := {}
@@ -2278,7 +2343,7 @@ func copy_selection() -> void:
 
 # Ctrl+V: the copy's middle lands on p (snapped like a move; Alt: exact), on the
 # build level, keeping its own height differences. The copy becomes the selection.
-func paste_at(p: Vector3) -> void:
+func paste_at(p: Vector3, screen = null) -> void:
 	if clipboard.is_empty():
 		dm._status("Nothing copied yet (%s copies the selection)." % _KeyText.key_text("copy"))
 		return
@@ -2287,7 +2352,13 @@ func paste_at(p: Vector3) -> void:
 	var c: Vector2 = clipboard["centre"]
 	var d := _grid_step(Vector2(p.x, p.z) - c, clipboard)
 	loose_at = dm.get_viewport().get_mouse_position()
-	var skipped := _paste_data(clipboard, d, view.edit_level - float(clipboard["base"]))
+	var to: float = view.edit_level
+	if not view.rock.is_empty():  # in a cave: on the floor that is seen there
+		var on = dm._cave_point(loose_at if screen == null else screen)
+		if on != null and clipboard["rooms"].is_empty() and clipboard["lines"].is_empty():
+			d = _grid_step(Vector2(on.x, on.z) - c, clipboard)
+			to = on.y
+	var skipped := _paste_data(clipboard, d, to - float(clipboard["base"]))
 	dm._status(("Pasted %d." % sel.size()) + _skip_note(skipped))
 
 
@@ -2371,17 +2442,17 @@ func _gather() -> Dictionary:
 				o["stood"] = view.footing.rests(r["i"])
 				data["props"].append(o)
 				pts.append(Vector2(o["x"], o["z"]))
-				levels.append(0.0 if o.get("t", false) else float(o["y"]))
+				_note_cave(o, 0.0 if o.get("t", false) else float(o["y"]), levels)
 			"light":
 				var lt: Dictionary = view.lights[r["i"]]
 				data["lights"].append(lt.duplicate(true))
 				pts.append(Vector2(lt["x"], lt["z"]))
-				levels.append(float(lt["y"]))
+				_note_cave(data["lights"][-1], float(lt["y"]), levels)
 			"sound":
 				var sd: Dictionary = view.sounds[r["i"]]
 				data["sounds"].append(sd.duplicate(true))
 				pts.append(Vector2(sd["x"], sd["z"]))
-				levels.append(float(sd["y"]))
+				_note_cave(data["sounds"][-1], float(sd["y"]), levels)
 			"ramp":
 				var rmp: Dictionary = view.ramps[r["i"]]
 				data["ramps"].append(rmp.duplicate(true))
@@ -2391,10 +2462,8 @@ func _gather() -> Dictionary:
 			"effect":
 				var fx: Dictionary = view.effects[r["i"]]
 				data["effects"].append({"x": fx["x"], "z": fx["z"], "kind": fx["kind"], "rot": fx["rot"], "y": fx["y"]})
-				if fx["y"] > 0.0:
-					levels.append(fx["y"])
 				pts.append(Vector2(fx["x"], fx["z"]))
-				levels.append(0.0)
+				levels.append(fx["y"])
 			"sticker":
 				pass  # below
 			_:
@@ -2457,12 +2526,29 @@ func _gather() -> Dictionary:
 	return data
 
 
+# A copied thing: on which height of a cave's floor it was ("cave"), if it was in one.
+func _note_cave(o: Dictionary, y: float, levels: Array) -> void:
+	var on: float = view.rock.near(Vector2(o["x"], o["z"]), y + maxf(float(o.get("h", 0.0)), 0.0) if o.has("kind") else y, 1.6)
+	if on > -INF:
+		o["cave"] = on
+	levels.append(on if on > -INF else y)
+
+
+# The level of a copy at p whose level would be y: as far above or below the cave's floor there as the
+# original was from its own.
+func _paste_level(o: Dictionary, y: float, shift: float, p: Vector2) -> float:
+	var was: float = o.get("cave", y - shift) + shift
+	var on: float = view.rock.near(p, was)
+	return snappedf(maxf(0.0, y + on - was), 0.01) if on > -INF else y
+
+
 # Adds a copy of `data` moved by d and raised by `shift`, with new group numbers
 # and numbered names, and selects it. Returns how many things didn't fit.
 func _paste_data(data: Dictionary, d: Vector2, shift: float) -> int:
 	var gmap := {}
 	var names := {}  # old object name (lower case) -> the copy's name
 	var skipped := 0
+	var loose: bool = not view.rock.is_empty() and data["rooms"].is_empty() and data["lines"].is_empty()
 	var new_sel: Array = []
 	var lv := func(y) -> float: return clampf(float(y) + shift, 0.0, SceneView.MAX_LEVEL)
 	var move := func(q: Vector2) -> Vector2: return Rooms.snap(q + d)
@@ -2529,12 +2615,24 @@ func _paste_data(data: Dictionary, d: Vector2, shift: float) -> int:
 	for o in data["props"]:
 		var oy: float = (0.0 if o.get("t", false) else float(o["y"])) + shift
 		var at: Vector2 = move.call(Vector2(o["x"], o["z"]))
+		var in_cave := false
+		if loose:
+			var top: Dictionary = o  # what hangs on another goes as high as that one
+			for n in data["props"].size():
+				var up: Array = data["props"].filter(func(q): return int(q.get("u", 0)) == int(top.get("p", 0)) and int(q.get("u", 0)) != 0)
+				if up.is_empty():
+					break
+				top = up[0]
+			var was: float = (0.0 if top.get("t", false) else float(top["y"])) + shift
+			var on: Vector2 = move.call(Vector2(top["x"], top["z"]))
+			in_cave = view.rock.near(on, float(top.get("cave", was - shift)) + shift) > -INF
+			oy += _paste_level(top, was, shift, on) - was
 		var pid := view.add_prop(str(o["kind"]), at.x, at.y, float(o["rot"]), float(o["size"]), (o["spec"] as Dictionary).duplicate(true),
 				_new_group(int(o["g"]), gmap), int(o["seed"]), clampf(oy, 0.0, SceneView.MAX_LEVEL), int(o.get("b", -1)))
 		if pid < 0:
 			skipped += 1
 			continue
-		if o.get("t", false) and oy < 0.01:
+		if o.get("t", false) and oy < 0.01 and not in_cave:
 			view.props[pid]["t"] = true  # sits on the ground, as the original does
 			view.move_prop(pid, at.x, at.y)
 		view.set_prop_h(pid, float(o.get("h", 0.0)))
@@ -2573,7 +2671,7 @@ func _paste_data(data: Dictionary, d: Vector2, shift: float) -> int:
 		if names.has(on.to_lower()):
 			on = names[on.to_lower()]  # a light that follows a copied object follows the copy
 		var at: Vector2 = move.call(Vector2(l["x"], l["z"]))
-		var li := view.add_light(Vector3(at.x, lv.call(l["y"]), at.y), float(l.get("b", 2.0)), float(l.get("d", 4.0)),
+		var li := view.add_light(Vector3(at.x, _paste_level(l, lv.call(l["y"]), shift, at) if loose else lv.call(l["y"]), at.y), float(l.get("b", 2.0)), float(l.get("d", 4.0)),
 				str(l.get("c", "ffcc88")), int(l.get("neg", 0)), on)
 		if li < 0:
 			skipped += 1
@@ -2589,7 +2687,7 @@ func _paste_data(data: Dictionary, d: Vector2, shift: float) -> int:
 		if names.has(on.to_lower()):
 			on = names[on.to_lower()]
 		var at: Vector2 = move.call(Vector2(s["x"], s["z"]))
-		var si := view.add_sound(Vector3(at.x, lv.call(s["y"]), at.y), str(s["s"]), float(s.get("r", 8.0)), float(s.get("v", 0.8)), on)
+		var si := view.add_sound(Vector3(at.x, _paste_level(s, lv.call(s["y"]), shift, at) if loose else lv.call(s["y"]), at.y), str(s["s"]), float(s.get("r", 8.0)), float(s.get("v", 0.8)), on)
 		if si < 0:
 			skipped += 1
 			continue
@@ -2598,12 +2696,13 @@ func _paste_data(data: Dictionary, d: Vector2, shift: float) -> int:
 		new_sel.append({"t": "sound", "i": si})
 	for fx in data["effects"]:
 		var ey := float(fx.get("y", 0.0))
-		if absf(shift) > 0.01 and ey <= 0.0:
-			skipped += 1  # effects live on level 0 only, except in carved caves
-			continue
-		ey = maxf(0.01, ey + shift) if ey > 0.0 else 0.0
 		var ex := roundi(float(fx["x"]) + d.x)
 		var ez := roundi(float(fx["z"]) + d.y)
+		var cave: float = view.rock.near(Vector2(ex, ez), ey + shift)
+		if absf(shift) > 0.01 and ey <= 0.0 and cave == -INF:
+			skipped += 1  # effects live on level 0 only, except in carved caves
+			continue
+		ey = snappedf(cave, 0.01) if cave > -INF and (ey > 0.0 or absf(shift) > 0.01) else maxf(0.01, ey + shift) if ey > 0.0 else 0.0
 		view.add_effect(ex, ez, str(fx["kind"]), float(fx["rot"]), 0, ey)
 		new_sel.append({"t": "effect", "i": SceneView.effect_key(ex, ez, str(fx["kind"]), ey)})
 	if view.fx != null:
