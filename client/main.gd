@@ -3825,7 +3825,7 @@ func _edit_npc_look(ids: Array) -> void:
 	preview_pending = l
 	preview_timer = 0.0
 	look_editor.open(l, str(arts.get(ids[0], "")), not ids.any(func(i): return enemies[i].get("body", false)), _of_kind(en))
-	look_editor.set_lively((en["node"] as Avatar).lively)
+	look_editor.set_lively(ids.any(func(i): return (enemies[i]["node"] as Avatar).lively))
 	look_editor.set_status("Dressing %d creatures. Each gets only what you change here and keeps the rest." % ids.size() if ids.size() > 1
 			else "Dressing %s. Save keeps it on this one for everyone." % str(en.get("name", "")))
 	for i in range(0, ids.size(), 10):
@@ -4940,6 +4940,7 @@ func _open_look_editor() -> void:
 	preview = Avatar.new()
 	add_child(preview)
 	preview.setup_look(l, "")
+	preview.lively = not possessing or my_source() == null or my_source().lively
 	look_editor.show_eyes(preview.model)
 	preview.position = token.position
 	preview_pending = null

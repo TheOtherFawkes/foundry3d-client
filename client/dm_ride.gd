@@ -11,6 +11,7 @@ var lively_row: HFlowContainer
 var lively: CheckBox
 var plain: Array = []          # the picked ones without animations of their own
 var shown := []
+var asked := 0                 # when the tick was clicked, until it is sure what came of it
 
 
 func setup(d) -> void:
@@ -31,7 +32,9 @@ func setup(d) -> void:
 	lively.text = "Breathes and walks"
 	lively.focus_mode = Control.FOCUS_NONE
 	lively.tooltip_text = "Its model has no animations of its own, so it moves as a whole: it breathes, and steps or hops along. Off: it stands still and glides when it moves. Off from the start for carts and other vehicles."
-	lively.toggled.connect(func(on: bool): dm._send_here({"type": "lively-set", "ids": plain, "on": on}))
+	lively.toggled.connect(func(on: bool):
+		asked = Time.get_ticks_msec()
+		dm._send_here({"type": "lively-set", "ids": plain, "on": on}))
 	lively_row.add_child(lively)
 	var all := Button.new()
 	all.text = "Set for its kind"
@@ -56,6 +59,9 @@ func _process(_delta: float) -> void:
 	lively_row.visible = not plain.is_empty()
 	# (only when something changed: a click shows at once, before the rules bot has answered)
 	var now := [plain, plain.map(func(i): return dm.enemies[i]["node"].lively)]
+	if asked > 0 and Time.get_ticks_msec() - asked > 3000:  # (it may have been refused or lost)
+		asked = 0
+		shown = []
 	if now != shown:
 		shown = now
 		lively.set_pressed_no_signal(now[1].all(func(on): return on))

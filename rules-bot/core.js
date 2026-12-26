@@ -84,7 +84,9 @@ function install(system) {
     if (!f.ride) return true;
     let look = null;
     try { look = JSON.parse(f.look || "null"); } catch { /* damaged: none */ }
-    return f.ride.m !== "haul" && !look?.obj && !/^(asset|model):/.test(f.model || "");
+    // (without a look it is the model it was placed with: a figure of the game, client/avatar.gd MODEL_CHOICES, or an object)
+    const thing = look ? !!look.obj : !!f.model && !/^(skeleton-.+|knight|barbarian|mage|rogue|rogue-hooded|flat)$/.test(f.model);
+    return f.ride.m !== "haul" && !thing;
   };
   const lively = (t) => (typeof t.flags?.foundry3d?.lively === "boolean" ? t.flags.foundry3d.lively : livelyByKind(t));
   // Only what differs from its kind is kept with a token.
