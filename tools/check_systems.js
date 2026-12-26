@@ -178,6 +178,7 @@ globalThis.Combat = class extends Doc {
     await mike.ask({ do: "m.macro_editor.close()" });
     await until(() => mike.see(`m.sheet.pages.find_children("*", "Button", true, false).any(func(b): return b.text == "Pray")`), "the button has its new name");
     await mike.shot("sheet_changed");
+    await wait(1500); // (the sheet is drawn anew after a change)
     await mike.press("Pray");
     await until(() => gret.system.hp.value === 4 && gret.system.silver === 15 && item("Rope").system.quantity === 4 && gret.system.omens.value === 0, "it heals, costs silver, changes the rope and spends an Omen");
     await until(() => cards().includes("Paid 20, nobody watches."), "and says so");

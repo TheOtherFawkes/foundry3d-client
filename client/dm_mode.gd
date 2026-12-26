@@ -1347,7 +1347,7 @@ func _inspect_fill(r: Dictionary) -> void:
 	elif str(r.get("t", "")) == "prop":
 		var o: Dictionary = view.props[r["i"]]
 		var tex: String = (o["spec"] as Dictionary).get("t", "")
-		made = "prop:%d:%s:%s:%s" % [r["i"], tex != "", o.get("far", false), int(o.get("p", 0)) != 0]
+		made = "prop:%d:%s:%s:%s:%s" % [r["i"], tex != "", o.get("far", false), int(o.get("p", 0)) != 0, not view.light_of(o["kind"]).is_empty()]
 	elif not r.is_empty():
 		made = _inspect_shape(r)
 		if r["t"] == "zone" and triggers[r["i"]].has("f"):
