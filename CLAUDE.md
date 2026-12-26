@@ -1265,3 +1265,9 @@ Build order (set 2026-12-12; one step per build):
 - Too narrow or too tightly curved tunnels come apart in the walkable map: least half width 0.75, bends limited in `_fits`. `carved_ways.gd KNEE` stays.
 - Where two parts of a cave's floor meet, `pathfind.gd` lays links every half square and leaves out those that lead through an object (`_stands_in`); an object there blocks both parts.
 - Checks: `tests/carved_check.tscn` (slopes, both ways through every tunnel, rock between passages; `SHOTS=<folder>` with `xvfb-run` for pictures), `tests/ways_check.tscn -- --kind=carved`.
+
+### Game menu with every window (owner ask, built 2026-12-26, awaiting the owner's test)
+
+- **Owner's words:** "so players don't have to memorize hotkeys." Esc lists every window a player can open with its key, as set in Settings; a click opens it.
+- A new player window needs its row in `settings.gd WINDOWS` and its line in `main.gd _toggle_window` (its hotkey goes through there too) and, if it can't always open, in `_why_not_open`.
+- Check: `node tools/check_game_menu.js`.

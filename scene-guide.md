@@ -299,6 +299,10 @@ A trigger is a zone the DM places in the scene. When a specific entity, or one o
 
 A `ONCE` trigger that has gone off stays used up, even when the same scene is shown again. **Reset this trigger** or **Reset all triggers** (Trigger zone tool's settings; in Play mode the World window) lets it go off again. Reset all also undoes what scripts did in the scene, but nothing about the players: their place, hit points and items stay.
 
+## The player's Game menu
+
+Esc (with no window open and no target) opens the Game menu: Character, Look, Chat and dice, Handouts, Animations, Macros, Cargo, Characters, Keys, Edit HUD, Settings and Leave game, each with its key beside it, as it is set in Settings > Controls. A click opens it. Grey ones can't open right now; hold the mouse over one to read why.
+
 ## Character sheets
 
 - **C opens the Character window.** The figure is on the left (drag turns it, the wheel comes closer); on the right are the tabs Character, Items, Abilities, Story and Look. What stands on the first three comes from the game system's module.

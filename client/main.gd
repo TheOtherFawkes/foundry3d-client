@@ -554,10 +554,9 @@ func _ready() -> void:
 	settings.setup(camera.fov, launch.get_value("graphics", "quality", 1))  # quality: as picked before Settings existed
 	settings.changed.connect(_on_setting_changed)
 	_on_setting_changed("download")
-	settings.menu_keys = func(): panels.toggle_help()
 	settings.menu_return_gm = _return_to_gm
-	settings.menu_hud = func(): hud.editor.open()
-	settings.menu_characters = func(): char_creator.toggle()
+	settings.menu_open = _open_window
+	settings.menu_can = _why_not_open
 	settings.menu_leave = _ask_leave
 	settings.send = _send
 	settings.is_gm = func(): return joined and is_dm
@@ -4122,6 +4121,47 @@ func _follow_ground(p: Vector2, y: float, delta: float) -> float:
 
 # ---------------- Attacks ----------------
 
+# What a window's key does, and the Game menu for one that isn't open (settings.gd WINDOWS).
+func _toggle_window(id: String) -> void:
+	match id:
+		"sheet":
+			sheet.toggle()
+			if sheet.is_open():
+				_send({"type": "sheet-get"})  # always show it fresh
+		"look": _open_look_editor()
+		"macros": macro_editor.toggle()
+		"roll_log": roll_log.toggle()
+		"handouts": handouts.toggle()
+		"animate": _open_acts()
+		"cargo":
+			if cargo_window.is_open():
+				cargo_window.close()
+			else:
+				cargo_window.look(riding.cargo())
+		"characters": char_creator.toggle()
+		"help": panels.toggle_help()
+		"hud": hud.editor.open()
+
+
+# Clicked in the Game menu: one that is open already stays open.
+func _open_window(id: String) -> void:
+	var windows := {"sheet": sheet, "macros": macro_editor, "roll_log": roll_log, "handouts": handouts, "cargo": cargo_window, "characters": char_creator}
+	if _why_not_open(id) == "" and not (windows.has(id) and windows[id].is_open()) and not (id == "help" and panels.help_open()):
+		_toggle_window(id)
+
+
+func _why_not_open(id: String) -> String:
+	if id == "help":
+		return ""
+	if not joined or not _playing() or load_state != "":
+		return "Once you are in the scene."
+	if id == "animate" and death.active():
+		return "Not while your character is down."
+	if id == "cargo" and riding.cargo() == "":
+		return "No cart or animal is beside you."
+	return ""
+
+
 # F2 (graphics quality) and F4 (back to the GM view). True if the event was one of them.
 func _global_keys(event: InputEvent) -> bool:
 	if event.is_action_pressed("quality"):
@@ -4160,19 +4200,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		if roll_prompt.handle_event(event):
 			get_viewport().set_input_as_handled()
 			return
-		if event.is_action_pressed("look"):
-			_open_look_editor()
-			get_viewport().set_input_as_handled()
-			return
-		if event.is_action_pressed("macros"):
-			macro_editor.toggle()
-			get_viewport().set_input_as_handled()
-			return
-		if event.is_action_pressed("roll_log"):
-			roll_log.toggle()
-			get_viewport().set_input_as_handled()
-			return
-		if event.is_action_pressed("handouts") or event.is_action_pressed("cancel") and handouts.is_open():
+		for id in ["look", "macros", "roll_log", "handouts"]:
+			if event.is_action_pressed(id):
+				_toggle_window(id)
+				get_viewport().set_input_as_handled()
+				return
+		if event.is_action_pressed("cancel") and handouts.is_open():
 			handouts.toggle()
 			get_viewport().set_input_as_handled()
 			return
@@ -4209,9 +4242,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 		if event.is_action_pressed("sheet"):
-			sheet.toggle()
-			if sheet.is_open():
-				_send({"type": "sheet-get"})  # always show it fresh
+			_toggle_window("sheet")
 			get_viewport().set_input_as_handled()
 			return
 		if event.is_action_pressed("cancel") and sheet.is_open():
@@ -4247,14 +4278,11 @@ func _unhandled_input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 				return
 		if event.is_action_pressed("cargo") and (cargo_window.is_open() or riding.cargo() != ""):
-			if cargo_window.is_open():
-				cargo_window.close()
-			else:
-				cargo_window.look(riding.cargo())
+			_toggle_window("cargo")
 			get_viewport().set_input_as_handled()
 			return
 		if event.is_action_pressed("animate"):
-			_open_acts()
+			_toggle_window("animate")
 			get_viewport().set_input_as_handled()
 			return
 		if event.is_action_pressed("torch"):

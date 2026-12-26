@@ -25,7 +25,8 @@ there. "Target" notes below say where a job moves a part.
   with rebinding, Interface; saved in `user://settings.cfg`), opened from
   the launch screen, the GM top bar and the Game menu; its tab Gameplay (GM, in a
   world) is kept in Foundry by `rules-bot/new_characters.js`; and the Game menu
-  (Esc) for the player and the GM in Play as. `client/sounds.gd` makes the
+  (Esc) for the player and the GM in Play as, with every player window and its key
+  (WINDOWS; check: `tools/check_game_menu.js`). `client/sounds.gd` makes the
   Music, Ambience ("Ambient") and Effects audio buses its volumes set, and loads sound files.
 - `client/terrain_sheet.gd`: draws the ground of the ground storey in chunks: the terrain,
   what is laid on it and the world's own ground out to the horizon. `client/terrain.gd`

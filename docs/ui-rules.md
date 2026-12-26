@@ -216,6 +216,10 @@ name field.
      window, macro editor, sheet import).
   2. Clear the target. (A left click on nothing does the same.)
   3. Open the Game menu, which frees the cursor.
+- The Game menu lists every window a player can open, with its key as it is set
+  now beside it, so nobody has to know the keys. A click does what the key does.
+  What can't open just now is grey, and its tooltip says why. A new player window
+  needs its row in `settings.gd WINDOWS` and its line in `main.gd _toggle_window`.
 - The screen stays empty but for the pieces of `client/hud.gd`: nothing docks
   there, windows open only when the player asks. Everything that shows all the
   time is such a piece, so the player can move, resize and hide it (Edit HUD).

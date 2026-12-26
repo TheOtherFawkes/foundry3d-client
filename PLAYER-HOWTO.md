@@ -7,7 +7,7 @@
 
 Keys: mouse looks around, W/S walk, A/D step sideways, Tab frees the mouse for buttons, C your character (sheet, items, abilities, story and notes), V change your look, Q animations (wave, bow, sit ...), 1–0 hotkeys, E use, middle click points out a spot to everybody, U measures distances, X your next character (if you have several), Enter end turn, Shift+Backspace reset turn. F1 shows every key.
 
-Click someone to make them your target. Esc or a click on nothing clears it; with no target, Esc opens the Game menu.
+Click someone to make them your target. Esc or a click on nothing clears it; with no target, Esc opens the Game menu. It lists every window with its key beside it, so you don't have to remember any: click one to open it.
 
 Hotkeys: with the mouse free, click an empty slot to choose what goes on it, drag a button from the sheet onto it, or right-click it to empty it. To move, resize or hide any part of the screen, or to add hotkeys: Esc, then **Edit HUD**.
 
