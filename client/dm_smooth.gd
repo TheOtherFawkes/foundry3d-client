@@ -148,7 +148,7 @@ func click(screen: Vector2, hard: bool) -> void:
 		dm.ground_tools.lift()
 		view.set_ramp_soft(flight, w)
 		return
-	var target: Dictionary = dm._paint_target(screen, on)
+	var target: Dictionary = dm._paint_target(screen, on, false)
 	match str(target.get("kind", "")):
 		"area-floor":
 			if reach == 0:

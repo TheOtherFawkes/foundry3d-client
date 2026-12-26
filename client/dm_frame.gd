@@ -216,7 +216,7 @@ func _build_line() -> void:
 	row.add_child(h)
 	dm.level_spin = h
 	dm.hide_above_button = _switch(row, "Hide above", "Hides everything built higher than this level, so you can see in.")
-	dm.roofs_button = _switch(row, "Roofs", "Shows roofs to you. Players always see them.")
+	dm.roofs_button = _switch(row, "Roofs", "Shows roofs to you. Off: they are only hidden from above; from inside a room you see its ceiling. Players always see them.")
 	dm.weather_button = _switch(row, "Weather", "Shows fog, rain and snow to you, and lets you hear the rain. Players always get them.")
 	dm.icons_button = _switch(row, "Icons", "Shows markers on free lights and sounds. Players never see them.")
 	dm.names_button = _switch(row, "Names", "Shows names above characters and creatures to you. What players see: \"Name shown to players\" in Selection.")

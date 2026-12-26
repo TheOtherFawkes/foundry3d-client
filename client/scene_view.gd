@@ -212,6 +212,7 @@ var batch: KitBatch           # draws the pieces of kit walls together
 var indoor: IndoorRange       # furniture in houses is drawn only from near
 var _room_root: Node3D         # floors, walls and roofs of the rooms
 var roofs_visible := true      # the DM hides roofs to see inside
+var eye_y := INF               # how high the GM's camera is: ceilings above it show all the same (look_from)
 var env: Environment           # set by main: for the sky
 var sun: DirectionalLight3D    # set by main
 var roof_mesh: BoxMesh
@@ -2197,7 +2198,7 @@ func add_roof(x: int, z: int, spec := {}) -> void:
 	n.mesh = roof_mesh
 	n.material_override = material_for(spec) if not spec.is_empty() else wall_mat
 	n.position = Vector3(x, WALL_HEIGHT + FLOOR_THICK / 2.0, z)
-	n.visible = roofs_visible
+	n.visible = sees_roof(WALL_HEIGHT)
 	add_child(n)
 	roofs[key] = {"node": n, "x": x, "z": z, "spec": spec}
 	sticker_fx.surfaces_moved()
@@ -2209,14 +2210,88 @@ func remove_roof(x: int, z: int) -> bool:
 
 func show_roofs(on: bool) -> void:
 	roofs_visible = on
-	for r in roofs.values():
-		(r["node"] as Node3D).visible = on
-	for n in _room_root.find_children("*", "MeshInstance3D", true, false):
-		if n.has_meta("roof"):
-			n.visible = on
+	_show_ceilings()
 	rock.see_through(not on)
 	_show_hanging()
+
+
+func _show_ceilings() -> void:
+	for r in roofs.values():
+		(r["node"] as Node3D).visible = sees_roof(WALL_HEIGHT)
+	for n in _room_root.find_children("*", "MeshInstance3D", true, false):
+		if n.has_meta("roof"):
+			n.visible = sees_roof(n.get_meta("roof"))
 	sticker_fx.levels_changed()
+
+
+# Does a roof whose underside is at height y show? Hidden ones are only in the way from above.
+func sees_roof(y: float) -> bool:
+	return roofs_visible or eye_y < y - 0.02
+
+
+# The GM's camera is at height y now.
+func look_from(y: float) -> void:
+	var was := eye_y
+	eye_y = y
+	if roofs_visible or is_equal_approx(was, y):
+		return
+	var low := minf(was, y)
+	var high := maxf(was, y)
+	var tops: Array = [WALL_HEIGHT] if not roofs.is_empty() else []
+	for e in _roof_shapes:
+		tops.append(float(e[1]["y"]) + float(e[1]["h"]))
+	if tops.any(func(t): return t - 0.02 > low and t - 0.02 <= high):
+		_show_ceilings()
+
+
+# The ceiling or roof that shows where the ray meets it first: {"point", "spec", "shape", "rooms"
+# (all under it), "y" (its level)}, a roof square {"point", "spec", "key"}, or {}.
+func ceiling_hit(from: Vector3, dir: Vector3) -> Dictionary:
+	var best := {}
+	var best_d := INF
+	if absf(dir.y) < 0.0001:
+		return best
+	for e in _roof_shapes:
+		var room: Dictionary = e[1]
+		var y := float(room["y"])
+		var top := y + float(room["h"])
+		var d := (top - from.y) / dir.y
+		if d <= 0.0 or not sees_roof(top) or not _shown(y):
+			continue
+		var q := from + dir * d
+		if dir.y > 0.0 and float(room["b"][0]) > 0.0:
+			# The bumps of a rough ceiling hang down towards the one below it.
+			d = (top - Bumpy.ceiling_drop(Vector2(q.x, q.z), float(room["b"][0]), float(room["b"][1]), Bumpy.seed_of(seed_point(room))) - from.y) / dir.y
+			q = from + dir * d
+		if d > 0.0 and d < best_d and Rooms.inside([e[0]], Vector2(q.x, q.z)):
+			best_d = d
+			best = {"point": q, "spec": room["r"], "shape": e[0], "y": y}
+	if not roofs.is_empty() and sees_roof(WALL_HEIGHT):
+		var d := ((WALL_HEIGHT if dir.y > 0.0 else WALL_HEIGHT + FLOOR_THICK) - from.y) / dir.y
+		var q := from + dir * d
+		var key := floor_key(roundi(q.x), roundi(q.z))
+		if d > 0.0 and d < best_d and roofs.has(key):
+			return {"point": q, "spec": roofs[key]["spec"], "key": key}
+	if not best.is_empty():
+		best["rooms"] = rooms.filter(func(r): return not r["cut"] and r["roof"] and absf(float(r["y"]) - best["y"]) < 0.01 \
+				and not Geometry2D.intersect_polygons(r["pts"], best["shape"]["outer"]).is_empty())
+	return best
+
+
+func paint_roof_square(key: String, spec: Dictionary) -> void:
+	roofs[key]["spec"] = spec
+	(roofs[key]["node"] as MeshInstance3D).material_override = material_for(spec) if not spec.is_empty() else wall_mat
+
+
+# Every roof and ceiling gets one look, as far as the GM's mask lets it.
+func paint_all_roofs(spec: Dictionary) -> void:
+	for r in rooms:
+		if r["roof"] and may_paint(r["r"]):
+			r["r"] = spec
+	for k in roofs:
+		if may_paint(roofs[k]["spec"]):
+			paint_roof_square(k, spec)
+	request_rebuild()
 
 
 # True when there is a floor at p on level y. The ground storey is ground everywhere.
@@ -5908,8 +5983,8 @@ func _build_roof(s: Dictionary, room: Dictionary, sliced := false) -> void:
 		var mi := MeshInstance3D.new()
 		mi.mesh = mesh
 		mi.material_override = _own_mat(room["r"], wall_mat)
-		mi.set_meta("roof", true)
-		mi.visible = roofs_visible
+		mi.set_meta("roof", _build_y + float(room["h"]))
+		mi.visible = sees_roof(mi.get_meta("roof"))
 		mi.position.y = _build_y
 		_cur_root.add_child(mi)
 		s["roof"] = [mi]
@@ -5937,8 +6012,8 @@ func _roof_tile(piece: Dictionary, frame: Rect2, s: Dictionary, room: Dictionary
 func _roof_tile_node(surfaces: Array, room: Dictionary, y: float) -> Array:
 	var out := _tile_node(surfaces, _own_mat(room["r"], wall_mat), y)
 	for n in out:
-		n.set_meta("roof", true)
-		n.visible = roofs_visible
+		n.set_meta("roof", y + float(room["h"]))
+		n.visible = sees_roof(n.get_meta("roof"))
 	return out
 
 

@@ -1408,3 +1408,11 @@ Build order (set 2026-12-12; one step per build):
 - `dm_mode.gd look_at_built()` = the view of every scene that is opened or new (not Reload scene); the build level starts at 0 again. `_built_box` leaves out a few things far from all others. A new kind of thing one builds with needs its line there.
 - Shift+Home, or F with nothing picked, goes there at any time.
 - Check: `tests/view_check.tscn` (`xvfb-run`).
+
+### Ceilings can be clicked (owner report, built 2026-12-26, awaiting the owner's test)
+
+- **Owner's words:** "Ceilings are not selectable to texture replacement, or object placement." Paint only knew walls, floors and objects; with Roofs off (usual) the ceiling was missing from inside too; and looking up, placing gave up because the mouse was over no ground.
+- Roofs off = hidden from above only: `scene_view.gd sees_roof(y)`, with `eye_y` = the GM's camera height (`look_from`). Whatever belongs to a roof asks that, never `roofs_visible` alone.
+- `ceiling_hit` = the roof or ceiling a ray meets; `_paint_target` kind "roof". One texture for both sides (`r` of all rooms under it, as merged rooms share a roof).
+- The camera can look up at something above it (`_turn_around`), never from under the floor.
+- Check: `tests/ceiling_check.tscn` (`xvfb-run`, `SHOTS=<folder>`).

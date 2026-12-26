@@ -180,6 +180,7 @@ What works today: log in as a Gamemaster user (marked "(DM)") to get the bird's-
 - **Move anything:** pick it with Select and pull the coloured arrows; the rings turn it around its middle. On an object they lie along its length, width and height, however it is turned; T switches to the map's directions. Walls, rooms, stairs, doors and effects too. Doors slide along their wall and go along when the wall moves.
 - **Grid:** the see-through grid shows the height you are building at. PgUp / PgDn go one storey up or down; the Grid switch on the bottom line hides it.
 - **Roofs are hidden or in the way?** Roofs is on the bottom line and in the View menu; Show roofs is also in the Roof tool.
+- **Ceilings:** Roofs off hides roofs only from above. Zoom into a room and its ceiling is there; drag it with the middle mouse button to look up. Click it with Surfaces to paint it, or with Objects to put something on it. A room's ceiling and roof are one surface with one texture, so painting one changes both. From above, turn Roofs on and click the roof. Things that hang (stalactites, or Mount set to the top) go to the ceiling also when you click the floor or roof from above.
 - **A room on top of a room:** PgUp, then draw it. The storeys meet. Older scenes can have a gap of half a metre: pick the upper room and pull it down.
 - Auto-scale button: fits a wall to one dimension of the floor it sits on.
 

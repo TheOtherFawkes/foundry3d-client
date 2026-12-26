@@ -757,7 +757,7 @@ func _paint(s: Dictionary, mi: MeshInstance3D) -> void:
 
 
 func _level_shown(mi: MeshInstance3D) -> bool:
-	return mi.get_parent() != self or (view._shown(float(mi.get_meta("lvl"))) and (view.roofs_visible or not mi.get_meta("roof_part")))
+	return mi.get_parent() != self or (view._shown(float(mi.get_meta("lvl"))) and (not mi.get_meta("roof_part") or view.sees_roof((mi.transform * mi.get_aabb()).end.y)))
 
 
 # The GM hides levels or roofs: their stickers go with them.

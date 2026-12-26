@@ -2040,7 +2040,7 @@ func _inspect_room(add: Callable, i: int) -> void:
 		view.request_rebuild(), "Takes floor and walls away here instead of adding them.")
 	add.call("Roof", TYPE_BOOL, func(): return bool(it.call()["roof"]), func(v):
 		it.call()["roof"] = v
-		view.request_rebuild(), "Players see it; you only with Roofs on (bottom of the screen).")
+		view.request_rebuild(), "Players see it; you with Roofs on (bottom of the screen), or from inside.")
 	for part in [["Floor texture", "f"], ["Roof texture", "r"]]:
 		if part[1] == "f" or it.call()["roof"]:
 			_inspect_texture(add, part[0], "Plain", func(): return it.call()[part[1]], func(spec):
@@ -4050,6 +4050,17 @@ func _surface_point(screen: Vector2, seen := false):
 	return _ray_down(screen, func(x: float, z: float) -> float: return view.terrain_y(Vector2(x, z)), low, high)
 
 
+# The floor or ground an object placed there is over; looking up, the spot on the ceiling or wall
+# that is seen, or null over nothing.
+func _object_point(screen: Vector2):
+	var sp = _cave_point(screen)
+	if sp == null:
+		sp = _surface_point(screen)
+	if sp == null:
+		sp = view.surface_hit(camera.project_ray_origin(screen), camera.project_ray_normal(screen)).get("position")
+	return sp
+
+
 # The floor of a carved cave that is seen under the mouse, or null: at any height, whatever the build level.
 func _cave_point(screen: Vector2):
 	if view.rock.is_empty():
@@ -4163,6 +4174,15 @@ func _apply(screen: Vector2, erase: bool) -> void:
 			effect_placed = true  # one per click
 			stickers_ui.click(screen, erase)
 		return
+	if tool == "paint":
+		_paint(screen, _surface_point(screen), erase)  # the ground itself, also on hills; null = looking up at a ceiling
+		return
+	if tool in PLACING:
+		_on_cave_level(screen, func():
+			var sp = _object_point(screen)
+			if sp != null:
+				_object_click(sp, erase, screen))
+		return
 	var p = _place_point(screen) if tool in ["trigger", "spawn", "checkpoint", "light", "sound", "effect"] else _ground_point(screen)
 	if p == null:
 		return
@@ -4195,19 +4215,6 @@ func _apply(screen: Vector2, erase: bool) -> void:
 		if not checkpoint_placed:
 			checkpoint_placed = true
 			_place_checkpoint(c, not erase, p.y)
-		return
-	if tool == "paint":
-		var on = _surface_point(screen)  # the ground itself, also on hills
-		if on != null:
-			_paint(screen, on, erase)
-		return
-	if tool in PLACING:
-		_on_cave_level(screen, func():
-			var sp = _cave_point(screen)
-			if sp == null:
-				sp = _surface_point(screen)
-			if sp != null:
-				_object_click(sp, erase, screen))
 		return
 	if tool == "light" or tool == "sound":
 		if not effect_placed:
@@ -4266,7 +4273,7 @@ func _update_preview(screen: Vector2) -> void:
 		preview.visible = false
 		return
 	var p = _place_point(screen) if tool == "effect" else _ground_point(screen)
-	if p == null:
+	if p == null and not tool in PLACING:
 		preview.visible = false
 		return
 	if tool == "floor":
@@ -4453,8 +4460,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseButton and edit_mode and event.button_index == MOUSE_BUTTON_LEFT and picking_mask() != null:
 		if event.pressed:
-			var on = _surface_point(event.position)
-			picking_mask().pick(_paint_target(event.position, on).get("spec") if on != null else null)
+			picking_mask().pick(_paint_target(event.position, _surface_point(event.position)).get("spec"))
 	elif event is InputEventMouseButton and edit_mode:
 		if event.button_index == MOUSE_BUTTON_LEFT or event.button_index == MOUSE_BUTTON_RIGHT:
 			if event.pressed:
@@ -4552,12 +4558,17 @@ func _update_camera() -> void:
 	# Orbits the focus point: cam_yaw turns around it, cam_pitch tilts (the
 	# default is the old bird's-eye view, tilted slightly so walls read as walls).
 	var dist := zoom * CAM_DIST_PER_ZOOM
+	if cam_pitch < CAM_PITCH_MIN:
+		# Looking up, and zooming out or going on would take the camera under the ground: it looks up less.
+		var low := minf(view.terrain_y(Vector2(focus.x, focus.z)), view.edit_level) + 0.2
+		cam_pitch = maxf(cam_pitch, asin(clampf((low - focus.y) / dist, -1.0, sin(CAM_PITCH_MIN))))
 	var flat := cos(cam_pitch) * dist
 	camera.position = focus + Vector3(sin(cam_yaw) * flat, sin(cam_pitch) * dist, cos(cam_yaw) * flat)
 	if cam_pitch > 1.5:
 		camera.look_at(focus, Vector3(-sin(cam_yaw), 0, -cos(cam_yaw)))  # straight down: keep "up" forward
 	else:
 		camera.look_at(focus, Vector3.UP)
+	view.look_from(camera.position.y)
 
 
 # What a middle drag from there turns around: what is picked, if it is on the screen, else the
@@ -4581,7 +4592,9 @@ func _orbit_point(screen: Vector2) -> Vector3:
 func _turn_around(p: Vector3, yaw: float, pitch: float) -> void:
 	var was := Basis.from_euler(Vector3(-cam_pitch, cam_yaw, 0))
 	cam_yaw = wrapf(yaw, -PI, PI)
-	cam_pitch = clampf(pitch, CAM_PITCH_MIN, CAM_PITCH_MAX)
+	# Something above the camera, such as the ceiling of the room it is in, can be looked up at.
+	var up := cam_pitch < CAM_PITCH_MIN or p.y > camera.position.y + 0.05
+	cam_pitch = clampf(pitch, -CAM_PITCH_MAX if up else CAM_PITCH_MIN, CAM_PITCH_MAX)
 	focus = p + Basis.from_euler(Vector3(-cam_pitch, cam_yaw, 0)) * was.inverse() * (focus - p)
 	_update_camera()
 
@@ -4617,7 +4630,10 @@ func _orbit_input(event: InputEvent) -> bool:
 		var was := [focus, cam_pitch, camera.position.y]
 		_turn_around(orbit_at, cam_yaw, cam_pitch + dy * speed)
 		var c := camera.position
-		if c.y < was[2] and c.y < minf(view.terrain_y(Vector2(c.x, c.z)), orbit_at.y) + 0.1:  # not under the ground
+		var low := minf(view.terrain_y(Vector2(c.x, c.z)), orbit_at.y) + 0.1
+		if cam_pitch < CAM_PITCH_MIN:
+			low = view.ground_at(Vector2(c.x, c.z), was[2]) + 0.3  # looking up: not under the floor of the room
+		if c.y < was[2] and c.y < low:  # not under the ground
 			focus = was[0]
 			cam_pitch = was[1]
 			_update_camera()
@@ -8018,7 +8034,7 @@ func _wall_key(wall: Dictionary) -> String:
 
 # Paints the object, wall or floor under the mouse; right click copies its texture.
 # How far one click reaches is the Paint reach setting (Ctrl = whole room).
-func _paint(screen: Vector2, ground: Vector3, pick: bool) -> void:
+func _paint(screen: Vector2, ground, pick: bool) -> void:
 	var target := _paint_target(screen, ground)
 	if target.is_empty():
 		return
@@ -8039,6 +8055,26 @@ func _paint(screen: Vector2, ground: Vector3, pick: bool) -> void:
 	if target["kind"] != "area-floor":
 		ground_tools.lift()
 	match target["kind"]:
+		"roof":
+			var hit: Dictionary = target["hit"]
+			if scope == 3:
+				if not effect_placed:
+					view.paint_all_roofs(spec)
+					_status("Painted every roof and ceiling.")
+				effect_placed = true
+			elif same:
+				return
+			elif smoother.kept(target["spec"]):
+				return
+			elif hit.has("key"):
+				view.paint_roof_square(hit["key"], spec)
+			else:
+				for r in hit["rooms"]:
+					if view.may_paint(r["r"]):
+						r["r"] = spec
+				smoother.roof_laid([view.Regions.piece(hit["shape"]["outer"], hit["shape"]["holes"])], hit["y"])
+				view.request_rebuild()
+				_status("Painted the roof of that room, which is its ceiling too.")
 		"prop":
 			if not same:
 				view.paint_prop(target["id"], spec)
@@ -8160,9 +8196,9 @@ func _floor_mode() -> int:
 	return maxi(floor_mode_list.selected, 0) if floor_mode_list != null else 0
 
 
-# What the Paint tool would hit: an object, else the wall the mouse ray meets
-# first, else the floor or ground. {} if nothing.
-func _paint_target(screen: Vector2, ground: Vector3) -> Dictionary:
+# What the Paint tool would hit: an object, else the wall, roof or ceiling the mouse ray
+# meets first, else the floor or ground (null = none there). {} if nothing.
+func _paint_target(screen: Vector2, ground, roofs := true) -> Dictionary:
 	var id: int = picker.prop_at(screen, true)
 	if id >= 0:
 		return {"kind": "prop", "id": id, "spec": view.props[id]["spec"]}
@@ -8170,6 +8206,12 @@ func _paint_target(screen: Vector2, ground: Vector3) -> Dictionary:
 	var dir := camera.project_ray_normal(screen)
 	var best = null
 	var best_d := INF
+	var ground_d: float = from.distance_to(ground) + 0.01 if ground != null else INF
+	var top := view.ceiling_hit(from, dir) if roofs else {}
+	if not top.is_empty() and from.distance_to(top["point"]) < ground_d:
+		ground_d = from.distance_to(top["point"]) - 0.01  # walls count only in front of it
+	else:
+		top = {}
 	var half_long := (1.0 + SceneView.WALL_THICK) / 2.0
 	var half_thin := SceneView.WALL_THICK / 2.0
 	for w in view.walls.values():
@@ -8180,12 +8222,11 @@ func _paint_target(screen: Vector2, ground: Vector3) -> Dictionary:
 		if hit != null and from.distance_to(hit) < best_d:
 			best_d = from.distance_to(hit)
 			best = w
-	if best != null and best_d <= from.distance_to(ground) + 0.01:
+	if best != null and best_d <= ground_d:
 		return {"kind": "wall", "x": best["x"], "z": best["z"], "axis": best["axis"], "spec": best["spec"]}
 	# Room walls (the ray's first hit), then floors and ground.
-	var g := Vector2(ground.x, ground.z)
 	var seg_hit := view.room_wall_hit(from, dir)
-	if not seg_hit.is_empty() and from.distance_to(seg_hit["point"]) <= from.distance_to(ground) + 0.01 \
+	if not seg_hit.is_empty() and from.distance_to(seg_hit["point"]) <= ground_d \
 			and (best == null or from.distance_to(seg_hit["point"]) < best_d):
 		var owner: Array = seg_hit["owner"]
 		var list: Array = view.rooms if owner[0] == "room" else view.lines
@@ -8204,7 +8245,9 @@ func _paint_target(screen: Vector2, ground: Vector3) -> Dictionary:
 			spec = view.pieces[pi]["f"][seg_hit["face"]]
 		return {"kind": owner[0] + "-wall", "room": owner[1], "spec": spec, "edge": part["edge"], "face": seg_hit["face"],
 				"part": seg_hit["part"], "point": seg_hit["point"], "kit": -1}
-	var fs = view.floor_spec_at(g, view.edit_level)
+	if not top.is_empty():
+		return {"kind": "roof", "spec": top["spec"], "hit": top, "point": top["point"]}
+	var fs = view.floor_spec_at(Vector2(ground.x, ground.z), view.edit_level) if ground != null else null
 	if fs != null:
 		return {"kind": "area-floor", "spec": fs}
 	return {}
@@ -8244,9 +8287,7 @@ func _set_free_place(on: bool) -> void:
 # at the floor under the mouse plus free_h. Lock to surface: on whatever visible
 # surface is under the mouse, its mount side against it (base, back or top).
 func _placement(screen: Vector2) -> Dictionary:
-	var sp = _cave_point(screen)
-	if sp == null:
-		sp = _surface_point(screen)
+	var sp = _object_point(screen)
 	if sp == null:
 		return {}
 	var at := _prop_snap(sp)
@@ -8266,6 +8307,15 @@ func _placement(screen: Vector2) -> Dictionary:
 	var hit := view.surface_hit(from, dir)
 	var ceil = null  # the room whose hidden ceiling the object goes on
 	var cave := view.rock.ceiling(Vector2(sp.x, sp.z), sp.y) if view.rock._through and _hangs(_prop_kind()) and not pic else -INF
+	if _hangs(_prop_kind()) and not pic and dir.y < 0.0 and not hit.is_empty():
+		# Hanging things, seen from above: from the ceiling, which is under the roof pointed at or
+		# hidden (Roofs off) over the floor pointed at. Never upside down on top of a roof.
+		var q: Vector3 = hit["position"] if (hit["node"] as Node).has_meta("roof") else sp
+		var over := view.ceiling_over(Vector2(q.x, q.z), view.edit_level)
+		if not over.is_empty() and (not view.roofs_visible or (hit["node"] as Node).has_meta("roof")):
+			ceil = _ceiling_shape(Vector2(q.x, q.z))
+			if ceil != null:
+				hit = {"position": Vector3(q.x, float(over[0]) - float(over[1]), q.z), "normal": Vector3.DOWN}
 	if view.levels_shown < INF:  # Hide above: the build level's own ceilings still take objects
 		if dir.y > 0.0:
 			# Seen from below (the camera inside the room): its ceiling, if nearer.
@@ -8276,7 +8326,7 @@ func _placement(screen: Vector2) -> Dictionary:
 					if SceneView.Rooms.inside([sh], Vector2(q.x, q.z)) and (hit.is_empty() or from.distance_to(q) < from.distance_to(hit["position"])):
 						hit = {"position": q, "normal": Vector3.DOWN}
 						ceil = sh
-		elif _hangs(_prop_kind()) and not pic:
+		elif ceil == null and _hangs(_prop_kind()) and not pic:
 			# Hanging things: from the ceiling above the floor spot pointed at.
 			ceil = _ceiling_shape(Vector2(sp.x, sp.z))
 			if ceil != null:
