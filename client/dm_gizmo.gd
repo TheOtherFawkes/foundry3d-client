@@ -42,6 +42,7 @@ var _state: Array = []       # what was picked, and where, when _sync last looke
 var _key := ""               # what the stand-ins were made for
 var _start := {}             # stand-in -> its transform when the drag began
 var _stood := {}             # stand-in -> its object stood on the ground when this drag began
+var _loose := {}              # object -> it lies tipped over, not on a wall (this drag)
 var _lift_of := {}           # stand-in -> this drag lifts it instead of re-sticking
 var _moved := false          # this drag has changed something
 var _joins: Array = []       # the added scenes that move in this drag: [entry, as it was]
@@ -328,6 +329,10 @@ func _on_begin(m) -> void:
 		if it["t"] == "built":
 			dm.builder._take_snapshot(dm.builder.sel.filter(_is_built))
 	_hide_moving(true)
+	for it in _items:
+		if it["t"] == "prop" and view.props.has(it["i"]):
+			_loose[it["i"]] = _is_loose(it["i"])
+			_stood[it["node"]] = view.footing.rests(it["i"])
 	if m != TransformMode.TRANSLATE:
 		return
 	for it in _items:
@@ -366,8 +371,14 @@ func _on_changed(m, _value) -> void:
 	dm.builder._show_marks()
 
 
-func _on_end(_m) -> void:
+func _on_end(m) -> void:
 	_hide_moving(false)
+	if m == TransformMode.ROTATE and _moved and not dm.free_place:
+		for it in _items:
+			if it["t"] == "prop" and view.props.has(it["i"]) and _stood.get(it["node"], false):
+				view.footing.turned(it["i"])
+				_place(it)
+	_loose.clear()
 	_start.clear()
 	_lift_of.clear()
 	_stood.clear()
@@ -447,10 +458,21 @@ func _apply_join(it: Dictionary) -> void:
 			x[0]["t"] = snappedf(wrapf(float(x[1]["t"]) - (now.basis * was.basis.inverse()).get_euler().y, -PI, PI), 0.00001)
 
 
+# On its side or its back, and not because it stands on a wall: up and down are the world's for it.
+func _is_loose(id: int) -> bool:
+	var o: Dictionary = view.props[id]
+	if o["node"] == null or not view.footing.tipped(id):
+		return false
+	var g := (o["node"] as Node3D).global_transform.orthonormalized()
+	return _surface_toward(g.origin, (g.basis * _out_local(_mount_of(id))).normalized()).is_empty()
+
+
 # A drag along the object's outward direction (an arrow off its surface, or a
 # square that holds that direction) lifts it; others re-stick.
 func _lifts(id: int, n: Node3D) -> bool:
 	var out := (((_start[n] as Transform3D) * _frame(id).affine_inverse()).basis * _out_local(_mount_of(id))).normalized()
+	if _loose[id]:
+		out = Vector3.UP
 	var b := transform.basis
 	var pl: int = _edit.plane
 	if pl >= TransformPlane.X and pl <= TransformPlane.Z:
@@ -556,6 +578,13 @@ func _apply_prop(it: Dictionary, rotating: bool) -> void:
 	# What stands on the ground goes on doing so, unless it is lifted or tilted by hand.
 	if not _stood.has(n):
 		_stood[n] = view.footing.rests(id)
+	var loose: bool = _loose.get(id, false)
+	if loose and _stood[n] and not rotating and not lift and not dm.free_place:
+		var to := to_view * g.origin
+		view.move_prop(id, to.x, to.z)
+		view.footing.put(id)
+		n.global_transform = (o["node"] as Node3D).global_transform.orthonormalized() * f
+		return
 	var over := {} if rotating or o.get("t", false) else _surface_toward(g.origin, Vector3.UP)
 	if _stood[n] and (over.is_empty() or view.footing.is_ground(over, float(o["y"]))) and not lift and not dm.free_place and (not rotating or absf(g.basis.y.y - ((_start[n] as Transform3D).basis * f.basis.inverse()).orthonormalized().y.y) < 0.0005):
 		var at := to_view * g
@@ -574,7 +603,7 @@ func _apply_prop(it: Dictionary, rotating: bool) -> void:
 			o["y"] = view.terrain_y(Vector2(q.x, q.z))
 			if not rotating:  # (turned around its middle, its foot goes up or down)
 				g.origin = view.global_transform * Vector3(q.x, float(o["y"]) + float(o.get("h", 0.0)), q.z)
-	elif not rotating and not lift and not dm.free_place:
+	elif not rotating and not lift and not dm.free_place and not loose:
 		g = _stick(id, g)
 	n.global_transform = g * f
 	var l := to_view * g

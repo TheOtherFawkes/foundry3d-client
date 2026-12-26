@@ -1541,8 +1541,11 @@ func _inspect_object_set(id: int, key: String, v) -> void:
 				if absf(v.x - rad_to_deg(float(o.get("rx", 0.0)))) < 0.02 and absf(v.z - rad_to_deg(float(o.get("rz", 0.0)))) < 0.02:
 					view.footing.keep(id, func(): view.turn_prop(id, deg_to_rad(v.y)))
 				else:
+					var stood: bool = view.footing.rests(id)
 					view.turn_prop(id, deg_to_rad(v.y))
 					view.set_prop_tilt(id, wrapf(deg_to_rad(v.x), -PI, PI), wrapf(deg_to_rad(v.z), -PI, PI))
+					if stood:
+						view.footing.turned(id)
 			"size":
 				view.footing.keep(id, func(): view.size_prop(id, v))
 			"v":
