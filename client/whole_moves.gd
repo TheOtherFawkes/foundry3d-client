@@ -17,6 +17,8 @@ const MOVES := {
 	"attack": {"label": "Attack", "time": 0.5, "clips": ["1H_Melee_Attack_Chop", "Sword_Attack", "Sword_Slash", "Attack", "Bite_Front", "Punch", "Headbutt", "Attack_Headbutt", "Attack_Kick", "Weapon"],
 		"words": ["attack", "bite", "slash", "punch", "strike"],
 		"ahead": [0, 0, 0.25, -0.1, 0.45, 0.35, 1, 0], "pitch": [0, 0, 0.25, -0.15, 0.45, 0.35, 1, 0], "tall": [0, 0, 0.25, 0.06, 0.45, -0.06, 1, 0]},
+	"bite": {"label": "Bite", "time": 0.6, "clips": ["Bite_Front", "Bite", "Bite_InPlace"], "words": ["bite"],
+		"ahead": [0, 0, 0.3, -0.12, 0.5, 0.45, 0.62, 0.4, 0.72, 0.46, 1, 0], "pitch": [0, 0, 0.3, -0.3, 0.5, 0.75, 0.62, 0.5, 0.72, 0.8, 1, 0], "tall": [0, 0, 0.3, 0.05, 0.5, -0.12, 1, 0]},
 	"shoot": {"label": "Shoot", "time": 0.5, "clips": ["1H_Ranged_Shoot", "Pistol_Shoot", "Gun_Shoot", "Spell_Simple_Shoot"], "words": ["shoot", "spit", "throw"],
 		"ahead": [0, 0, 0.3, 0.04, 0.45, -0.12, 1, 0], "pitch": [0, 0, 0.3, 0.05, 0.45, -0.2, 1, 0]},
 	"cast": {"label": "Cast a spell", "time": 1.2, "clips": ["Spellcast_Long", "Spell_Simple_Shoot"], "words": ["cast", "spell"],

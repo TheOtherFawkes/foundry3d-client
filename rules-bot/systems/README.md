@@ -210,6 +210,7 @@ look like.
       hotkeys: [{ label, action }],               what the hotkey slots hold until the player changes them
       tests: [{ label, action }] }                buttons of the piece "Ability tests"
 
+An attack's result may say `act: "bite"`: the attacker does that move (`client/whole_moves.gd` MOVES) in place of the usual swing.
 An attack's result may say `hand: "left"`: with a weapon in both hands, that one strikes. `lit: true` = that line shows only while the character carries a light, `false` = only while not. `action` is what a button of the
 character sheet does: `{ kind: "attack", itemId }`, `{ kind: "test", ability }`, `{ kind: "torch" }`,
 `{ kind: "use" | "feat" | "power" | "equip", itemId }`.

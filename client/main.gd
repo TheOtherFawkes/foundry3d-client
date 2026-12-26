@@ -4806,6 +4806,8 @@ func _on_attack_result(msg: Dictionary) -> void:
 	var damage := int(msg.get("damage", 0))
 	var ranged := bool(msg.get("ranged", false))
 	var swing := "1H_Ranged_Shoot" if ranged else "1H_Melee_Attack_Chop"
+	if str(msg.get("act", "")) != "":
+		swing = str(msg["act"])  # it bites, say (whole_moves.gd MOVES)
 	var outcome := str(msg.get("outcome", "Hit" if hit else "Miss"))  # the game system's own words
 	var numbers := ""  # a hidden roll comes without them
 	if msg.get("total") != null and msg.get("dr") != null:

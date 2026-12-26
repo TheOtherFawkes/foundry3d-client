@@ -6940,7 +6940,7 @@ async function startArea({ scene, by, kind, attacker, itemId, msg, turnPlayer = 
 }
 
 // A hidden attack: everyone sees the blow and what it did, not what was rolled for it.
-const whatIsSeen = ({ weapon, ranged, area, hit, damage, hp, maxHp, dead }) => ({ hidden: true, weapon, ranged, area, hit, damage, hp, maxHp, dead });
+const whatIsSeen = ({ weapon, ranged, act, area, hit, damage, hp, maxHp, dead }) => ({ hidden: true, weapon, ranged, act, area, hit, damage, hp, maxHp, dead });
 
 // After every step: sheets change (Omens, ammo, HP), and an attack may be decided.
 async function onFlowStep(flow, r) {
