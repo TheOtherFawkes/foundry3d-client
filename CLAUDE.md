@@ -720,6 +720,16 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - Known: a roll that was being carried out in the very moment the bot was killed is lost.
 - Check: `node tools/check_fight_restart.js`.
 
+### Character window (owner-approved menu proposal, built 2026-12-26, awaiting the owner's test)
+
+- **This replaces the character sheet's and the player's character editor's window of earlier slices.** Of that proposal the owner approved only this and a way to hide creatures; nothing else in it.
+- One window with tabs: C opens it, V goes straight to Look. Character, Items and Abilities come from the module's rule `sheet` (`summary`, `tabs`, lists of `items`; `rules-bot/systems/README.md`), Story and Look are the game's own. A new kind of thing on a sheet belongs in the module, not in `sheet.gd`.
+- Look is still `look_editor.gd` in a panel of its own (`own`), at the right side of the window's place; what isn't saved waits in `main.gd look_draft`. For creatures it is as before, without the tabs.
+- `sheet.actions` = every button of all tabs, for hotkeys; only the open tab is built.
+- **Story:** `rules-bot/story.js`. Who I am = the system's own field (`story` in `data/system.json`), My notes = actor flag `foundry3d.notes`. Texts carry whose they are (`of`), so they reach the right character also after a switch; what is being typed is never replaced.
+- Messages: `item-read {itemId}` -> `item-text {itemId, list, first, last}`; `story-get` -> `story {of, who, notes, rich, fixed, list, first, last}`; `story-set {of, field, n, text}` -> `story-saved {of, field, n, error?}`.
+- Check: `node tools/check_character.js` (`SHOTS=<folder>` under `xvfb-run`).
+
 ## 14. Roadmap
 
 Build order (set 2026-12-12; one step per build):

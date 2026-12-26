@@ -240,6 +240,23 @@ func _player() -> void:
 		m.sheet.toggle()
 		m.sheet.show_data(SHEET.duplicate(true))
 		return m.sheet.panel)
+	for tab in ["items", "abilities", "story"]:
+		await _one("Sheet, " + tab, func():
+			if not m.sheet.is_open():
+				m.sheet.toggle()
+			var with := SHEET.duplicate(true)
+			var things := [{"id": "i1", "name": "Rope", "note": "x3", "groups": ["Usable"], "row": [{"button": "Use", "action": {"kind": "use", "itemId": "i1"}}]},
+				{"id": "i2", "name": "Sword", "note": "d6", "on": true, "groups": ["Weapons"], "row": [], "more": [{"button": "To left hand", "action": {"kind": "hand", "itemId": "i2"}}]}]
+			with["tabs"] = [{"id": "character", "name": "Character", "left": with["left"]}, {"id": "items", "name": "Items", "items": things, "search": true}, {"id": "abilities", "name": "Abilities", "left": with["right"], "items": things}]
+			m.sheet.show_data(with)
+			m.sheet.show_tab(tab)
+			if m.sheet.lists.has(tab):
+				m.sheet.lists[tab].picked = ""
+				m.sheet.lists[tab].pick("i2")
+				_msg({"type": "item-text", "itemId": "i2", "list": [{"h": "Sword", "n": 2}, {"t": "Sharp."}], "first": true, "last": true})
+			if tab == "story":
+				m.sheet.on_message({"type": "story", "of": "a:x", "who": "Me", "notes": "", "rich": false, "fixed": false, "list": [], "first": true, "last": true})
+			return m.sheet.panel)
 	await _one("Macros", func():
 		if not m.macro_editor.is_open():
 			m.macro_editor.toggle()

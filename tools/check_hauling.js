@@ -350,6 +350,8 @@ Actor.prototype.update = async function (c) { await write(); return plainUpdate.
   swapHand("Sword");
   await until(async () => /Sword/.test(await inHand("left")) && /Torch/.test(await inHand("right")), "the sword goes in the left hand, the torch in the right one");
   await ann.ask({ key: "C" });
+  await ann.ask({ do: 'm.sheet.show_tab("items")' });
+  await ann.ask({ do: `m.sheet.lists["items"].pick("${has("Sword").id}")` });
   await until(() => ann.see("m.sheet.is_open() and str(m.sheet.find_children('*', 'Button', true, false).map(func(b): return b.text)).contains('To right hand')"), "the sheet has a button for the other hand");
   await ann.shot("9b either hand");
   await ann.ask({ key: "C" });

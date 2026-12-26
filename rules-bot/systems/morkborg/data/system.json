@@ -7,6 +7,7 @@
     { "id": "presence", "name": "Presence" },
     { "id": "toughness", "name": "Toughness" }
   ],
+  "story": "system.description",
   "testDR": 12,
   "creatureTypes": ["creature", "follower"],
   "plainItem": "misc",

@@ -233,6 +233,8 @@ character sheet does: `{ kind: "attack", itemId }`, `{ kind: "test", ability }`,
 - `abilities`: `[{ "id": "strength", "name": "Strength" }]`, `abilityScores`: where they are (`"system.abilities"`,
   each a number or `{ mod }` or `{ value }`). Macros and triggers use the ids. `testDR`: for a TEST that names none.
 - `creatureTypes`: the actor types in the GM's Library; `plainItem`: the item type for a thing nobody knows.
+- `story`: the actor's field for who the character is, shown and written on the tab Story ("system.description"). Without it
+  the usual names are tried; a system that has none keeps it in the flag `foundry3d.story`.
 - `useKinds`: sheet buttons that start the flow `use` (their action's `kind`).
 - `gmRolls`, `creatureRolls`: `[{ rule, name, hint }]`, buttons in Combat and Selection that run a rule of this module.
 - `initiative`: `{ party, individual, hint }`, the words of that button. `macroExample`: lines of a macro.
@@ -249,7 +251,16 @@ exist already stay as they are.
 
 ### The character sheet
 
-**sheet** returns `{ left, right, weapons, unarmed }`. `left` and `right` are the two columns, lists of blocks:
+**sheet** returns `{ summary, tabs, weapons, unarmed }`: what the Character window shows. `summary` = the texts under the
+figure (name, class, the most important numbers), as in blocks below. `tabs` = `[{ id, name, left, right, items, search }]`,
+as many as the system needs; the first also shows the character's animals and vehicles. The game adds the tabs Story and Look itself.
+
+`items` is a list one can click, one line each: `{ id, name, note, on, groups, row, more }`. `id` is the Foundry item: a click
+shows its description from Foundry and all its buttons. `note` stands beside the name ("d8, right hand"), `on: true` marks what
+is equipped, `groups: ["Weapons"]` are the filters above the list (shown with `search: true`, together with a search field),
+`row` the buttons on its line and `more` the rarer ones that only show once it is clicked (both as in a `row` below).
+
+`left` and `right` are columns, lists of blocks (`{ left, right }` without `tabs` is a sheet with one tab):
 
 - `{ line: true }`, `{ section: "WEAPONS" }`, `{ text, size, tone: "head" | "warn" | "soft", wrap, tip }`
 - `{ row: [...] }` of texts (also `width`, or `grow: true`) and

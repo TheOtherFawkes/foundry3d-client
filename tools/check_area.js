@@ -103,6 +103,7 @@ const rolled = [];
   const key = (o) => "e:" + o.t.id;
   await mike.ask({ key: "C" });
   await wait(300);
+  await mike.press("Items");
   await mike.press("Use");
   check(await mike.see("m.area.active() and not m.sheet.is_open()"), "Use on a bomb lets it be aimed, with the sheet out of the way");
   await look(0, -0.2);

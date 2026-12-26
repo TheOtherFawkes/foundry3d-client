@@ -19,7 +19,7 @@ const plain = (t) => String(t ?? "").replace(/["“”]/g, "").replace(/\s+/g, "
 // Everything one can press: [{ name, action, choices }]. choices = [[text, { field: value }]] of what is picked beside it.
 // The second of two items with the same name is "Dagger (2)" here; its base is "Dagger".
 function list(sheet, abilities) {
-  const parts = [...(sheet?.left || []), ...(sheet?.right || [])].flatMap((b) => b.row || []);
+  const parts = [sheet, ...(sheet?.tabs || [])].flatMap((t) => [...(t?.left || []), ...(t?.right || []), ...(t?.items || []).flatMap((i) => [{ row: i.row || [] }, { row: i.more || [] }])]).flatMap((b) => b.row || []);
   const forms = new Map(); // the action of a form's button
   for (const p of parts) if (p.button && p.form && !forms.has(p.form)) forms.set(p.form, p.action);
   const picks = (form) => parts.filter((p) => p.form === form && !p.button).flatMap((p) => (p.choice

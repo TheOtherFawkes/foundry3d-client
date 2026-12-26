@@ -199,7 +199,7 @@ func _own() -> void:
 	p.open_all(false)
 	m.dm.ui.visible = false  # (a player has none of it, and some of ours are under it)
 	m.set_process(false)
-	var c: Dictionary = {"player.sheet": m.sheet.panel, "player.look": m.look_editor.panel, "player.macros": m.macro_editor.panel,
+	var c: Dictionary = {"player.character": m.sheet.panel, "player.look": m.look_editor.panel, "player.character_look": m.look_editor.panel, "player.macros": m.macro_editor.panel,
 		"player.import": m.sheet_import.panel, "player.rolls": m.roll_log.panel, "player.characters": m.char_creator.panel,
 		"gm.new_creature": m.dm.npc_dialog.panel, "settings": m.settings._settings_panel, "player.body": m.loot_window.panel, "player.hud_editor": m.hud.editor.window,
 		"player.trade": m.trade_window.panel, "player.shop": m.shop_window.panel, "player.handouts": m.handouts.panel}
@@ -208,7 +208,7 @@ func _own() -> void:
 		var up := w.get_parent()
 		var was: bool = up.visible
 		up.visible = true
-		if id == "player.sheet":
+		if id == "player.character":
 			m.sheet.status.text = ""
 			m.sheet.show_data({"name": "Gret", "left": [{"text": "Gret", "size": 26, "tone": "head"}, {"line": true},
 				{"row": [{"text": "HP  3 / 5", "size": 18, "width": 150}, {"button": "-1", "action": {"kind": "hp", "delta": -1}}, {"button": "+1", "action": {"kind": "hp", "delta": 1}}]},
@@ -217,6 +217,8 @@ func _own() -> void:
 				"right": [{"section": "EQUIPMENT"}] + range(12).map(func(i): return {"row": [{"text": "Rope, thing number %d" % i, "grow": true, "tip": "A rope."}, {"button": "Use", "action": {"kind": "use", "itemId": str(i)}}]})})
 		if id == "player.look":
 			m.look_editor.open({})
+		if id == "player.character_look":
+			m.look_editor.open({}, "", false, {}, m.sheet.tab_names())
 		if id == "player.import":
 			m.sheet_import.on_message({"type": "import-preview", "result": {"source": "form", "name": "Gret", "character": "Gret", "class": "Fanged Deserter", "hp": 3, "hpMax": 5,
 				"form": [{"id": "class", "label": "Class", "kind": "text"}, {"id": "hp", "label": "HP now", "kind": "number", "min": 0, "max": 9}, {"id": "hpMax", "label": "HP max", "kind": "number", "min": 1, "max": 9},

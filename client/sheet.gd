@@ -1,21 +1,30 @@
 extends CanvasLayer
-# The in-game character sheet (C opens and closes it).
+# The Character window (C opens and closes it): the figure on the left, tabs on the right.
 #
-# What is on it comes from the rules module of the game system, as two columns of blocks (rules-bot/
-# systems/README.md, "The character sheet"); without a module it is hit points, abilities and
-# items. Its buttons do things through the rules bot, by the system's own rules in Foundry.
+# What is on the tabs comes from the rules module of the game system (rules-bot/systems/README.md, "The
+# character sheet"); without a module it is hit points, abilities and items. Its buttons do things
+# through the rules bot, by the system's own rules in Foundry. Every character also has the tabs Story
+# (story_page.gd) and Look; Look is the character editor (look_editor.gd), which takes this window's
+# place on the screen and has the same tabs at its top.
 #
 # Any sheet button can be dragged onto a hotkey slot (hotbar.gd), and `actions`
 # lists them all for a click on an empty slot. A right click on one changes what it does (button_menu).
 #
 # For the GM the same window is the editor of any creature or character (sheet_edit.gd, `edit`).
 
-const USUAL := Vector2(820, 560)
+const WINDOW := "player.character"
+const USUAL := Vector2(1200, 670)
 const SheetEdit := preload("res://sheet_edit.gd")
 const GameWindow := preload("res://game_window.gd")
+const Tabs := preload("res://character_tabs.gd")
+const Figure := preload("res://figure_view.gd")
+const Items := preload("res://item_list.gd")
+const Story := preload("res://story_page.gd")
 
 var main                       # set by main
 var run_action: Callable       # set by main: does an action {kind, ...}
+var send: Callable             # set by main: sends a message to the rules bot
+var open_look: Callable        # set by main: the Look tab
 var panels                     # set by main: the UI panel manager (ui_panels.gd), may be null
 var open_characters: Callable  # set by main: the Characters window
 var edit_button: Callable      # set by main: opens what a button does (macro_editor.gd): its key and name
@@ -32,7 +41,18 @@ var title: Label
 var buttons: Array = []        # in the title row, only for the player
 var panel: PanelContainer
 var win                        # its size and place (game_window.gd)
-var body: HBoxContainer        # rebuilt from each sheet the bot sends
+var tabs := Tabs.new()         # the title row
+var tab := "character"         # the one that is open
+var side: VBoxContainer        # the figure and what is under it
+var summary: VBoxContainer
+var figure := Figure.new()
+var figure_frame := PanelContainer.new()
+var scroll: ScrollContainer    # around the body
+var body: HBoxContainer        # the columns of the open tab, rebuilt from each sheet the bot sends
+var pages: HBoxContainer       # the body, the lists of things and the story
+var lists := {}                # tab id -> its item_list.gd
+var story := Story.new()
+var whose := ""                # the character all this is about
 var status: Label
 var characters: Button
 var data: Dictionary = {}
@@ -53,57 +73,69 @@ func _ready() -> void:
 	panel.add_child(margin)
 	var outer := VBoxContainer.new()
 	margin.add_child(outer)
-	var top := HFlowContainer.new()  # (wraps in a narrow window)
-	outer.add_child(top)
-	title = Label.new()
-	_set_title()
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top.add_child(title)
-	var imp := Button.new()
-	imp.text = "Import sheet..."
-	imp.tooltip_text = "Fill this character from a PDF sheet or a Foundry / Alchemy JSON file. You check everything before it is saved."
-	imp.focus_mode = Control.FOCUS_NONE
-	imp.pressed.connect(func():
-		if open_import.is_valid():
-			open_import.call())
-	top.add_child(imp)
-	characters = Button.new()
-	characters.text = "Characters..."
-	characters.tooltip_text = "All your characters, and making a new one"
-	characters.focus_mode = Control.FOCUS_NONE
-	characters.pressed.connect(func():
-		panel.visible = false
-		open_characters.call())
-	top.add_child(characters)
-	var torch := _action_button(top, "Torch", {"kind": "torch"}, "Torch")
-	torch.tooltip_text = "Light or douse your torch. Everyone sees its light. Drag it onto a hotkey slot to put it on a key."
-	actions.clear()  # (the sheet itself fills them)
-	var change := Button.new()
-	change.text = "Edit..."
-	change.tooltip_text = "Everything Foundry keeps of this character: abilities, hit points, items and what they do.\nTo change what a button does, right click it."
-	change.focus_mode = Control.FOCUS_NONE
-	change.pressed.connect(func(): open_own_edit())
-	top.add_child(change)
-	var close := Button.new()
-	close.text = "Close"
-	close.focus_mode = Control.FOCUS_NONE
-	close.pressed.connect(func():
+	outer.add_child(tabs)
+	title = tabs.title
+	tabs.skin = func(): return main.hud.skin
+	tabs.picked.connect(show_tab)
+	tabs.closed.connect(func():
 		panel.visible = own_edit  # (from the editor of one's own character back to the sheet)
 		edit.close())
-	top.add_child(close)
+	tabs.set_tabs(tab_names())
+	_set_title()
+	var row := HBoxContainer.new()
+	row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	row.add_theme_constant_override("separation", 20)
+	outer.add_child(row)
+
+	side = VBoxContainer.new()
+	side.custom_minimum_size.x = 320
+	row.add_child(side)
+	figure_frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	figure_frame.custom_minimum_size.y = 200
+	side.add_child(figure_frame)
+	figure.main = main
+	figure_frame.add_child(figure)
+	summary = VBoxContainer.new()
+	summary.add_theme_constant_override("separation", 0)
+	side.add_child(summary)
+	var more := HFlowContainer.new()
+	side.add_child(more)
+	var imp := _side_button(more, "Import sheet...", "Fill this character from a PDF sheet or a Foundry / Alchemy JSON file. You check everything before it is saved.", func():
+		if open_import.is_valid():
+			open_import.call())
+	characters = _side_button(more, "Characters...", "All your characters, and making a new one", func():
+		panel.visible = false
+		open_characters.call())
+	var torch := _action_button(more, "Torch", {"kind": "torch"}, "Torch")
+	torch.tooltip_text = "Light or douse your torch. Everyone sees its light. Drag it onto a hotkey slot to put it on a key."
+	var change := _side_button(more, "Edit...", "Everything Foundry keeps of this character: abilities, hit points, items and what they do.\nTo change what a button does, right click it.", func(): open_own_edit())
 	buttons = [imp, torch, change]
-	status = Label.new()
-	status.text = "Loading ..."
-	outer.add_child(status)
-	var scroll := ScrollContainer.new()
+
+	var right := VBoxContainer.new()
+	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(right)
+	pages = HBoxContainer.new()
+	pages.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	pages.add_theme_constant_override("separation", 20)
+	right.add_child(pages)
+	scroll = ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	outer.add_child(scroll)
+	pages.add_child(scroll)
 	body = HBoxContainer.new()
 	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	body.add_theme_constant_override("separation", 24)
 	scroll.add_child(body)
+	story.send = func(m: Dictionary): send.call(m)
+	story.status = set_status
+	story.visible = false
+	pages.add_child(story)
+	status = Label.new()
+	status.text = "Loading ..."
+	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	right.add_child(status)
 	panel.visible = false
 	ask_dialog = ConfirmationDialog.new()
 	ask_dialog.confirmed.connect(func(): run_action.call(ask_action))
@@ -112,7 +144,10 @@ func _ready() -> void:
 	menu.id_pressed.connect(_on_menu)
 	add_child(menu)
 
-	win = GameWindow.keep(panel, "player.sheet", title)
+	win = GameWindow.keep(panel, WINDOW, title)
+	panel.visibility_changed.connect(func():
+		if is_open():
+			_show_page())
 
 
 # ---------------- Called by main ----------------
@@ -140,6 +175,57 @@ func open_own_edit(item := "") -> void:
 	edit.open([{"me": true}], item)
 
 
+# id: of a tab. One the character has no more: the first one.
+func show_tab(id: String) -> void:
+	if id == Tabs.LOOK:
+		open_look.call()
+		return
+	tab = id
+	_show_page()
+
+
+# The tabs this character has, [[id, name], ...]: the module's, then the game's own.
+func tab_names() -> Array:
+	return _tabs_of(data).map(func(t): return [str(t["id"]), str(t.get("name", t["id"]))]) + [[Tabs.STORY, "Story"], [Tabs.LOOK, "Look"]]
+
+
+# The skin of the game system came or went.
+func dress(skin) -> void:
+	figure_frame.add_theme_stylebox_override("panel", skin.box("slot"))
+	tabs.show_current(tabs.current)
+	for l in story.find_children("*", "Label", true, false):
+		if l.has_meta("tone"):
+			l.add_theme_color_override("font_color", tone(l.get_meta("tone")))
+	for f in story.fields.values():
+		for state in ["normal", "focus", "read_only"]:
+			f["edit"].add_theme_stylebox_override(state, skin.box("slot"))
+	if not data.is_empty():
+		show_data(data)
+
+
+# Whose window it is from now on. What was typed for the one before is still saved for that one.
+func set_character(key: String) -> void:
+	if key == whose:
+		return
+	whose = key
+	data = {}
+	forms = {}
+	story.leave()
+	figure.forget()
+	for l in lists.values():
+		l.forget()
+	tabs.set_tabs(tab_names())
+
+
+# What the rules bot answers: item-text, story, story-saved.
+func on_message(msg: Dictionary) -> void:
+	if msg["type"] == "item-text":
+		for l in lists.values():
+			l.on_text(msg)
+	else:
+		story.on_message(msg)
+
+
 func set_importable(on: bool) -> void:
 	importable = on
 	buttons[0].visible = on and not edit.is_open()
@@ -153,23 +239,28 @@ func stop() -> void:
 	edit.close()
 	menu.hide()
 	panel.visible = false
-	data = {}
-	for c in body.get_children():
-		c.queue_free()
+	set_character("")
+	_clear()
 
 
 # ---------------- The GM's editor in this window ----------------
 
 func _set_title() -> void:
 	preload("res://input_actions.gd").bind_text(title, "text", "EDIT IN FOUNDRY   ({cancel} %s)" % ("goes back to the sheet" if own_edit else "closes") if edit.is_open()
-		else "CHARACTER SHEET   ({sheet} or {cancel} closes; drag any button to a hotkey)")
+		else Tabs.TITLE)
+	for b in tabs.buttons.values():
+		b.visible = not edit.is_open()
 
 
 func begin_edit() -> void:
-	for c in body.get_children():
-		c.queue_free()
-	for b in buttons + [characters]:
-		b.visible = false
+	_clear()
+	story.flush()
+	side.visible = false
+	story.visible = false
+	for l in lists.values():
+		l.visible = false
+	scroll.visible = true
+	scroll.size_flags_stretch_ratio = 1.0
 	_set_title()
 	if edit_look.is_empty():
 		edit_look = [panel.theme, panel.get_theme_stylebox("panel"), panel.has_theme_stylebox_override("panel")]
@@ -184,10 +275,8 @@ func begin_edit() -> void:
 
 
 func end_edit() -> void:
-	for c in body.get_children():
-		c.queue_free()
-	for b in buttons + [characters]:
-		b.visible = true
+	_clear()
+	side.visible = true
 	buttons[0].visible = importable
 	_set_title()
 	if not edit_look.is_empty():
@@ -202,7 +291,7 @@ func end_edit() -> void:
 		show_data(data)
 		return
 	panel.visible = false
-	win.use("player.sheet", USUAL)
+	win.use(WINDOW, USUAL)
 
 
 # ---------------- Sheet ----------------
@@ -211,37 +300,118 @@ func show_data(sheet: Dictionary) -> void:
 	data = sheet
 	if edit.is_open():
 		return  # (shown when the editor is closed)
-	actions.clear()
-	for c in body.get_children():
-		c.queue_free()
-	var left := VBoxContainer.new()
-	left.custom_minimum_size = Vector2(330, 0)
-	left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	left.size_flags_stretch_ratio = 0.45  # (in a window of the usual size: 330)
-	body.add_child(left)
-	var right := VBoxContainer.new()
-	right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	body.add_child(right)
-
-	# (the forms' actions first: a choice can stand before its button)
-	for block in _blocks(sheet, "left") + _blocks(sheet, "right"):
-		for part in _blocks(block, "row"):
-			if part.has("button") and part.has("form") and not forms.has(part["form"]) and part.get("action") is Dictionary:
-				forms[part["form"]] = part["action"]
-	for block in _blocks(sheet, "left"):
-		_add_block(left, block)
-	for block in _blocks(sheet, "right"):
-		_add_block(right, block)
-	if main != null:
-		var pets := preload("res://pets.gd").new()
-		pets.main = main
-		right.add_child(pets)
+	tabs.set_tabs(tab_names())
+	_collect()
+	_empty(summary)
+	for t in _blocks(sheet, "summary"):
+		_text(summary, t)
+	for l in summary.get_children():
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_show_page()
 	status.text = ""
+
+
+# A sheet in the simple form, two columns and no tabs, is one tab.
+static func _tabs_of(sheet: Dictionary) -> Array:
+	var out := _blocks(sheet, "tabs").filter(func(t): return str(t.get("id", "")) != "")
+	return out if not out.is_empty() else [{"id": "character", "name": "Character", "left": sheet.get("left"), "right": sheet.get("right")}]
+
+
+# Every button of every tab, for the hotkey slots; and what the forms do.
+func _collect() -> void:
+	actions.clear()
+	var parts := []
+	for t in _tabs_of(data):
+		for row in _blocks(t, "left") + _blocks(t, "right"):
+			parts.append_array(_blocks(row, "row"))
+		for i in _blocks(t, "items"):
+			parts.append_array(_blocks(i, "row") + _blocks(i, "more"))
+	# (the forms' actions first: a choice can stand before its button)
+	for p in parts:
+		if p.has("button") and p.has("form") and not forms.has(p["form"]) and p.get("action") is Dictionary:
+			forms[p["form"]] = p["action"]
+	var had := {}
+	for p in parts:
+		if not p.has("button") or p.get("ask") is Dictionary:
+			continue
+		var a: Dictionary = forms[p["form"]] if forms.has(p.get("form")) else p["action"] if p.get("action") is Dictionary else {}
+		var label := str(p.get("key", p["button"]))
+		if not had.has([label, a]):  # (a scroll stands on two tabs)
+			had[[label, a]] = true
+			actions.append({"label": label, "action": a})
+
+
+# The open tab.
+func _show_page() -> void:
+	if edit.is_open():
+		return
+	var all := _tabs_of(data)
+	var now: Dictionary = {}
+	for t in all:
+		if str(t["id"]) == tab:
+			now = t
+	if now.is_empty() and tab != Tabs.STORY:
+		now = all[0]
+	var id := Tabs.STORY if now.is_empty() else str(now["id"])
+	tabs.show_current(id)
+	story.visible = now.is_empty()
+	if story.visible and is_open():
+		story.ask()
+	_clear()
+	for k in lists:
+		lists[k].visible = k == id and now.has("items")
+	if now.has("items"):
+		if not lists.has(id):
+			var l := Items.new()
+			l.sheet = self
+			lists[id] = l
+			pages.add_child(l)
+		lists[id].show_items(_blocks(now, "items"), bool(now.get("search", false)))
+	var columns := not _blocks(now, "left").is_empty() or not _blocks(now, "right").is_empty()
+	scroll.visible = columns
+	if not columns:
+		return
+	scroll.size_flags_stretch_ratio = 0.75 if now.has("items") else 1.0
+	var pets = null
+	if main != null and str(now["id"]) == str(all[0]["id"]):
+		pets = preload("res://pets.gd").new()
+		pets.main = main
+	for key in ["left", "right"]:
+		var blocks := _blocks(now, key)
+		if blocks.is_empty():
+			continue
+		var column := VBoxContainer.new()
+		column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		body.add_child(column)
+		for block in blocks:
+			_add_block(column, block)
+	if pets != null:
+		body.get_child(-1).add_child(pets)
+
+
+func _clear() -> void:
+	_empty(body)
+
+
+static func _empty(box: Node) -> void:
+	for c in box.get_children():
+		box.remove_child(c)
+		c.queue_free()
+
+
+func _side_button(parent: Node, text: String, tip: String, does: Callable) -> Button:
+	var b := Button.new()
+	b.text = text
+	b.tooltip_text = tip
+	b.focus_mode = Control.FOCUS_NONE
+	b.pressed.connect(does)
+	parent.add_child(b)
+	return b
 
 
 func _section(parent: Node, text: String) -> void:
 	parent.add_child(HSeparator.new())
-	_label(parent, text, 14).modulate = Color(0.95, 0.85, 0.2)
+	_label(parent, text, 14).add_theme_color_override("font_color", tone("head"))
 
 
 static func _blocks(from: Dictionary, key: String) -> Array:
@@ -249,7 +419,12 @@ static func _blocks(from: Dictionary, key: String) -> Array:
 	return v.filter(func(e): return e is Dictionary) if v is Array else []
 
 
-const TONES := {"head": Color(0.95, 0.85, 0.2), "warn": Color(1, 0.5, 0.4), "soft": Color(0.7, 0.7, 0.7)}
+const TONES := {"head": "accent", "warn": "bad", "soft": "dim"}
+
+
+# In the colours of the game system's skin.
+func tone(what: String) -> Color:
+	return main.hud.skin.color(TONES[what])
 
 
 # One block: a line, a section's title, a text, or a row of texts, buttons and choices.
@@ -269,11 +444,11 @@ func _add_block(parent: Node, block: Dictionary) -> void:
 func _text(parent: Node, t: Dictionary) -> void:
 	var l := _label(parent, str(t["text"]), int(t.get("size", 15)))
 	if TONES.has(str(t.get("tone", ""))):
-		l.modulate = TONES[t["tone"]]
+		l.add_theme_color_override("font_color", tone(t["tone"]))
 	l.custom_minimum_size.x = float(t.get("width", 0.0))
 	if bool(t.get("wrap", false)):
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		l.custom_minimum_size.x = 320
+		l.custom_minimum_size.x = 200
 	if bool(t.get("grow", false)):
 		l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if str(t.get("tip", "")) != "":
@@ -350,7 +525,6 @@ func _action_button(parent: Node, text: String, action: Dictionary, hotbar_label
 	b.text = text
 	b.focus_mode = Control.FOCUS_NONE
 	b.tooltip_text = "Drag onto a hotkey slot to put it on a key"
-	actions.append({"label": hotbar_label, "action": action})
 	b.pressed.connect(func(): run_action.call(action))
 	b.set_drag_forwarding(func(_at: Vector2):
 		var p := Label.new()
@@ -393,7 +567,7 @@ func _can_change(b: Button, action: Dictionary, label: String) -> void:
 		if str(e.get("n", "")) != "":
 			b.text = str(e["n"])
 		if int(e.get("c", 0)) == 1:
-			b.add_theme_color_override("font_color", TONES["head"])
+			b.add_theme_color_override("font_color", tone("head"))
 			b.tooltip_text += " (it was changed)"
 	b.gui_input.connect(func(ev: InputEvent):
 		if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_RIGHT:

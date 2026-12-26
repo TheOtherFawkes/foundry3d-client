@@ -5,10 +5,8 @@ extends CanvasLayer
 # reads here too. Nothing here knows a game system.
 
 const InputActions := preload("res://input_actions.gd")
-const AssetCache := preload("res://asset_cache.gd")
-const Flat := preload("res://flat_figure.gd")
+const TextBlocks := preload("res://text_blocks.gd")
 const GameWindow := preload("res://game_window.gd")
-const PICTURE := 4096          # longest side a picture is shown with
 
 signal changed                 # the list came
 signal edited(msg: Dictionary) # for dm_handouts.gd: handout-done, handout-saved, handout-edit
@@ -25,7 +23,7 @@ var _blocks: Array = []
 var _title: Label
 var _list: ItemList
 var _scroll: ScrollContainer
-var _page: VBoxContainer
+var _page: TextBlocks
 var _big: ColorRect            # one picture over the whole screen
 var _big_picture: TextureRect
 
@@ -72,9 +70,11 @@ func _ready() -> void:
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(_scroll)
-	_page = VBoxContainer.new()
-	_page.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_page.add_theme_constant_override("separation", 10)
+	_page = TextBlocks.new()
+	_page.room = func(): return Vector2(panel.size.x - 60.0 - (_list.size.x + 12.0 if _list.visible else 0.0), maxf(panel.size.y - 90.0, 100.0))
+	_page.picture_clicked.connect(func(t: Texture2D):
+		_big_picture.texture = t
+		_big.visible = true)
 	_scroll.add_child(_page)
 	_big = ColorRect.new()
 	_big.color = Color(0, 0, 0, 0.93)
@@ -92,7 +92,7 @@ func _ready() -> void:
 	_big_picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_big.add_child(_big_picture)
 	win = GameWindow.keep(panel, "player.handouts", _title, [_list])
-	panel.resized.connect(_size_pictures)
+	panel.resized.connect(_page.size_pictures)
 	get_viewport().size_changed.connect(_fit)
 	panel.visible = false
 
@@ -183,13 +183,7 @@ func _fit() -> void:
 	var room := get_viewport().get_visible_rect().size
 	win.least = Vector2(minf(room.x * 0.85, 1000.0 if _list.visible else 760.0), room.y * 0.86).round()
 	win.fit()
-	_size_pictures()
-
-
-func _size_pictures() -> void:
-	for p in _page.get_children():
-		if p is TextureRect:
-			_size_picture(p)
+	_page.size_pictures()
 
 
 func _fill() -> void:
@@ -202,115 +196,17 @@ func _fill() -> void:
 			_list.select(i)
 
 
-func _clear() -> void:
-	for c in _page.get_children():
-		_page.remove_child(c)
-		c.queue_free()
+func _say(text: String) -> void:
+	_title.text = "Handouts"
+	_page.say(text)
 	_scroll.scroll_vertical = 0
 
 
-func _say(text: String) -> void:
-	_clear()
-	_title.text = "Handouts"
-	_text(text)
-
-
 func _build() -> void:
-	_clear()
-	var words := ""
-	for b in _blocks + [{}]:
-		if b.has("t"):
-			words += ("\n\n" if words != "" else "") + str(b["t"])
-			continue
-		if words != "":
-			_text(words)
-			words = ""
-		if b.has("h"):
-			_text("[b]%s[/b]" % str(b["h"]), 24 - 2 * clampi(int(b.get("n", 1)) - 1, 0, 3))
-		elif b.has("img"):
-			_picture(str(b["img"]))
-			if str(b.get("cap", "")) != "":
-				_text("[center][i]%s[/i][/center]" % str(b["cap"]).replace("[", "[lb]"))
+	_page.show_blocks(_blocks)
+	_scroll.scroll_vertical = 0
 
 
-func _text(bb: String, size := 16) -> void:
-	var l := RichTextLabel.new()
-	l.bbcode_enabled = true
-	l.fit_content = true
-	l.scroll_active = false
-	l.selection_enabled = false
-	l.mouse_filter = Control.MOUSE_FILTER_PASS
-	_page.add_child(l)
-	# The skin's font has no bold and slanted ones of its own.
-	var font := l.get_theme_font("normal_font")
-	for s in [["bold_font", 0.9, 0.0], ["italics_font", 0.0, 0.2], ["bold_italics_font", 0.9, 0.2]]:
-		var v := FontVariation.new()
-		v.base_font = font
-		v.variation_embolden = s[1]
-		v.variation_transform = Transform2D(Vector2(1, s[2]), Vector2(0, 1), Vector2.ZERO)
-		l.add_theme_font_override(s[0], v)
-	l.add_theme_font_override("mono_font", font)
-	for s in ["normal", "bold", "italics", "bold_italics", "mono"]:
-		l.add_theme_font_size_override(s + "_font_size", size)
-	if panel.theme != null:
-		l.add_theme_color_override("default_color", panel.theme.get_color("font_color", "Label"))
-	l.text = bb
-
-
-# A picture, once it is here. A click shows it as large as the screen.
-func _picture(path: String) -> void:
-	var r := TextureRect.new()
-	r.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	r.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	r.tooltip_text = "Click to see it as large as the screen."
-	r.gui_input.connect(func(e: InputEvent):
-		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT and r.texture != null:
-			_big_picture.texture = r.texture
-			_big.visible = true
-			r.accept_event())
-	_page.add_child(r)
-	fetch(path, func(t: Texture2D):
-		if not is_instance_valid(r):
-			return
-		if t == null:
-			var l := Label.new()
-			l.text = "(This picture can't be shown: %s)" % path.get_file()
-			l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			r.add_sibling(l)
-			r.queue_free()
-			return
-		r.texture = t
-		_size_picture(r))
-
-
-# As wide as the page, unless that is more than it has or than fits on the screen.
-func _size_picture(r: TextureRect) -> void:
-	if r.texture == null:
-		return
-	var has := r.texture.get_size()
-	var wide := panel.size.x - 60.0 - (_list.size.x + 12.0 if _list.visible else 0.0)
-	var k := minf(minf(1.0, wide / has.x), maxf(panel.size.y - 90.0, 100.0) / has.y)
-	r.custom_minimum_size = Vector2(0, has.y * k)
-
-
-# done(Texture2D, or null if it can't be shown). path: as Foundry has it.
+# For the GM's windows (dm_handouts.gd, dm_splash.gd).
 static func fetch(path: String, done: Callable) -> void:
-	var ac = AssetCache.instance
-	var key := Flat.key(path)
-	if ac == null or key == "":
-		done.call(null)
-		return
-	var ready := func():
-		var file: String = ac.local_path(key)
-		if file == "" or not FileAccess.file_exists(file):
-			done.call(null)
-			return
-		WorkerThreadPool.add_task(func():
-			var img := Flat.read(FileAccess.get_file_as_bytes(file), PICTURE)
-			_hand.call_deferred(img, done))
-	if ac.missing([key]).is_empty() or not ac.ensure([key], ready):
-		ready.call()
-
-
-static func _hand(img: Image, done: Callable) -> void:
-	done.call(ImageTexture.create_from_image(img) if img != null else null)
+	TextBlocks.fetch(path, done)

@@ -209,8 +209,8 @@ name field.
 - The mouse is captured on entering the world (decision D4). Holding Alt frees
   it while held; Tab as a toggle is an option in Settings.
 - Esc does the first of these that applies, then stops:
-  1. Close the top open window (Edit HUD, look editor, handouts, chat and dice, Characters, character
-     sheet, macro editor, sheet import).
+  1. Close the top open window (Edit HUD, the tab Look, handouts, chat and dice, Characters, Character
+     window, macro editor, sheet import).
   2. Clear the target. (A left click on nothing does the same.)
   3. Open the Game menu, which frees the cursor.
 - The screen stays empty but for the pieces of `client/hud.gd`: nothing docks
@@ -310,7 +310,7 @@ window managers take Alt. While Alt is held in Scene mode the game holds the poi
 | Left click | Attack at crosshair |
 | E | Use / take |
 | 1-0 | Hotkey slots (more slots get their keys in Settings > Controls) |
-| C / V / M | Sheet / Appearance / Macros |
+| C / V / M | Character window / its tab Look / Macros |
 | T / N | Chat and dice / Handouts |
 | L | Light or douse the torch |
 | Q | Animations of your own character (wave, bow, sit ...) |

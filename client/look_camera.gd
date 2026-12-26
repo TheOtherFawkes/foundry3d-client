@@ -206,16 +206,21 @@ func _arrange() -> void:
 	cam.set_frustum(high, Vector2(-aside, 0), cam.near, cam.far)
 
 
+# How wide and tall a character is.
+static func extent(a: Node3D) -> Vector2:
+	if a.model == null:
+		return Vector2(0.8, 1.2)
+	if a.is_object():
+		var box: AABB = a.body_box()
+		return Vector2(maxf(box.size.x, box.size.z) * a.scale.x, maxf(box.end.y * a.scale.y, 0.2))
+	var tall := maxf((a.model.position.y + float(a.Eyes.of(a.model)["top"]) * a.model.scale.y) * a.scale.y, 0.2)
+	return Vector2(tall * (maxf(a.model.aspect, 0.3) if a.model is Avatar.Flat else 0.7), tall)
+
+
 func _measure(a: Node3D) -> void:
-	_tall = 1.2
-	_wide = 0.8
-	if a.model != null:
-		_tall = maxf((a.model.position.y + float(a.Eyes.of(a.model)["top"]) * a.model.scale.y) * a.scale.y, 0.2)
-		_wide = _tall * (maxf(a.model.aspect, 0.3) if a.model is Avatar.Flat else 0.7)
-		if a.is_object():
-			var box: AABB = a.body_box()
-			_wide = maxf(box.size.x, box.size.z) * a.scale.x
-			_tall = maxf(box.end.y * a.scale.y, 0.2)
+	var has := extent(a)
+	_tall = has.y
+	_wide = has.x
 	var half := tan(deg_to_rad(main.camera.fov) / 2.0)
 	var screen := get_viewport_rect().size.y
 	_need = maxf(_tall / (size.y / screen), _wide / (size.x / screen)) * 1.1 / (2.0 * half) + 0.15

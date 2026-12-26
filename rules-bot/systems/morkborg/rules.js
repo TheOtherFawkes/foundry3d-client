@@ -914,76 +914,72 @@ module.exports = (data) => {
     sheet({ actor }) {
       const sys = actor.system || {};
       const num = (v) => Number(v ?? 0) || 0;
-      const items = actor.items.contents;
-      const mine = (...types) => items.filter((i) => types.includes(i.type));
+      const mine = (...types) => actor.items.contents.filter((i) => types.includes(i.type));
       const setting = (key) => (game.settings.settings.has("morkborg." + key) ? game.settings.get("morkborg", key) : null);
       const range = (itemId) => weaponRange(actor, weaponOf(actor, itemId)) || null;
       const cls = mine("class")[0];
-      const left = [], right = [];
       const label = (text) => ({ text, size: 16, width: 150 });
+      const button = (text, action, key) => ({ button: text, action, key });
       // For what is held in one hand: the other one, please.
       const hand = (i) => (isHeld(i) && handsFor(i) === 1 ? [button(`To ${otherHand(handOf(i))} hand`, { kind: "hand", itemId: i.id }, "Other hand " + i.name)] : []);
-      const mark = (i) => (!i.system?.equipped || (!isHeld(i) && i.type !== "armor") ? "" : isHeld(i) && handsFor(i) === 1 ? `* (${handOf(i)}) ` : "* ");
-      const wide = (text, tip) => ({ text, size: 15, grow: true, ...(tip === undefined ? {} : { tip: plainText(tip).slice(0, 300) }) });
-      const button = (text, action, key) => ({ button: text, action, key });
+      const held = (i) => (isHeld(i) ? (handsFor(i) === 1 ? handOf(i) + " hand" : "both hands") : "");
+      // One thing in a list: "note" beside its name, "row" its buttons there, "more" those that only show once it is clicked.
+      const thing = (i, note, groups, row, more = []) => ({ id: i.id, name: i.name, note: note.filter(Boolean).join(", "), on: !!i.system?.equipped, groups, row, more });
 
-      left.push({ text: actor.name, size: 26, tone: "head" });
-      if (cls) left.push({ text: cls.name, size: 16 });
-      left.push({ line: true });
-      left.push({ row: [{ text: `HP  ${num(sys.hp?.value)} / ${num(sys.hp?.max)}`, size: 18, width: 150 },
-        button("-1", { kind: "hp", delta: -1 }, "HP -1"), button("+1", { kind: "hp", delta: 1 }, "HP +1"), button("Broken", { kind: "broken" }, "Broken")] });
-      left.push({ row: [label(`Omens  ${num(sys.omens?.value)} / ${num(sys.omens?.max)}`), button("Spend", { kind: "omen" }, "Spend Omen"), button("Roll", { kind: "omens" }, "Roll Omens")] });
-      left.push({ row: [label(`Powers  ${num(sys.powerUses?.value)} / ${num(sys.powerUses?.max)}`), button("Wield", { kind: "power" }, "Wield power")] });
+      // ---- Under the figure ----
+      const omens = `${num(sys.omens?.value)} / ${num(sys.omens?.max)}`, hp = `${num(sys.hp?.value)} / ${num(sys.hp?.max)}`;
+      const summary = [{ text: actor.name, size: 24, tone: "head" }, ...(cls ? [{ text: cls.name, size: 16 }] : []),
+        { text: `HP ${hp}   Omens ${omens}   Silver ${num(sys.silver)}`, size: 14, tone: "soft" }];
+
+      // ---- Character ----
+      const left = [{ row: [{ text: `HP  ${hp}`, size: 18, width: 150 },
+        button("-1", { kind: "hp", delta: -1 }, "HP -1"), button("+1", { kind: "hp", delta: 1 }, "HP +1"), button("Broken", { kind: "broken" }, "Broken")] }];
+      left.push({ row: [label(`Omens  ${omens}`), button("Spend", { kind: "omen" }, "Spend Omen"), button("Roll", { kind: "omens" }, "Roll Omens")] });
       left.push({ row: [label(`Silver  ${num(sys.silver)}`),
         { button: "Get better...", action: { kind: "getBetter" }, ask: { title: "Get better", text: "The GM decides when a character gets better. Roll it now?" } }] });
+      left.push({ section: "REST" });
       left.push({ row: [{ choice: [["short", "Short rest"], ["long", "Long rest"]], form: "rest", field: "length" },
         { choice: [["eat", "Eat and drink"], ["donteat", "No food or drink"], ["starve", "Starving"]], form: "rest", field: "food" }] });
       left.push({ row: [{ tick: "Infected", form: "rest", field: "infected" }, { ...button("Rest", { kind: "rest", length: "short", food: "eat", infected: false }, "Rest"), form: "rest" }] });
       if (typeof actor.isEncumbered === "function" && actor.isEncumbered()) left.push({ text: "Encumbered (Strength and Agility tests DR +2)", size: 14, tone: "warn" });
+      const right = cls && plainText(cls.system?.description) ? [{ section: cls.name.toUpperCase() }, { text: plainText(cls.system.description), size: 15, wrap: true }] : [];
 
-      left.push({ line: true }, { text: "ABILITIES", size: 16 });
+      // ---- Items ----
+      const items = [];
+      const equip = (i, on, off) => button(i.system?.equipped ? off : on, { kind: "equip", itemId: i.id }, `${on} ${i.name}`);
+      const W = "Weapons", A = "Armor", U = "Usable";
+      for (const i of mine("weapon")) {
+        const ammo = i.system?.usesAmmo && setting("trackAmmo") ? [{ choice: [["", "No ammo"], ...mine("ammo").map((a) => [a.id, `${a.name} x${num(a.system?.quantity ?? 1)}`])], value: String(i.system?.ammoId || ""),
+          action: { kind: "ammo", itemId: i.id }, field: "ammoId", key: "Ammo of " + i.name }] : [];
+        items.push(thing(i, [i.system?.damageDie, i.system?.weaponType === "ranged" ? "ranged" : "", held(i)], [W], [...ammo, button("Attack", { kind: "attack", itemId: i.id }, i.name), equip(i, "Equip", "Put away")], hand(i)));
+      }
+      items.push({ name: "Fists", groups: [W], row: [button("Attack", { kind: "attack", itemId: "" }, "Fists")] });
+      for (const i of mine("armor", "shield")) {
+        const tier = i.type === "armor";
+        items.push(thing(i, [tier ? `tier ${num(i.system?.tier?.value)}/${num(i.system?.tier?.max)}` : "", isHeld(i) ? held(i) : i.system?.equipped ? "worn" : ""], [A], [equip(i, "Wear", "Take off")],
+          [...hand(i), ...(tier ? [button("Tier -", { kind: "tier", itemId: i.id, delta: -1 }, "Tier - " + i.name), button("Tier +", { kind: "tier", itemId: i.id, delta: 1 }, "Tier + " + i.name)] : [])]));
+      }
+      const scrolls = mine("scroll").map((i) => thing(i, [i.system?.scrollType ? i.system.scrollType + " scroll" : "scroll"], [U], [button("Read", { kind: "power", itemId: i.id }, i.name)]));
+      items.push(...scrolls);
+      for (const i of mine("misc", "ammo", "container")) {
+        const box = i.type === "container";
+        items.push(thing(i, [`x${num(i.system?.quantity ?? 1)}`, held(i)], box ? [] : [U], [...(isTorch(i) ? [equip(i, "Equip", "Put away")] : []), ...(box ? [] : [button("Use", { kind: "use", itemId: i.id }, "Use " + i.name)])], isTorch(i) ? hand(i) : []));
+      }
+
+      // ---- Abilities ----
+      const scores = [{ section: "ABILITIES" }];
       const score = (name, id, key) => {
         const v = num(sys.abilities?.[id]?.value);
-        left.push({ row: [label(`${name}  ${v < 0 ? "" : "+"}${v}`), button("Test", { kind: "test", ability: id }, "Test " + key)] });
+        scores.push({ row: [label(`${name}  ${v < 0 ? "" : "+"}${v}`), button("Test", { kind: "test", ability: id }, "Test " + key)] });
       };
       for (const { id, name } of data.system.abilities) score(name, id, id.slice(0, 3).toUpperCase());
       // Abilities the GM added in the system's settings.
       for (const name of String(setting("additionalAbilities") || "").split(",").map((n) => n.trim()).filter(Boolean)) score(name, name.toLowerCase(), name);
-      if (cls && plainText(cls.system?.description)) left.push({ line: true }, { text: plainText(cls.system.description).slice(0, 700), size: 13, wrap: true });
+      scores.push({ section: "POWERS" }, { row: [label(`Powers  ${num(sys.powerUses?.value)} / ${num(sys.powerUses?.max)}`), button("Wield", { kind: "power" }, "Wield power")] });
+      const can = [...mine("feat").map((i) => thing(i, ["class ability"], [], i.system?.rollLabel ? [button(String(i.system.rollLabel), { kind: "feat", itemId: i.id }, i.name)] : [])), ...scrolls];
 
-      right.push({ section: "WEAPONS (click an enemy to target it, then Attack; * = equipped)" });
-      for (const i of mine("weapon")) {
-        const row = [wide(`${mark(i)}${i.name}   ${i.system?.damageDie || ""} ${i.system?.weaponType === "ranged" ? "(ranged)" : ""}`)];
-        if (i.system?.usesAmmo && setting("trackAmmo")) {
-          row.push({ choice: [["", "No ammo"], ...mine("ammo").map((a) => [a.id, `${a.name} x${num(a.system?.quantity ?? 1)}`])], value: String(i.system?.ammoId || ""),
-            action: { kind: "ammo", itemId: i.id }, field: "ammoId", key: "Ammo of " + i.name });
-        }
-        row.push(button("Attack", { kind: "attack", itemId: i.id }, i.name), ...hand(i), button(i.system?.equipped ? "Put away" : "Equip", { kind: "equip", itemId: i.id }, "Equip " + i.name));
-        right.push({ row });
-      }
-      right.push({ row: [wide("Fists"), button("Attack", { kind: "attack", itemId: "" }, "Fists")] });
-
-      const none = (list, text) => { if (!list.length) right.push({ text, size: 14, tone: "soft" }); };
-      right.push({ section: "ARMOR AND SHIELDS" });
-      for (const i of mine("armor", "shield")) {
-        const tier = i.type === "armor" ? `   tier ${num(i.system?.tier?.value)}/${num(i.system?.tier?.max)}` : "";
-        right.push({ row: [wide(`${mark(i)}${i.name}${tier}`), ...hand(i),
-          ...(tier ? [button("Tier -", { kind: "tier", itemId: i.id, delta: -1 }, "Tier - " + i.name), button("Tier +", { kind: "tier", itemId: i.id, delta: 1 }, "Tier + " + i.name)] : []),
-          button(i.system?.equipped ? "Take off" : "Wear", { kind: "equip", itemId: i.id }, "Wear " + i.name)] });
-      }
-      none(mine("armor", "shield"), "None.");
-      right.push({ section: "SCROLLS" });
-      for (const i of mine("scroll")) right.push({ row: [wide(`${i.name}   (${i.system?.scrollType || ""})`, i.system?.description), button("Read", { kind: "power", itemId: i.id }, i.name)] });
-      none(mine("scroll"), "None.");
-      if (mine("feat").length) right.push({ section: "CLASS ABILITIES" });
-      for (const i of mine("feat")) right.push({ row: [wide(i.name, i.system?.description), ...(i.system?.rollLabel ? [button(String(i.system.rollLabel), { kind: "feat", itemId: i.id }, i.name)] : [])] });
-      right.push({ section: "EQUIPMENT" });
-      const gear = mine("misc", "ammo", "container");
-      for (const i of gear) right.push({ row: [wide(`${mark(i)}${i.name}  x${num(i.system?.quantity ?? 1)}`),
-        ...(isTorch(i) ? [...hand(i), button(i.system?.equipped ? "Put away" : "Equip", { kind: "equip", itemId: i.id }, "Equip " + i.name)] : []), ...(i.type === "container" ? [] : [button("Use", { kind: "use", itemId: i.id }, "Use " + i.name)])] });
-      none(gear, "Nothing.");
-
-      return { left, right, unarmed: { name: isCharacter(actor) ? "Fists" : "", range: range("") }, // bare hands, or a creature's own attack
+      const tabs = [{ id: "character", name: "Character", left, right }, { id: "items", name: "Items", items, search: true }, { id: "abilities", name: "Abilities", left: scores, items: can }];
+      return { summary, tabs, unarmed: { name: isCharacter(actor) ? "Fists" : "", range: range("") }, // bare hands, or a creature's own attack
         weapons: mine("weapon").map((i) => ({ id: i.id, name: i.name, equipped: !!i.system?.equipped, range: range(i.id) })) };
     },
 

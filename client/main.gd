@@ -117,6 +117,7 @@ var look_camera: LookCamera    # circles whoever is being dressed
 var preview_pending = null     # the newest look to show (applied a few times a second)
 var preview_timer := 0.0
 var look_saving := false
+var look_draft := {}               # changes on the Look tab that wait to be saved: {of, look, touched, seat}
 var my_body: Avatar            # our own body in first person: no head, no shadow (avatar.gd view_mode 1)
 var my_shadow: Avatar          # the same body, shadow only; the camera sits at its eyes
 var my_body_key := ""          # what the two show now (rebuilt when it changes)
@@ -206,7 +207,7 @@ const ACTORS_WAIT := 3.0           # seconds to wait for the new scene's creatur
 const LOAD_HOLD := ["handout-shown", "loot", "world-props", "world-prop", "prop-move", "prop-moves", "teleport", "turn-reset", "trigger-say", "away-notice", "door-state", "door-states", "sticker-state", "sticker-states", "scene-patch", "route-get", "place-get", "weather", "travel"]
 # These happen in one scene: left out while this screen shows another one (_other_scene).
 # Sent for the character we are in: they don't count for the next one after a switch.
-const FOR_BODY := ["move", "use", "door-use", "loot-take", "body-look", "body-take", "my-act", "trade-ask", "trade-offer", "trade-agree", "shop-look", "shop-deal", "haul-set", "ride-set", "seat-set", "cargo-look", "cargo-move", "attack", "roll", "sheet-get", "sheet-action", "torch", "look-set",
+const FOR_BODY := ["move", "use", "door-use", "loot-take", "body-look", "body-take", "my-act", "trade-ask", "trade-offer", "trade-agree", "shop-look", "shop-deal", "haul-set", "ride-set", "seat-set", "cargo-look", "cargo-move", "attack", "roll", "sheet-get", "item-read", "story-get", "sheet-action", "torch", "look-set",
 	"macro-list", "macro-save", "macro-check", "macro-run", "macro-aimed", "button-get", "button-save", "stats-get", "stats-set", "turn-end", "turn-reset", "turn-speed", "import-apply", "import-undo"]
 const BODY_REACH := 1.6            # how near to a body to search it
 const SHOP_REACH := 2.0            # and to somebody who sells
@@ -383,6 +384,8 @@ func _ready() -> void:
 	sheet.run_action = _run_action
 	sheet.main = self
 	sheet.panels = panels
+	sheet.send = _send
+	sheet.open_look = _open_look_editor
 	add_child(sheet)
 	sheet.edit.send = func(m: Dictionary):
 		if sheet.own_edit:
@@ -471,7 +474,22 @@ func _ready() -> void:
 	look_editor = LookEditor.new()
 	look_editor.panels = panels
 	look_editor.models = models
+	look_editor.right_edge = func() -> Vector2:
+		var screen := get_viewport().get_visible_rect().size
+		var at := Rect2(sheet.panel.position, sheet.panel.size)
+		if at.size.x < 1.0:  # (not opened yet)
+			at = Rect2((screen - Sheet.USUAL) / 2.0, Sheet.USUAL)
+		return Vector2(clampf(at.end.x, LookEditor.OWN_WIDTH + 8.0, screen.x - 8.0), clampf(at.position.y, 8.0, screen.y / 3.0))
 	add_child(look_editor)
+	look_editor.character_tabs.skin = func(): return hud.skin
+	look_editor.character_tabs.picked.connect(func(id: String):
+		if id != LookEditor.CharacterTabs.LOOK:
+			_look_to_sheet(id))
+	look_editor.character_tabs.closed.connect(func():
+		if look_editor.own:
+			_leave_look()
+		else:
+			look_editor.cancelled.emit())
 	look_camera = LookCamera.new()
 	look_camera.main = self
 	look_editor.add_child(look_camera)
@@ -492,6 +510,7 @@ func _ready() -> void:
 			_save_entry_look(l)
 			return
 		look_saving = true
+		look_draft = {}
 		riding.keep_seat()
 		Avatar.ObjectFigure.remember(look_editor.without_kind(l))
 		if possessing:
@@ -509,6 +528,7 @@ func _ready() -> void:
 		if not npc_edit.is_empty():
 			_close_npc_edit()
 		else:
+			look_draft = {}
 			_close_look_editor())
 	dm.enemies = enemies
 	dm.enemy_looks = enemy_looks
@@ -1392,6 +1412,8 @@ func _setup_player(c: Dictionary, pos: Dictionary, hotbar: String, light) -> voi
 	hud.set_light(light)
 	token_label.text = str(c.get("name", ""))
 	hud.set_name_text(token_label.text)
+	sheet.set_character(_my_key())
+	sheet.tabs.mark("look", str(look_draft.get("of", "")) == _my_key())
 	my_targets.clear()
 	me_led = {}
 	token.position = Vector3(float(pos.get("x", 0.0)), float(pos.get("y", 0.0)), float(pos.get("z", 0.0)))
@@ -1547,7 +1569,7 @@ func _on_playing(msg: Dictionary) -> void:
 	area.stop()
 	party.waiting = false
 	if look_editor.is_open():
-		_close_look_editor()
+		_leave_look()
 	if sheet.own_edit:
 		sheet.close()
 	if not msg.has("again"):
@@ -1982,6 +2004,9 @@ func _on_module_message(msg: Dictionary) -> void:
 		"sheet":
 			if joined and _playing() and msg.get("sheet") is Dictionary:
 				_on_sheet(msg["sheet"])
+		"item-text", "story", "story-saved":
+			if joined and _playing():
+				sheet.on_message(msg)
 		"sheet-result":
 			if joined and _playing():
 				roll_label.text = str(msg.get("text", ""))
@@ -2487,14 +2512,10 @@ func _follow_lead(delta: float) -> void:
 # look or the possessed character's, walking as we walk.
 func _update_my_body(delta: float) -> void:
 	var on: bool = joined and _playing() and not look_editor.is_open() and not death.active()
-	var src: Avatar = null
+	var src := my_source()
 	var key := ""
 	if on:
 		if possessing:
-			if possess_enemy and enemies.has(possess_id):
-				src = enemies[possess_id]["node"]
-			elif not possess_enemy and others.has(possess_owner):
-				src = others[possess_owner]["node"]
 			if src == null or src.model == null:
 				on = false
 			else:
@@ -2544,6 +2565,11 @@ func _update_my_body(delta: float) -> void:
 	_update_camera()
 
 
+# The body in the scene of whom we play in place of our own character. null: ourselves, or it isn't here yet.
+func my_source() -> Avatar:
+	return _body_of({"id": possess_id} if possess_enemy else {"userId": possess_owner}) if possessing else null
+
+
 # b looks like src, whom we play (null: like ourselves).
 func _dress(b: Avatar, src: Avatar) -> void:
 	b.scale = Vector3.ONE if src == null else src.scale
@@ -2558,11 +2584,9 @@ func _dress(b: Avatar, src: Avatar) -> void:
 
 # The same for the body on the ground (death_scene.gd). False: whom we play isn't in the scene yet.
 func dress_like_me(b: Avatar) -> bool:
-	var src: Avatar = null
-	if possessing:
-		src = _body_of({"id": possess_id} if possess_enemy else {"userId": possess_owner})
-		if src == null or src.model == null:
-			return false
+	var src := my_source()
+	if possessing and (src == null or src.model == null):
+		return false
 	_dress(b, src)
 	return true
 
@@ -4110,7 +4134,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if look_editor.is_open():
 		if event.is_action_pressed("look") or event.is_action_pressed("cancel"):
-			_close_look_editor()
+			_leave_look()
+			get_viewport().set_input_as_handled()
+		elif event.is_action_pressed("sheet"):
+			_look_to_sheet(sheet.tab)
 			get_viewport().set_input_as_handled()
 		return
 	if area.input(event) or pointer.input(event):
@@ -4879,12 +4906,12 @@ func _open_look_editor() -> void:
 			src = others[possess_owner]["node"]
 		l = _npc_look(possess_id) if possess_enemy and enemies.has(possess_id) \
 				else src.last_look if src != null and src.last_look is Dictionary else Avatar.default_look(token_label.text)
-	look_editor.open(l, str(arts.get(who, "")), false, _of_kind(enemies[who]) if possessing and possess_enemy and enemies.has(who) else {})
+	look_editor.open(l, str(arts.get(who, "")), false, _of_kind(enemies[who]) if possessing and possess_enemy and enemies.has(who) else {}, sheet.tab_names())
 	if possessing and possess_enemy:
 		_send({"type": "enemy-looks-get", "ids": [who]})  # brings its avatar
 	if not riding.mine().is_empty():
 		look_editor.show_seat(riding.own_seat(riding.mine()["en"], riding.my_key()))
-	hud.visible = false  # the editor takes the left side; the HUD comes back after
+	hud.visible = false  # (it comes back after)
 	if preview != null:
 		preview.queue_free()  # never two previews: an old one would stay in the world
 	preview = Avatar.new()
@@ -4893,7 +4920,32 @@ func _open_look_editor() -> void:
 	look_editor.show_eyes(preview.model)
 	preview.position = token.position
 	preview_pending = null
+	if str(look_draft.get("of", "")) == _my_key():
+		look_editor.go_on(look_draft)
+		if look_draft.get("seat") != null and not riding.mine().is_empty():
+			riding.trial = look_draft["seat"]
+			look_editor.show_seat(riding.trial)
 	_update_preview(0.0)
+
+
+# Away from the Look tab without Save or Cancel: what was changed waits there.
+func _leave_look() -> void:
+	if not look_saving:
+		look_draft = look_editor.draft()
+		if riding.trial != null:
+			look_draft = {"look": look_editor.look.duplicate(true), "touched": look_editor.touched.duplicate()}
+			look_draft["seat"] = riding.trial
+		if not look_draft.is_empty():
+			look_draft["of"] = _my_key()
+	_close_look_editor()
+
+
+func _look_to_sheet(id: String) -> void:
+	_leave_look()
+	sheet.show_tab(id)
+	if not sheet.is_open():
+		sheet.toggle()
+	_send({"type": "sheet-get"})
 
 
 func _close_look_editor() -> void:
@@ -4903,6 +4955,7 @@ func _close_look_editor() -> void:
 	if look_then.is_valid():
 		look_then = Callable()
 		dm.looks_window.back()
+	sheet.tabs.mark("look", str(look_draft.get("of", "")) == _my_key())
 	if joined and _playing():
 		hud.visible = true
 	if preview != null:
@@ -5339,6 +5392,7 @@ func _dress_ui() -> void:
 		if not w.has_meta("plain"):
 			w.set_meta("plain", w.get_theme_stylebox("panel"))
 		w.add_theme_stylebox_override("panel", hud.skin.box("window") if t != null else w.get_meta("plain"))
+	sheet.dress(hud.skin)
 	if not on:
 		roll_prompt.place()
 

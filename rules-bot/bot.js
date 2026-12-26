@@ -14,6 +14,7 @@ const Bodies = require("./bodies.js");
 const CleanUp = require("./cleanup.js");
 const Chat = require("./chat.js");
 const Journal = require("./journal.js");
+const Story = require("./story.js");
 const Trade = require("./trade.js");
 const Clock = require("./clock.js");
 const Campaign = require("./campaign.js");
@@ -260,6 +261,7 @@ async function install() {
   }
   if (!fights.size && !kept) await tab.evaluate(Turns.sweep).catch((e) => console.warn("Could not end old changes of turns: " + e.message));
   await tab.evaluate(Journal.install);
+  await tab.evaluate(Story.install);
   await tab.evaluate(Trade.install);
   await tab.evaluate(Fill.install, Array.isArray(gameSystem.data.encounters?.levels) ? gameSystem.data.encounters.levels : Fill.LEVELS);
   await tab.evaluate(Clock.install);
@@ -4352,6 +4354,38 @@ async function handle(from, msg) {
         send({ to: from, type: "sheet", sheet: await foundry(F.sheetData, actorRef(s)) });
         break;
       }
+      case "item-read": {
+        // What an item of theirs is, for the Character window.
+        const s = actingSession(from);
+        if (!s) throw new Error("Join first.");
+        const itemId = String(msg.itemId || "");
+        const list = await foundry(Story.item, { ...actorRef(s), itemId, gm: dms.has(from) }).catch((e) => (console.warn("Could not read an item: " + pageError(e)), [])); // (used up a moment ago)
+        await sendBlocks({ to: from, type: "item-text", itemId }, list);
+        break;
+      }
+      case "story-get": {
+        // Who their character is, and their notes about it.
+        const s = actingSession(from);
+        if (!s) throw new Error("Join first.");
+        const r = await foundry(Story.read, { ...actorRef(s), gm: dms.has(from) });
+        const of = s.enemy ? "t:" + s.tokenId : "a:" + s.actorId;
+        await sendBlocks({ to: from, type: "story", of, who: r.who, notes: r.notes, rich: !!r.list, fixed: !!r.fixed }, r.list || []);
+        break;
+      }
+      case "story-set": {
+        // of: whose it is. They may be in another character by now, so it is kept apart from the one they play.
+        const [, what, id] = /^([at]):(\w+)$/.exec(String(msg.of || "")) || [];
+        const answer = { to: from, type: "story-saved", of: msg.of, field: msg.field, n: msg.n };
+        try {
+          if (!what || !["who", "notes"].includes(msg.field)) throw new Error("There is nothing to save there.");
+          const ref = what === "t" ? { sceneId: syncSceneId, tokenId: id } : { actorId: id };
+          await foundry(Story.write, { ...ref, userId: from, field: msg.field, text: String(msg.text ?? "") });
+          send(answer);
+        } catch (e) {
+          send({ ...answer, error: pageError(e) });
+        }
+        break;
+      }
       case "sheet-action": {
         // A button on the character sheet (or the hotbar). Locked off-turn.
         const s = actingSession(from);
@@ -5602,10 +5636,7 @@ async function handle(from, msg) {
       case "handout-get": {
         if (!dms.has(from) && !sessions.has(from)) throw new Error("Join first.");
         const h = await foundry(Journal.read, { id: String(msg.id || ""), userId: from, gm: dms.has(from) });
-        const pics = h.list.filter((b) => b.img);
-        if (pics.length) (await foundry(F.artPaths, { list: pics.map((b) => ({ src: b.img })) })).forEach((p, i) => { pics[i].img = p; });
-        const parts = Bodies.parts(h.list, MAX_MESSAGE);
-        parts.forEach((part, i) => send({ to: from, type: "handout", id: h.id, name: h.name, list: part, first: i === 0, last: i === parts.length - 1 }));
+        await sendBlocks({ to: from, type: "handout", id: h.id, name: h.name }, h.list);
         break;
       }
       case "handout-show": {
@@ -7226,6 +7257,14 @@ async function scriptHp(job, amount, me) {
     await afterHurt(c.ref.userId, c.before, c.hp);
   }
   return list.reduce((n, c) => n + Math.abs(c.amount), 0);
+}
+
+// What stands in Foundry as formatted text (journal.js f3dBlocks), in parts: the pictures as the game can load them.
+async function sendBlocks(msg, list) {
+  const pics = list.filter((b) => b.img);
+  if (pics.length) (await foundry(F.artPaths, { list: pics.map((b) => ({ src: b.img })) })).forEach((p, i) => { pics[i].img = p; });
+  const parts = Bodies.parts(list, MAX_MESSAGE);
+  parts.forEach((part, i) => send({ ...msg, list: part, first: i === 0, last: i === parts.length - 1 }));
 }
 
 // A character's sheet, fresh, to whoever is in it.

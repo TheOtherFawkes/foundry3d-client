@@ -114,29 +114,34 @@ globalThis.Combat = class extends Doc {
   await until(() => gm.see("m.dm.loaded_scene == 'hall' and m.load_state == '' and m.others.size() == 1"), "the GM sees the hall", 30);
   await gm.ask({ do: "m.dm._set_edit_mode(false)" });
   errors.length = 0;
-  const words = () => mike.see(`(func(): return m.sheet.body.find_children("*", "Label", true, false).map(func(l): return l.text)).call()`);
+  const words = () => mike.see(`(func(): return m.sheet.pages.find_children("*", "Label", true, false).filter(func(l): return l.is_visible_in_tree()).map(func(l): return l.text)).call()`);
   const hp = () => (module ? gret.system.hp.value : gret.system.attributes.hp.value);
   await mike.ask({ key: "C" });
   await until(async () => (await words()).some((t) => t === "HP  4 / 6"), "the sheet shows the hit points");
-  const w = await words();
+  // (a thing is a line with its name and a note: "Sword | d6, right hand")
+  const tab = async (id) => { await mike.ask({ do: `m.sheet.show_tab("${id}")` }); return (await words()); };
+  const w = [...await words(), ...await tab("abilities"), ...await tab("items")];
   check(w.includes("Agility  +2") && w.includes("Strength  +0") && w.some((t) => t.startsWith("Rope")), "... abilities and items: " + w.join(" | "));
   await mike.shot(module ? "sheet" : "sheet_plain");
+  await tab("character");
   await mike.press("+1");
   await until(() => hp() === 5, "+1 HP");
   await until(async () => (await words()).includes("HP  5 / 6"), "the sheet follows");
   await wait(1500); // (the bot sends the sheet again when Foundry says it changed)
+  await tab("items");
   await mike.press("Use");
   if (module) await until(() => gret.items.find((i) => i.name === "Rope").system.quantity === 1, "Use uses one up");
   else await until(() => gret.items.find((i) => i.name === "Rope").system.quantity === 1, "Use uses one up");
   const imp = await mike.see("m.sheet.buttons[0].visible");
   check(imp === module, "Import sheet... is " + (module ? "there" : "left out"));
   if (module) {
-    check(w.includes("Omens  0 / 0") && w.includes("Silver  0") && w.includes("* (right) Sword   d6 ") && w.includes("Leather   tier 1/1") && w.includes("Fists"), "Mork Borg's own things are on it");
+    check(w.includes("Omens  0 / 0") && w.includes("Silver  0") && w.includes("Sword") && w.includes("d6, right hand") && w.includes("Leather") && w.includes("tier 1/1") && w.includes("Fists"), "Mork Borg's own things are on it");
     await wait(1500);
     await mike.press("Wear");
     await until(() => gret.items.find((i) => i.name === "Leather").system.equipped, "Wear");
-    await until(async () => (await words()).includes("* Leather   tier 1/1"), "... shows");
+    await until(async () => (await words()).includes("tier 1/1, worn"), "... shows");
     await wait(1500);
+    await mike.ask({ do: `m.sheet.lists["items"].pick("${gret.items.find((i) => i.name === "Leather").id}")` }); // (its rarer buttons)
     await mike.press("Tier -");
     await until(() => gret.items.find((i) => i.name === "Leather").system.tier.value === 0, "Tier -");
   }
@@ -146,7 +151,8 @@ globalThis.Combat = class extends Doc {
   const status = (g) => g.see("m.macro_editor.status.text");
   const write = (g, text) => g.ask({ do: `m.macro_editor.script_edit.text = ${JSON.stringify(text)}` });
   async function menu(label, n) { // right click on a button of the sheet, then the n-th line
-    const at = await mike.see(`(func(): var b = m.sheet.body.find_children("*", "Button", true, false).filter(func(x): return x.text == "${label}")[0]; m.sheet.body.get_parent().ensure_control_visible(b); return [b.global_position.x + 8, b.global_position.y + 8]).call()`);
+    await tab("items");
+    const at = await mike.see(`(func(): var b = m.sheet.pages.find_children("*", "Button", true, false).filter(func(x): return x.text == "${label}" and x.is_visible_in_tree())[0]; m.sheet.lists["items"]._scroll.ensure_control_visible(b); return [b.global_position.x + 8, b.global_position.y + 8]).call()`);
     await mike.ask({ mouse: { at: [at], button: "right" } });
     await until(() => mike.see("m.sheet.menu.visible"), `a right click on "${label}" opens its menu`, 4);
     await mike.shot("button_menu");
@@ -158,6 +164,7 @@ globalThis.Combat = class extends Doc {
     gret.system.silver = 20;
     gret.system.omens = { value: 1, max: 2 };
     await mike.ask({ key: "C" });
+    await tab("character");
     await until(async () => (await words()).includes("Silver  20"), "the sheet is open");
     await menu("Read", 0);
     await until(() => mike.see(`m.macro_editor.script_edit.text == 'PRESS "Grace of a Dead Saint"'`), "it says what the button does by itself");
@@ -169,7 +176,7 @@ globalThis.Combat = class extends Doc {
     await until(async () => (await status(mike)).startsWith("Saved."), "saved: " + (await status(mike)));
     check(JSON.parse(item("Grace of a Dead Saint").flags.foundry3d.buttons).use.n === "Pray", "Foundry keeps it on the scroll");
     await mike.ask({ do: "m.macro_editor.close()" });
-    await until(() => mike.see(`m.sheet.body.find_children("*", "Button", true, false).any(func(b): return b.text == "Pray")`), "the button has its new name");
+    await until(() => mike.see(`m.sheet.pages.find_children("*", "Button", true, false).any(func(b): return b.text == "Pray")`), "the button has its new name");
     await mike.shot("sheet_changed");
     await mike.press("Pray");
     await until(() => gret.system.hp.value === 4 && gret.system.silver === 15 && item("Rope").system.quantity === 4 && gret.system.omens.value === 0, "it heals, costs silver, changes the rope and spends an Omen");

@@ -1638,7 +1638,7 @@ async function changedActors() {
   return list;
 }
 
-// Everything the in-game sheet shows, as plain data: columns of blocks (systems/README.md, "The character sheet").
+// Everything the in-game sheet shows, as plain data: tabs with columns of blocks and items (systems/README.md, "The character sheet").
 async function sheetData({ actorId, sceneId, tokenId }) {
   // A possessed enemy is an unlinked token: its own copy of the actor.
   const actor = tokenId ? game.scenes.get(sceneId)?.tokens.get(tokenId)?.actor : game.actors.get(actorId);
@@ -1670,33 +1670,33 @@ async function sheetData({ actorId, sceneId, tokenId }) {
     }
   }
   const out = { hud: by("hud"), areas, buttons, name: actor.name, hp: health, weapons: [], ...(by("sheet") || {}) };
-  if (out.left) return out;
+  if (out.tabs || out.left) return out;
   // Any system: hit points, abilities, and everything they carry.
-  const strip = (html) => String(html?.value ?? (typeof html === "string" ? html : "")).replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim().slice(0, 300);
-  const left = [{ text: actor.name, size: 26, tone: "head" }, { line: true }];
-  if (health) left.push({ row: [{ text: `HP  ${health.value} / ${health.max}`, size: 18, width: 150 },
-    { button: "-1", action: { kind: "hp", delta: -1 }, key: "HP -1" }, { button: "+1", action: { kind: "hp", delta: 1 }, key: "HP +1" }] });
-  const abilities = core.abilityList();
-  const tests = abilities.map((a) => {
+  const summary = [{ text: actor.name, size: 24, tone: "head" }];
+  const left = [];
+  if (health) {
+    summary.push({ text: `HP ${health.value} / ${health.max}`, tone: "soft" });
+    left.push({ row: [{ text: `HP  ${health.value} / ${health.max}`, size: 18, width: 150 },
+      { button: "-1", action: { kind: "hp", delta: -1 }, key: "HP -1" }, { button: "+1", action: { kind: "hp", delta: 1 }, key: "HP +1" }] });
+  }
+  const tests = core.abilityList().map((a) => {
     const v = core.abilityOf(actor, a.id);
     return { label: `${a.name}  ${v < 0 ? "" : "+"}${v}`, name: a.name, action: { kind: "test", ability: a.id } };
   });
-  if (tests.length) left.push({ line: true }, { text: "ABILITIES", size: 16 });
-  for (const a of tests) left.push({ row: [{ text: a.label, size: 16, width: 150 }, { button: "Test", action: a.action, key: "Test " + a.name }] });
-  const right = [];
-  const groups = new Map();
-  for (const i of actor.items.contents) groups.set(i.type, [...(groups.get(i.type) || []), i]);
-  for (const [type, items] of groups) {
-    const label = globalThis.CONFIG?.Item?.typeLabels?.[type];
-    right.push({ section: (label && game.i18n.localize(label) !== label ? game.i18n.localize(label) : type).toUpperCase() });
-    for (const i of items) {
-      const n = i.system?.quantity;
-      right.push({ row: [{ text: i.name + (typeof n === "number" ? `  x${n}` : ""), size: 15, grow: true, tip: strip(i.system?.description) },
-        ...(foundry3dCore.usable(i) ? [{ button: "Use", action: { kind: "use", itemId: i.id }, key: "Use " + i.name }] : [])] });
-    }
+  const scores = tests.map((a) => ({ row: [{ text: a.label, size: 16, width: 150 }, { button: "Test", action: a.action, key: "Test " + a.name }] }));
+  // Things on one side, what somebody can do or is on the other.
+  const CAN = /feat|spell|power|class|ancestry|race|species|heritage|background|talent|skill|ability|action|trait|lore|deity|language|condition/i;
+  const things = [], able = [];
+  for (const i of actor.items.contents) {
+    const n = i.system?.quantity;
+    const label = globalThis.CONFIG?.Item?.typeLabels?.[i.type];
+    const group = label && game.i18n.localize(label) !== label ? game.i18n.localize(label) : i.type[0].toUpperCase() + i.type.slice(1);
+    (typeof n !== "number" && CAN.test(i.type) ? able : things).push({ id: i.id, name: i.name, note: typeof n === "number" ? `x${n}` : "", groups: [group],
+      row: core.usable(i) ? [{ button: "Use", action: { kind: "use", itemId: i.id }, key: "Use " + i.name }] : [] });
   }
-  if (!right.length) right.push({ section: "ITEMS" }, { text: "Nothing.", size: 14, tone: "soft" });
-  return { ...out, left, right, hud: out.hud || { health, tests: tests.map(({ label, action }) => ({ label, action })), hotkeys: tests.slice(0, 6).map(({ name, action }) => ({ label: name, action })) } };
+  const tabs = [{ id: "character", name: "Character", left }, { id: "items", name: "Items", items: things, search: true }];
+  if (scores.length || able.length) tabs.push({ id: "abilities", name: "Abilities", ...(scores.length ? { left: scores } : {}), ...(able.length ? { items: able } : {}) });
+  return { ...out, summary, tabs, hud: out.hud || { health, tests: tests.map(({ label, action }) => ({ label, action })), hotkeys: tests.slice(0, 6).map(({ name, action }) => ({ label: name, action })) } };
 }
 
 // A button of the character sheet: first the rules module's own (rule "act"), then what works in any system.

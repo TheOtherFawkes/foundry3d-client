@@ -19,6 +19,9 @@ const Eyes := preload("res://eyes.gd")
 const ObjectFigure := preload("res://object_figure.gd")
 const LookKind := preload("res://look_kind.gd")
 const Moves := preload("res://whole_moves.gd")
+const CharacterTabs := preload("res://character_tabs.gd")
+const InputActions := preload("res://input_actions.gd")
+const OWN_WIDTH := 600.0
 
 const SQUARE := preload("res://models.gd").SQUARE
 signal changed(look: Dictionary)   # live preview
@@ -31,6 +34,10 @@ signal eye_picked(key: String, y)   # an eye height was clicked (null = automati
 
 var panels                         # set by main: the UI panel manager, may be null
 var panel: PanelContainer
+var character_tabs := CharacterTabs.new()  # the title row; its tabs only for one's own character (own)
+var own := false                   # the Look tab of the Character window
+var right_edge := Callable()       # set by main: -> Vector2, the top right corner of that window
+var win
 var look: Dictionary = {}
 var part_lists := {}               # slot -> OptionButton (item metadata = part id)
 var kinds: LookKind                 # 3D model, flat picture or object: decides what else shows
@@ -114,7 +121,7 @@ func _ready() -> void:
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 5)
 	margin.add_child(box)
-	var title := _label(box, preload("res://input_actions.gd").fmt("YOUR LOOK   ({look} or {cancel} closes)"))
+	box.add_child(character_tabs)
 	_label(box, "Drag: turn and tilt.  Right-drag: move.  Wheel: zoom.")
 	kinds = LookKind.new()
 	kinds.changed.connect(_on_kind)
@@ -259,9 +266,36 @@ func _ready() -> void:
 		eye_picked.emit(k, y)
 		eye_label.text = "clicked" if y != null else "automatic")
 	panel.visible = false
-	var win := GameWindow.keep(panel, "player.look", title, [tabs])  # (on a low screen the tabs give way: Save stays in sight)
-	win.usual_place = func() -> Vector2:  # clear of the GM's bars
-		return Vector2(12, 12) if panels == null else Vector2(maxf(12.0, panels.margins["left"] + 6), maxf(12.0, panels.margins["top"] + 6))
+	win = GameWindow.keep(panel, "player.look", character_tabs.title, [tabs])  # (on a low screen the tabs give way: Save stays in sight)
+	_place()
+
+
+# One's own: where the Character window is, at its right side, so that the figure stands on the left as
+# on the other tabs. Creatures: clear of the GM's bars.
+func _place() -> void:
+	InputActions.bind_text(character_tabs.title, "text", "LOOK" if own else "LOOK   ({cancel} closes)")
+	if own:
+		win.use("player.character_look", Vector2(OWN_WIDTH, 0), func() -> Vector2:
+			var corner: Vector2 = right_edge.call()
+			return Vector2(maxf(corner.x - maxf(panel.size.x, OWN_WIDTH), 8.0), corner.y))
+		eye_picker.position = Vector2(12, 12)
+	else:
+		win.use("player.look", Vector2.ZERO, func() -> Vector2:
+			return Vector2(12, 12) if panels == null else Vector2(maxf(12.0, panels.margins["left"] + 6), maxf(12.0, panels.margins["top"] + 6)))
+		eye_picker.position = Vector2(480, 12)
+
+
+# What was changed and not saved yet, to go on with later; {} = nothing.
+func draft() -> Dictionary:
+	return {} if touched.is_empty() and look == saved_look else {"look": look.duplicate(true), "touched": touched.duplicate()}
+
+
+func go_on(with: Dictionary) -> void:
+	look = with["look"].duplicate(true)
+	touched = with["touched"].duplicate()
+	_fill()
+	changed.emit(look.duplicate(true))
+	status.text = "Not saved yet."
 
 
 func is_open() -> bool:
@@ -270,7 +304,12 @@ func is_open() -> bool:
 
 # creature: with "Save as default for this kind".
 # of_kind: height, turn, tip and lift the creature has from its kind (looks_window.gd).
-func open(current: Dictionary, picture := "", creature := false, of_kind := {}) -> void:
+# mine: the tabs of the Character window, [] for a creature.
+func open(current: Dictionary, picture := "", creature := false, of_kind := {}, mine := []) -> void:
+	own = not mine.is_empty()
+	character_tabs.set_tabs(mine)
+	character_tabs.show_current(CharacterTabs.LOOK)
+	_place()
 	stand = of_kind
 	default_button.visible = creature
 	placed_check.visible = creature
