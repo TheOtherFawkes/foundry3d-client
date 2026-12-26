@@ -4,83 +4,8 @@
 //   node tools/check_music.js        (SHOTS=<folder>: in a window, with pictures and real dragging; LOG=1: what they say)
 const fs = require("fs");
 const path = require("path");
-const { tmp, root, shots, wait, check, until, newId, clone, List, Hooks, Doc, Actor, relay, newWorld, files, server, startBot, startGame, problems } = require("./stand_in");
-
-// ---------- Foundry's playlists ----------
-const mix = (o, set) => { for (const [k, v] of Object.entries(set)) { if (v && v.constructor === Object && o[k] && o[k].constructor === Object) mix(o[k], v); else o[k] = clone(v); } };
-const spread = (c) => { const out = {}; for (const [k, v] of Object.entries(c)) { const ks = k.split("."), last = ks.pop(); const at = ks.reduce((x, p) => (x[p] ??= {}), out); if (at[last]?.constructor === Object && v?.constructor === Object) mix(at[last], v); else at[last] = clone(v); } return out; };
-class PlaylistSound extends Doc {
-  documentName = "PlaylistSound";
-  constructor(d, parent) { super({ playing: false, pausedTime: null, repeat: false, volume: 0.5, fade: null, sort: 0, channel: "", ...d }); this.id = newId("sound"); Object.defineProperty(this, "parent", { value: parent }); }
-  async update(c) { await this.parent.updateEmbeddedDocuments("PlaylistSound", [{ _id: this.id, ...c }]); return this; }
-  // As in Foundry: a page nobody has clicked in has its audio locked, and the bot's is such a page.
-  _createSound() { if (game.audio.locked) throw new Error("You may not call PlaylistSound#_createSound until after game audio is unlocked."); return null; }
-  sync() { if (this.playing) this.sound ||= this._createSound(); }
-}
-let writes = 0;
-let slow = 0; // ms Foundry takes to answer a write
-class Playlist extends Doc {
-  documentName = "Playlist";
-  constructor(d) { super({ mode: 0, playing: false, sorting: "a", channel: "music", fade: null, seed: null, ...d }); this.id = newId("list"); Object.defineProperty(this, "sounds", { value: new List() }); }
-  static async create(d) { const p = new Playlist(d); game.playlists.push(p); Hooks.call("createPlaylist", p); return p; }
-  async delete() { game.playlists.drop(this); Hooks.call("deletePlaylist", this); }
-  async createEmbeddedDocuments(_t, l) { return l.map((d) => { const s = new PlaylistSound(d, this); this.sounds.push(s); Hooks.call("createPlaylistSound", s); return s; }); }
-  async updateEmbeddedDocuments(_t, l) {
-    if (slow) await wait(slow);
-    writes++;
-    for (const { _id, ...c } of l) mix(this.sounds.get(_id), spread(c));
-    for (const { _id, ...c } of l) { const s = this.sounds.get(_id); s.sync(); Hooks.call("updatePlaylistSound", s, c); } // (the error comes before the hook, as there)
-  }
-  async deleteEmbeddedDocuments(_t, l) { for (const id of l) { const s = this.sounds.get(id); this.sounds.drop(s); Hooks.call("deletePlaylistSound", s); } }
-  async update(c) {
-    if (slow) await wait(slow);
-    const { sounds, ...own } = c;
-    mix(this, spread(own));
-    if (sounds) await this.updateEmbeddedDocuments("PlaylistSound", sounds);
-    Hooks.call("updatePlaylist", this, c);
-    return this;
-  }
-  get playbackOrder() { // Foundry's own is random by the seed as well
-    const ids = [...this.sounds].sort(this.sorting === "m" ? (a, b) => a.sort - b.sort : (a, b) => a.name.localeCompare(b.name)).map((s) => s.id);
-    if (this.mode === 1) for (let i = ids.length - 1, r = this.seed || 1; i > 0; i--) { r = (r * 1103515245 + 12345) % 2147483648; const k = r % (i + 1); [ids[i], ids[k]] = [ids[k], ids[i]]; }
-    return ids;
-  }
-  async _onSoundEnd(s) {
-    this.busy = true;
-    setTimeout(() => (this.busy = false), slow);
-    if (this.mode === 0 || this.mode === 1) {
-      const o = this.playbackOrder, next = o[(o.indexOf(s.id) + 1) % o.length];
-      return this.update({ sounds: this.sounds.map((x) => ({ _id: x.id, playing: x.id === next, pausedTime: null })) });
-    }
-    return this.update({ playing: this.sounds.some((x) => x !== s && x.playing), sounds: [{ _id: s.id, playing: false, pausedTime: null }] });
-  }
-}
-const lengths = {}; // file name -> seconds, for a file that is to end sooner than it does
-// How long an .ogg file really is, as a browser finds out: a playlist that goes on later than its songs
-// end would leave silence that the game never has.
-const oggLength = (b) => (b && b.lastIndexOf("OggS") >= 0 ? Number(b.readBigInt64LE(b.lastIndexOf("OggS") + 6)) / b.readUInt32LE(b.indexOf("\x01vorbis", 0, "latin1") + 12) : NaN);
-class Audio {
-  set src(p) {
-    const file = decodeURIComponent(new URL(p).pathname.slice(1));
-    setTimeout(() => { this.duration = lengths[file.split("/").pop()] || oggLength(files.get(file)); if (this.duration) this.onloadedmetadata(); else this.onerror(); }, 5);
-  }
-  removeAttribute() {}
-}
-const folders = new Set(["foundry3d-textures"]);
-class FilePicker {
-  static async browse(_s, dir) {
-    const all = [...files.keys()], up = (f) => (path.posix.dirname(f) === "." ? "" : path.posix.dirname(f));
-    const dirs = new Set([...folders, ...all.map(up)].flatMap((d) => d.split("/").map((_x, i, a) => a.slice(0, i + 1).join("/"))));
-    if (dir && !dirs.has(dir)) throw new Error("no such folder");
-    return { files: all.filter((f) => up(f) === dir).map((f) => encodeURI(f)), dirs: [...dirs].filter((d) => d && up(d) === dir).map((d) => encodeURI(d)) };
-  }
-  static async createDirectory(_s, dir) { folders.add(dir); }
-  static async upload(_s, dir, file) { await wait(80); files.set(dir + "/" + file.name, Buffer.from(await file.arrayBuffer())); return { path: dir + "/" + file.name }; }
-}
-Object.assign(globalThis, { Playlist, Audio, foundry: { applications: { apps: { FilePicker: { implementation: FilePicker } } } } });
-globalThis.JournalEntry = class extends Doc { static async create(d) { const j = new JournalEntry({ id: newId("journal"), ...d }); game.journal.push(j); return j; } };
-CONFIG.PlaylistSound = { documentClass: PlaylistSound };
-CONST.PLAYLIST_MODES = { DISABLED: -1, SEQUENTIAL: 0, SHUFFLE: 1, SIMULTANEOUS: 2 };
+const { tmp, root, shots, wait, check, until, Actor, relay, newWorld, files, server, startBot, startGame, problems } = require("./stand_in");
+const { now: foundryIs, lengths, folders, Playlist } = require("./stand_in_music");
 
 // ---------- Files on the GM's computer: the game's own recordings under other names ----------
 const own = (f) => path.join(root, "client/sounds", f);
@@ -150,7 +75,8 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   const pick = async (name, l, o = {}) => { await gm.ask({ mouse: { at: [await row("_track_tree", tid(name, l), 1)], ...o } }); await wait(150); };
   const playTrack = async (name, l) => { await gm.ask({ mouse: { at: [await row("_track_tree", tid(name, l), 0)] } }); };
   const drag = async (expr, from, to, o = {}) => { const r = await rect(expr); const y = r[1] + r[3] / 2; await gm.ask({ mouse: { at: [[r[0] + r[2] * from, y], [r[0] + r[2] * to, y]], ...o } }); };
-  const quiet = async () => { for (const p of game.playlists) for (const s of p.sounds) if (s.playing) await bot.run(`music.run("stop", { id: "${p.id}.${s.id}" })`); await wait(300); };
+  const plays = async () => (await bot.run("music.state")).on.map(([id]) => id); // what the rules bot has playing
+  const quiet = async () => { await bot.run('music.run("stopAll")'); await wait(400); };
   const near = (a, b, d = 0.03) => Math.abs(a - b) < d;
   const said = () => gm.see(M + "_said.text");
   const vol = (n, g = mike) => g.see(`m.mix_player._on.values().filter(func(c): return c['e']['name'] == '${n}')[0]['v']`);
@@ -251,7 +177,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await soundTo(0.8);
 
   // ---------- The GM's way: playlists from sounds that are there, the scene's music and ambience, players arrive ----------
-  slow = 300; // a Foundry server somewhere else
+  foundryIs.slow = 300; // a Foundry server somewhere else
   await newList("music", "Tavern");
   check(list("Tavern").mode === 0 && list("Tavern").channel === "music", "it is music and plays in order");
   await play("Tavern");
@@ -277,14 +203,14 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   let song = (await heard()).split(",")[2];
 
   // ---------- Volumes: how long until the player hears them ----------
-  slow = 700; // slower still
+  foundryIs.slow = 700; // slower still
   const step = async (what, slider, value, ear, near0) => {
     const from = Date.now();
     for (let v = 100; v > value; v -= 4) { await gm.ask({ do: `${slider}.value = ${v}` }); await wait(60); } // dragged
     await gm.ask({ do: `${slider}.value = ${value}` });
     const let_go = Date.now();
     await until(async () => near0(await ear()), what, 3);
-    console.log(`         ${Date.now() - let_go} ms after the GM let go (dragged for ${let_go - from} ms, Foundry takes ${slow} ms for each write)`);
+    console.log(`         ${Date.now() - let_go} ms after the GM let go (dragged for ${let_go - from} ms, Foundry takes ${foundryIs.slow} ms for each write)`);
     check(Date.now() - let_go < 700, "... at once");
   };
   await step("the volume of a playlist reaches the player", of("Tavern", "slider"), 20, async () => (await vol(song)) / track(song, "Tavern").volume, (v) => near(v, 0.2 ** 1.5));
@@ -314,7 +240,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await until(async () => (await heard()).split(",").length === 3, "(and begins anew)", 6);
   song = (await heard()).split(",")[2];
   await pick(song, "Tavern");
-  writes = 0;
+  foundryIs.writes = 0;
   // Its slider is drawn in the list: dragged with the mouse.
   const slide = async (name, l, from, to) => { const y = (await row("_track_tree", tid(name, l), 2))[1], t = await rect(M + "_track_tree");
     const c = await gm.see(`${M}_level_rect(${M}_track_tree.get_item_area_rect(${M}_track_tree.get_root().get_first_child(), 2))`);
@@ -323,7 +249,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await slide(song, "Tavern", 0.9, 0.3);
   await until(async () => near(await vol(song), 0.3 ** 1.5), "a single track's volume, dragged in the list, reaches the player", 1);
   await wait(2500);
-  check(near(track(song, "Tavern").volume, 0.3 ** 1.5) && writes <= 3, `... Foundry keeps it, written ${writes} time(s)`);
+  check(near(track(song, "Tavern").volume, 0.3 ** 1.5) && foundryIs.writes <= 3, `... Foundry keeps it, written ${foundryIs.writes} time(s)`);
   check(track(other, "Tavern").volume === had && order("Tavern").split(",").length === 2, "... the other track keeps its own, and nothing was moved");
   await gm.shot("music-track-volumes");
   await pick(other, "Tavern", { ctrl: true });
@@ -336,7 +262,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await until(async () => near((await vol(song)) * 10 ** ((await bus("Music")) / 20), 0.9 * (0.8 * 0.7 * 0.5 * 0.6) ** 1.5, 0.002), "the player hears global x scene x playlist x track x their own volume", 3);
   await gm.ask({ do: M + '_level_sliders["music"].value = 100; ' + M + '_scene_sliders["music"].value = 100; ' + of("Tavern", "slider") + ".value = 100" });
   await mike.ask({ do: "m.settings.set_value('vol_music', 100.0)" });
-  slow = 0;
+  foundryIs.slow = 0;
   await gm.ask({ do: "m.dm.builder.show_pick({'t': 'sound', 'i': 0})" });
   await gm.ask({ do: "m.dm.view.sounds[0]['v'] = 0.1" });
   await gm.ask({ do: "m.dm.mixer.sound_level(0)" });
@@ -565,7 +491,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await wait(3300);
   await gm.press("■ Stop all");
   await wait(3000);
-  check((await heard()) === "" && !game.playlists.some((p) => p.sounds.some((s) => s.playing)), "Stop all in the last seconds of a fight's track: no next one comes " + (await heard()));
+  check((await heard()) === "" && !(await plays()).length, "Stop all in the last seconds of a fight's track: no next one comes " + (await heard()));
   await fight(false);
   await wait(500);
   check((await heard()) === "", "... nor after the fight " + (await heard()));
@@ -577,14 +503,16 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await bot.run(`fights.delete("hall"); combatMusic()`);
   await quiet();
   lengths["10 Harp.ogg"] = 1.5;
-  slow = 700;
-  await play("Battle");
-  await until(() => list("Battle").sounds.some((s) => s.playing), "(a playlist plays)", 5);
-  await until(() => list("Battle").busy, "(it goes on to its next track)", 9);
+  foundryIs.slow = 700;
+  await open("Battle");
+  await playTrack("10 Harp", "Battle");
+  await until(async () => (await plays()).length === 1, "(a playlist plays)", 5);
+  { const first = (await plays())[0];
+    await until(async () => (await plays())[0] !== first, "(it goes on to its next track)", 9); }
   await gm.press("■ Stop all");
   await wait(5000);
-  check(!list("Battle").sounds.some((s) => s.playing) && (await heard()) === "", "Stop all while a playlist goes on to its next track: that one doesn't come " + (await heard()));
-  slow = 0;
+  check(!(await plays()).length && (await heard()) === "", "Stop all while a playlist goes on to its next track: that one doesn't come " + (await heard()));
+  foundryIs.slow = 0;
   await gm.press("Scene and trigger sounds back on");
   await script({ what: "play", layer: "music", name: "Battle" });
   await until(async () => (await heard()).split(",").some((h) => h === "02 Flute" || h === "10 Harp"), "a script can play a whole playlist", 5);
@@ -622,10 +550,11 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   check(!errors().length, "still no error " + errors().join(" / "));
   const real = Playlist.prototype.update;
   Playlist.prototype.update = async () => { throw new Error("TypeError: Cannot read properties of undefined\n    at foundry.mjs:1"); };
-  await play("Tavern");
+  await gm.ask({ do: `${M}_do("list-set", {"id": "${key(list("Tavern"))}", "name": "Inn"})` });
   await until(async () => (await said()).startsWith("Error: Foundry couldn't do that"), "an error of Foundry's own is a plain sentence for the GM", 4);
   check(!(await said()).includes("TypeError"), "... and nothing else: " + (await said()));
   Playlist.prototype.update = real;
+  check(!foundryIs.played && !game.playlists.some((p) => p.playing || p.sounds.some((s) => s.playing)), "Foundry itself never played anything");
 
   // ---------- Sounds for the scene and for triggers ----------
   await gm.ask({ do: "m.dm._set_edit_mode(true)" });

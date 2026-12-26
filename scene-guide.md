@@ -224,14 +224,14 @@ In the Generator pick the preset "Carved cave", or Kind: Cave with Caves: Carved
 
 ## Music and ambience
 
-- The game plays what plays in Foundry's playlists, for everyone and everywhere in the scene, on top of the sounds placed in it. A sound in Foundry's Music channel is music; every other channel is ambience.
+- The game itself plays the music, for everyone and everywhere in the scene, on top of the sounds placed in it. The files and playlists are kept in Foundry, but Foundry stays silent: Play and Stop are only in the game, and pressing Play in Foundry does nothing. A sound in Foundry's Music channel is music; every other channel is ambience.
 - **Music window** (both modes): playlists on the left, the tracks of the picked one on the right. What you rarely need is folded away under "More".
   - **Make a playlist:** press **+ New** beside MUSIC or AMBIENCE and type its name. Then **Add sounds...** lists every sound in Foundry, in a playlist or not: tick the ones you want and press Add. ▶ there lets only you listen. **Upload from this computer...** sends as many files as you like; you can also drop files or whole folders on the game while the Music window is open. Files that can't be used are named, and the rest still go through.
   - **Play:** ▶ in front of a playlist or a track plays it for everyone, ■ stops it. Any number of playlists play at once; starting one never stops another.
   - **Tracks:** drag them to change their order, or onto another playlist to have them there too. Ctrl or Shift picks several.
   - **More about this playlist:** Music or Ambience (music makes room for music for fights, ambience goes on), and how it plays: In order, Shuffled, All at once (ambience made of layers), or Each on its own (Play starts the picked tracks; they add up). They are Foundry's own playlists, so all this shows there too.
   - **More about the picked track:** Loop (the next one doesn't come), its own fade, Listen (only you hear it) and Copy to...
-- **Volumes:** **Global** (Music, Ambience, Effects) counts everywhere, **This scene** only in the scene you are viewing (it is saved with it). Every playlist has its own, and so has every track in it; with several tracks picked, dragging the slider of one sets them all. They multiply, and all players hear a change at once. What each person sets in Settings > Audio is only for their computer and counts on top.
+- **Volumes:** **Global** counts everywhere for everybody: **Master** for everything they hear, and Music, Ambience and Effects each; **This scene** only in the scene you are viewing (it is saved with it). Every playlist has its own, and so has every track in it; with several tracks picked, dragging the slider of one sets them all. They multiply: turning up any of them makes it louder, one at 0 silences it, and it is as loud as the file only with all of them at 100. All players hear a change at once. What each person sets in Settings > Audio (Master volume and the others there) is only for their own computer and counts on top.
 - **Rain and wind** of the scene's weather belong to no playlist. Their volume stands under AMBIENCE while they can be heard; you can type more than 100 %. If you still hear rain with a rain playlist turned down, it is the weather's.
 - If your own volume is at 0, the window says so and **Turn it on** sets it to 100 %; a player gets a line on their screen.
 - **Stop all** silences every screen: playlists, sounds placed in the scene, rain and what triggers play. After that nothing starts by itself, no trigger, macro or music for fights. Playlists you play do. "Scene and trigger sounds back on" ends it, and so does showing a scene.
@@ -243,7 +243,7 @@ In the Generator pick the preset "Carved cave", or Kind: Cave with Caves: Carved
 - **Fades:** starting, stopping and changing sounds fades, and music crossfades. "Usual fade" (Music window, "More") is the time for every sound; "More about the picked track" gives the picked ones their own. A fade duration set in Foundry on a sound or its playlist is used, the sound's before the playlist's. Ambience that plays once starts at once, unless it has a fade of its own.
 - **Triggers and macros** can do it too: `MUSIC "Battle" FADE 5`, `AMBIENCE "Rain" VOLUME 40`, `MUSIC STOP`, `AMBIENCE STOP "Rain"`, `MIX SCENE` (the scene's own mix), `MIX STOP` (silence). The name can also be a whole playlist. A script's `MUSIC` line takes the place of the music that plays.
 - The game plays .ogg (Vorbis), .mp3 and .wav. Foundry's other formats (flac, m4a, aac, opus, webm, midi) stay silent in the game and are marked in the list: convert them.
-- A GM who also has Foundry open in a browser hears everything twice; turn the volume down there.
+- If the next scene has the same music or ambience, it plays on without starting again, also when it is in another playlist there.
 
 ## Sky, draw distance and horizon
 

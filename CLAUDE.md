@@ -873,7 +873,7 @@ Build order (set 2026-12-12; one step per build):
 
 ### Music and ambience (owner ask, built 2026-12-22, awaiting the owner's test)
 
-- Foundry's own playlists are the only state: what plays there plays in the game, whoever started it. `rules-bot/music.js`: `install()` runs in the bot's Foundry tab, watches the playlists and reports changes; `Music.run(what, arg)` = play, stop, stopAll, set, add, mix. Layer = Foundry's audio channel (music, or anything else = ambience). Files the GM adds go in the playlists "3D Music" / "3D Ambience" (flag `foundry3d.layer`).
+- (What plays is no longer kept in Foundry: see "The game plays the music itself".) `rules-bot/music.js`: `install()` runs in the bot's Foundry tab, watches the playlists and reports changes; `Music.run(what, arg)` = play, stop, stopAll, set, add, mix. Layer = Foundry's audio channel (music, or anything else = ambience). Files the GM adds go in the playlists "3D Music" / "3D Ambience" (flag `foundry3d.layer`).
 - The bot's tab makes no sound, so it also does the end of a sound that doesn't loop (Foundry's `_onSoundEnd`, 1.5 s late so an open GM browser comes first).
 - Messages: `mix {list:[{id, path, name, layer, v, loop, k, at}]}` to all on every change and to each client on join (k changes when a sound begins anew, at = seconds since then); GM `music-list`, `music-do {what, ...}`, `music-scene`; bot `music-list`, `music-changed {list, gone}`, `music-added {entry}`.
 - Client: `mix_player.gd` (one AudioStreamPlayer per sound, see Fades), `sound_mixer.gd` (the Music window, see below), `sounds.gd open_stream` (cached through asset_cache; web addresses from playlists too, without our login). Buses Music, Ambient, Effects.
@@ -912,6 +912,16 @@ Build order (set 2026-12-12; one step per build):
 - **At volume 0 nothing plays** (`sounds.gd silent(bus)`): music and ambience come in where the others are when the volume is up again (`mix_player.gd _quiet`), placed sounds and rain begin again, a trigger's sound is left out. New kinds of sound have to ask it too.
 - A player whose own volume is at 0 is told once (`main.gd _tell_muted`); the GM sees it in the window with "Turn it on".
 - In the check, songs end when they really do: compare what is heard with what plays now, not with the song from before.
+
+### The game plays the music itself (owner ask, built 2026-12-26, awaiting the owner's test)
+
+- **Owner's words:** "The audio should be a client playlist, not a direct stream from Foundry. It'll be smoother and more reliable that way."; "Why would I ever want to control from Foundry? That has NEVER been the case for anything." This replaces "Foundry's own playlists are the only state" and the end of sounds of the sections above.
+- Foundry keeps the files, the playlists and their settings. **What plays is never written there**: it is the Map `on` in `music.js install()` (id -> {t0, w, v, loop}), kept in `rules-bot/music.json` per world. `still()` switches off whatever somebody starts in Foundry. Never set `playing` on a PlaylistSound.
+- A scene's mix, combat music and scripts have their own volume and loop in `on` while they play (`v`, `loop`); the track's own in Foundry stay as they are.
+- `mix` entries carry `v` (track), `lv` (playlist) and `next` (up to 5 tracks to come). Clients read the next track 15 s ahead and go on to it by themselves, exactly at the end; the bot does the same at that moment. So music goes on without the bot.
+- The same file goes on when the scene changes, whatever playlist it is in there: `does.mix` in music.js keeps the place, `mix_player.gd _settle` keeps the player.
+- **Volumes:** track x playlist x scene x everyone's (Master, and one per kind) x this computer's own, all worked out in `client/volumes.gd`. A new volume goes there. `levels` has `master` too.
+- Checks: `node tools/check_playlist.js` (a muted GM and a player at full volume), `check_music.js`, `check_reconnect.js`. The first two use `tools/stand_in_music.js` = Foundry's playlists.
 
 ### Stickers (owner ask, built 2026-12-22, awaiting the owner's test)
 

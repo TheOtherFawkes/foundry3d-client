@@ -1,5 +1,6 @@
 // Keeps running fights in a file beside the rules bot (fights.json), so they go on where they were when the
-// bot is started anew: after it broke down, or when the game is opened again another evening.
+// bot is started anew: after it broke down, or when the game is opened again another evening. The music that plays
+// is kept the same way (music.json).
 // What a fight is made of is bot.js's; here it only becomes text and comes back.
 const fs = require("fs");
 
@@ -29,7 +30,7 @@ class Keep {
     try {
       for (const [world, o] of Object.entries(JSON.parse(fs.readFileSync(file, "utf8")))) this.texts[world] = JSON.stringify(o);
     } catch (e) {
-      if (e.code !== "ENOENT") console.warn("The fights that were kept can't be read: " + e.message);
+      if (e.code !== "ENOENT") console.warn("What was kept can't be read (" + file + "): " + e.message);
     }
   }
   read(world) {
@@ -47,7 +48,7 @@ class Keep {
       this.told = false;
     } catch (e) {
       delete this.texts[world]; // again next time
-      if (!this.told) console.warn("Could not keep the fight for a restart: " + e.message);
+      if (!this.told) console.warn("Could not keep this for a restart (" + this.file + "): " + e.message);
       this.told = true;
     }
   }

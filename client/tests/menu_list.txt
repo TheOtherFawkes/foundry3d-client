@@ -232,6 +232,7 @@ Music | CheckBox | Own fade (s) | Scene, window Music; Play, window Music
 Music | CheckBox | Own music for fights here | Scene, window Music; Play, window Music
 Music | HSlider | Ambience | Scene, window Music; Play, window Music
 Music | HSlider | Effects | Scene, window Music; Play, window Music
+Music | HSlider | Master | Scene, window Music; Play, window Music
 Music | HSlider | Music | Scene, window Music; Play, window Music
 Music | HSlider | This playlist's volume, for everyone. The volumes of its tra | Scene, window Music; Play, window Music
 Music | HSlider | Volume, for everyone | Scene, window Music; Play, window Music

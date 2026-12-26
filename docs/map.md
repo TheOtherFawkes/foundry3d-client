@@ -38,7 +38,7 @@ there. "Target" notes below say where a job moves a part.
   `client/soft_moves.gd`: takes soft edges along when rooms and walls are moved;
   `client/dm_smooth.gd`: the Smooth edges tool and the "Soft edges" setting of Floor and
   Surfaces; `client/paint_mask.gd`: the Mask those three share.
-- `client/mix_player.gd`: plays the music and ambience everybody hears, with its fades.
+- `client/mix_player.gd`: plays the music and ambience everybody hears, with its fades, and goes on to a playlist's next track by itself. What plays is decided and kept by `rules-bot/music.js` (`rules-bot/music.json`), never by Foundry. `client/volumes.gd`: how all the volumes come together. Checks: `tools/check_playlist.js`, `tools/check_music.js` (the Music window).
 
 ## Player
 

@@ -37,6 +37,13 @@ process.on("exit", () => { bot?.p.kill(); for (const g of games) g.quit(); });
   await gm.ask({ do: "m._open_scene('hall')" });
   await until(() => gm.see("m.others.has('p1') and m.enemies.size() == 1"), "the GM sees them and a creature");
   await until(() => mike.see("m.mix_player._on.size() == 1"), "music plays");
+  // It is one and the same player from beginning to end: nothing that happens to the connection starts it anew.
+  const music = async (g) => { const e = (await g.see("m.mix_player._on.values().map(func(c): return [c['p'].get_instance_id(), c['p'].playing, c['p'].get_playback_position()])"))[0]; return e && { node: String(e[0]), on: e[1], at: e[2], then: Date.now() }; };
+  const song = await music(mike);
+  const playsOn = async (text) => {
+    const now = await music(mike), off = now ? (((now.at - song.at - (now.then - song.then) / 1000) % 25) + 37.5) % 25 - 12.5 : 99;
+    check(now?.on && now.node === song.node && Math.abs(off) < 0.8, `${text}: the music was never cut off (${off.toFixed(2)} s off)`);
+  };
 
   const at = (g, code) => g.see(code);
   const token = () => F.run(`(() => { const t = game.scenes.get("sync").tokens.find((t) => t.name === "Mike"); return t ? [t.x, t.y] : null; })()`);
@@ -51,6 +58,7 @@ process.on("exit", () => { bot?.p.kill(); for (const g of games) g.quit(); });
     await until(() => mike.see("m.rejoin.is_empty() and m.joined and not m.lost_panel.visible"), text + ": the player is back in", 45);
     await until(() => gm.see("m.rejoin.is_empty() and m.joined and m.is_dm and not m.lost_panel.visible"), text + ": the GM is back in", 45);
     check(await mike.see("m.load_state == '' and m.view.rooms.size() == 1 and not m.user_panel.visible"), text + ": the scene is still on the screen");
+    await playsOn(text);
   };
   await walks(1, 1, "at first");
   // A GM who builds a new scene without a name hears nothing of any scene. The rules bot is there all the same.
@@ -89,6 +97,7 @@ process.on("exit", () => { bot?.p.kill(); for (const g of games) g.quit(); });
   await until(() => mike.see("m.lost_panel.visible"), "the player reads that the connection was lost", 5);
   await until(() => gm.see("m.lost_panel.visible"), "the GM too", 5);
   check(await mike.see("m.joined and m.view.rooms.size() == 1"), "the game stays on the screen");
+  await playsOn("without a connection");
   await mike.shot("lost");
   await wait(9000);
   check((await mike.see("m.token.position.x")) !== undefined && bot.ended === undefined, "everything still runs");

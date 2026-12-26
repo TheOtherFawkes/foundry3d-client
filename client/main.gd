@@ -2159,8 +2159,8 @@ func _on_module_message(msg: Dictionary) -> void:
 				_ask_time()
 		"levels":
 			# The GM's volumes for everyone; this computer's own ones (Settings) count on top.
-			settings.set_everyone(clampf(float(msg.get("music", 1.0)), 0.0, 1.0), clampf(float(msg.get("ambience", 1.0)), 0.0, 1.0),
-				clampf(float(msg.get("effects", 1.0)), 0.0, 1.0))
+			var v := ["master", "music", "ambience", "effects"].map(func(k): return clampf(float(msg.get(k, 1.0)), 0.0, 1.0))
+			settings.set_everyone(v[0], v[1], v[2], v[3])
 			dm.mixer.on_message(msg)
 		"hush":
 			# Stop all: the sounds placed in scenes, the rain and triggers are silent too, until it is taken back.
