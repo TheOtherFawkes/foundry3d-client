@@ -29,6 +29,7 @@ const Looks = require("./looks.js");
 const Status = require("./status.js");
 const T = require("./triggers.js");
 const Behave = require("./behave.js");
+const Groups = require("./groups.js");
 const Riders = require("./riders.js");
 const Companions = require("./companions.js");
 const NewCharacters = require("./new_characters.js");
@@ -294,6 +295,7 @@ async function install() {
   music.state ??= musicKeep.read(worldId); // what played when the rules bot was last stopped
   await music.start(page);
   resting = await foundry(F.resting);
+  groups = await foundry(Groups.stored);
   if (page !== tab) throw new Error("The connection to Foundry was lost again.");
   worldName = s.world;
   entering = false;
@@ -396,6 +398,7 @@ async function resume() {
   await goOnFights().catch((e) => console.warn("The fight can't go on yet: " + e.message));
   peopleSent.clear();
   partySent.clear();
+  groupsTold.clear();
   for (const id of new Set([...dms.keys(), ...[...sessions.keys()].filter(isHere)])) {
     send({ to: id, type: "back" }); // what they asked for meanwhile didn't reach us
     send(levelsMessage(id));
@@ -576,6 +579,25 @@ let resting = {};
 function sendResting(to) {
   const all = Object.entries(resting);
   for (let i = 0; i === 0 || i < all.length; i += 100) send({ to, type: "resting", first: i === 0, kinds: Object.fromEntries(all.slice(i, i + 100)) });
+}
+
+// The groups the GM made (groups.js): { id: name }.
+let groups = {};
+// Tells the GMs which there are, and who in the scene they look at is in them; only if that changed.
+const groupsTold = new Map(); // GM -> what they were told last
+function tellGroups() {
+  for (const [gm, d] of dms) {
+    if (!d.view) continue;
+    const sc = states.get(d.view), who = [];
+    const add = (key, list) => { const l = Groups.ids(groups, list); if (l.length) who.push([key, l]); };
+    for (const b of sc?.beings.values() || []) if (!b.body) add("e:" + b.id, b.groups);
+    for (const [key, s] of sessions) if (s.scene === d.view) add("p:" + key, s.groups);
+    const text = JSON.stringify([d.view, groups, who]);
+    if (groupsTold.get(gm) === text) continue;
+    groupsTold.set(gm, text);
+    const list = Object.entries(groups).sort((a, b) => a[1].localeCompare(b[1]));
+    Bodies.parts(who, MAX_MESSAGE - JSON.stringify(list).length).forEach((part, i) => send({ to: gm, type: "groups", scene: d.view, first: i === 0, list, who: part }));
+  }
 }
 const levelsMessage = (to) => ({ to, type: "levels", ...music.levels }); // the GM's volumes for everyone
 
@@ -1352,7 +1374,7 @@ const PROP_KINDS = ["table", "chair", "stool", "bench", "bed", "chest", "barrel"
   "pillar", "statue", "altar", "coffin", "gravestone", "well", "fence", "brazier", "rug", "rock", "boulder", "tree", "pine",
   "dead_tree", "tree_gen", "bush_gen", "stalagmite_gen", "stalactite_gen", "column_gen", "bush", "mushrooms", "grass", "flowers", "fern",
   "torch", "candles", "lantern", "campfire"];
-const knownKinds = () => ({ enemies: Object.keys(ENEMY_TYPES), objects: PROP_KINDS, sound: (a) => music.knows(a) });
+const knownKinds = () => ({ enemies: Object.keys(ENEMY_TYPES), objects: PROP_KINDS, sound: (a) => music.knows(a), groups: (name) => !Groups.ids(groups, [name]).length });
 
 function doorStatesMessage(to, sc) {
   // locks: what scripts locked or unlocked, unlike the scene file says
@@ -1437,6 +1459,7 @@ function setDoor(sc, key, open) {
   if (open) sc.doorOpen.add(key);
   else sc.doorOpen.delete(key);
   send({ to: "all", type: "door-state", scene: sc.name, key, open });
+  if (!open) behave.shut(sc).catch((e) => console.warn("Creatures could not stop at the door: " + e.message));
 }
 
 // How things stand in a scene, for one who just came to look at it (or "all" on it).
@@ -2079,6 +2102,7 @@ async function placeFor(enemies, sceneName) {
       ...(e?.name ? { name: cleanText(e.name, 200) } : {}),
       ...(e?.known ? { known: true } : {}),
       ...(typeof e?.lively === "boolean" ? { lively: e.lively } : {}),
+      groups: Groups.ids(groups, Array.isArray(e?.groups) ? e.groups.map(String) : []),
       behave: e?.behave ? JSON.stringify(Behave.clean({ ...e.behave, centre: [Number(e?.x), Number(e?.z), Number(e?.y) || 0] })) : "",
       x: Math.round(Number(e?.x) * 100) / 100,
       z: Math.round(Number(e?.z) * 100) / 100,
@@ -3864,6 +3888,7 @@ async function handle(from, msg) {
           // Gamemaster users get the DM layer: no character or token.
           dms.set(from, { name: info.name });
           whereSent.delete(from);
+          groupsTold.delete(from);
           console.log("DM joined: " + info.name);
           send({ to: from, type: "joined", role: "dm", name: info.name }); // what goes on in a scene comes with "scene-view"
           send({ to: from, type: "looks", list: [...sessions].map(([userId, s]) => lookOf(userId, s)) });
@@ -5472,7 +5497,40 @@ async function handle(from, msg) {
           b.text = JSON.stringify(b.own);
         }
         await foundry(F.behaveSet, { sceneId: syncSceneId, list: list.map((b) => ({ id: b.id, behave: b.text })) });
-        await behave.changed(sc, list);
+        if (Object.keys(change).join() !== "doors") await behave.changed(sc, list);
+        else {
+          await behave.doors(sc, list);
+          await broadcastPositions(); // (the games find the ways of the GM's orders)
+        }
+        break;
+      }
+      case "group-set": {
+        // A new group (no id; who: they are in it at once), or another name for one.
+        requireDm(from);
+        const name = cleanText(msg.name, 200).trim(), id = String(msg.id || "");
+        if (!name) throw new Error("Give the group a name.");
+        if (id && !Object.hasOwn(groups, id)) throw new Error("That group is gone.");
+        if (Object.entries(groups).some(([k, n]) => k !== id && n.toLowerCase() === name.toLowerCase())) throw new Error(`There is a group named "${name}" already.`);
+        const key = id || "g" + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36);
+        groups[key] = name;
+        await foundry(Groups.stored, { list: groups });
+        if (!id) await putInGroup(msg.who, key, true);
+        await broadcastPositions();
+        break;
+      }
+      case "group-delete": {
+        requireDm(from);
+        delete groups[String(msg.id)];
+        await foundry(Groups.stored, { list: groups });
+        await broadcastPositions();
+        break;
+      }
+      case "group-put": {
+        // The picked creatures and characters are in a group from now on, or no longer.
+        requireDm(from);
+        if (!Object.hasOwn(groups, String(msg.id))) throw new Error("That group is gone.");
+        await putInGroup(msg.who, String(msg.id), !!msg.on);
+        await broadcastPositions();
         break;
       }
       case "behave-go": {
@@ -6395,7 +6453,16 @@ async function readPositions(arg) {
   for (const e of r.enemies) moveFactors.set("e:" + e.id, e.mv ?? 1);
   for (const [key, on] of [...r.players.map((p) => ["p:" + p.userId, p.eg]), ...r.enemies.map((e) => ["e:" + e.id, e.eg])]) easy[on ? "add" : "delete"](key);
   gameIcons([...(r.fxs || []), ...r.enemies.flatMap((e) => (e.dead && e.fx) || [])]);
-  for (const e of r.enemies) delete e.bh; // what they do by themselves is the GM's business
+  for (const p of r.players) {
+    const s = sessions.get(p.userId);
+    if (s) s.groups = p.gr;
+    delete p.gr;
+  }
+  for (const e of r.enemies) { // what they do by themselves and what groups they are in is the GM's business
+    if (Behave.opensNone(e.bh)) e.nd = 1; // (whoever sends it somewhere has to know that shut doors are walls to it)
+    delete e.bh;
+    delete e.gr;
+  }
   if (names.learn(r.enemies, arg.sceneTag)) namesChanged = true;
   return r;
 }
@@ -6593,7 +6660,8 @@ function walkEnemy(sc, id, from, path, speed) {
   speed = riders.slowed(sc, enemyKey(id), speed);
   behave.walks(sc, id, from, path, speed);
   send({ to: "all", type: "enemy-path", scene: sc.name, id, points: path, speed });
-  doorTimers.set(id, doorsOn(sc, from, path).filter((o) => !o.d.lock).map((o) => setTimeout(() => {
+  const b = sc.beings.get(id);
+  doorTimers.set(id, b && !behave.opens(b) ? [] : doorsOn(sc, from, path).filter((o) => !o.d.lock).map((o) => setTimeout(() => {
     const d = sc.doors.get(o.key);
     if (d && !d.lock && !sc.doorOpen.has(o.key)) setDoor(sc, o.key, true);
   }, Math.max(0, o.at / speed - DOOR_AHEAD) * 1000)));
@@ -6710,9 +6778,10 @@ async function planOrder(sc, order, positions, notes) {
   let path = cleanPath(order.path);
   if (!path.length && !order.attack && !order.strike) { notes.push(e.name + " got no usable way."); return null; }
   let short = false;
-  const locked = doorsOn(sc, from, path).find((o) => o.d.lock);
+  const b = sc.beings.get(id), opens = !b || behave.opens(b);
+  const locked = doorsOn(sc, from, path).find((o) => o.d.lock || !opens);
   if (locked) {
-    notes.push(e.name + " stopped at a locked door" + (locked.d.name ? ' ("' + locked.d.name + '").' : "."));
+    notes.push(e.name + (locked.d.lock ? " stopped at a locked door" : " stopped at a shut door (it doesn't open doors)") + (locked.d.name ? ' ("' + locked.d.name + '").' : "."));
     path = path.slice(0, locked.i);
     short = true;
   }
@@ -8406,6 +8475,16 @@ function zoneUpdate(sc, key, x, z, y, who) {
   }
 }
 
+// Is whoever set a trigger off one of these (groups.js means)?
+const inGroups = (sc, sel, who) => Groups.means(groups, sel, { kind: who.kind, groups: (who.id ? sc.beings.get(who.id) : sessions.get(who.userId))?.groups });
+// The creatures and characters of a scene that are in the groups a script names, as { id } or { userId }.
+function groupHere(sc, sel) {
+  const list = [...sessions].filter(([userId, s]) => s.scene === sc.name && inGroups(sc, sel, { kind: "player", userId })).map(([userId]) => ({ userId }))
+    .concat(behave.members(sc, sel).map((b) => ({ id: b.id })));
+  if (!list.length) throw new Error(`nobody here is ${sel.name}.`);
+  return list;
+}
+
 async function fireTrigger(sc, t, key, who, x, z, that = null) {
   const p = t.program;
   if ((p.who.kind === "scene") !== (who.kind === "scene")) return;
@@ -8416,7 +8495,8 @@ async function fireTrigger(sc, t, key, who, x, z, that = null) {
     if (!e || e.dead) return; // the dead don't spring traps
     who.name = e.name;
   }
-  if (p.who.name && !p.near && p.who.name.toLowerCase() !== String(who.name || "").toLowerCase()) return;
+  if (p.who.groups && !inGroups(sc, p.who, who)) return;
+  if (p.who.name && !p.who.groups && !p.near && p.who.name.toLowerCase() !== String(who.name || "").toLowerCase()) return;
   if (p.once) {
     if (sc.fired.has(t.id)) return;
     sc.fired.add(t.id);
@@ -8474,6 +8554,7 @@ async function checkCondition(c, ctx) {
     case "turn-based": r = !!turnIn(ctx.sc.name); break;
     case "player": r = ctx.who.kind === "player"; break;
     case "enemy": r = ctx.who.kind === "enemy"; break;
+    case "in": r = inGroups(ctx.sc, c.who, ctx.who); break;
     case "chance": r = Math.random() * 100 < c.percent; break;
     case "named": r = String(ctx.who.name || "").toLowerCase() === c.name.toLowerCase(); break;
     case "open": r = doorsNamed(ctx.sc, c.door).some(({ key }) => ctx.sc.doorOpen.has(key)); break;
@@ -8536,15 +8617,16 @@ async function runAction(a, ctx) {
       const names = a.with || [];
       const named = (name) => names.includes(name.toLowerCase()) || names.includes(name.toLowerCase().replace(/ \d+$/, ""));
       const here = await shownEnemies(sc.name);
+      const also = (a.also || []).flatMap((sel) => groupHere(sc, sel));
       const members = [...sessions].map(([userId]) => ({ userId })).concat(here
-        .filter((e) => names === "all" || named(String(e.name)) || (who.kind === "enemy" && who.id === e.id))
+        .filter((e) => names === "all" || named(String(e.name)) || also.some((o) => o.id === e.id) || (who.kind === "enemy" && who.id === e.id))
         .map((e) => ({ id: e.id })));
       const ids = await fightersOf(sc.name, members, false, !fights.has(sc.name));
       if (!fights.has(sc.name)) {
         await startTurnMode(sc.name, "trigger " + ctx.trigger.name, ids, ctx.trigger.name).catch((e) => {
           if (!fights.has(sc.name)) throw e; // "already on" from a race is fine
         });
-      } else if (names.length) {
+      } else if (names.length || also.length) {
         await changeFighters(sc.name, ids.filter((id) => !sessionByToken(id)[0]), []); // reinforcements
       }
       // The fight is on, but the GM has to know who is missing in it.
@@ -8641,7 +8723,8 @@ async function runAction(a, ctx) {
       const name = (a.name || "").toLowerCase();
       const is = (n) => [n.toLowerCase(), n.toLowerCase().replace(/ \d+$/, "")].includes(name);
       const that = a.that && ctx.that;
-      const list = !a.name || a.that ? [that ? { userId: that.userId, id: that.id } : who.kind === "player" ? { userId: who.userId } : { id: who.id }].filter((w) => w.userId || w.id)
+      if (a.groups) await shownEnemies(sc.name);
+      const list = a.groups ? groupHere(sc, a) : !a.name || a.that ? [that ? { userId: that.userId, id: that.id } : who.kind === "player" ? { userId: who.userId } : { id: who.id }].filter((w) => w.userId || w.id)
         : [...sessions].filter(([, s]) => s.scene === sc.name && is(String(s.character.name))).map(([userId]) => ({ userId }))
           .concat((await shownEnemies(sc.name)).filter((e) => is(String(e.name))).map((e) => ({ id: e.id })));
       for (const w of list) delete w[w.userId ? "id" : "userId"];
@@ -8691,7 +8774,7 @@ async function runAction(a, ctx) {
         const ang = (i / Math.max(1, a.count - 1)) * Math.PI * 2;
         const r = i === 0 ? 0 : 1 + Math.floor((i - 1) / 8) * 0.8;
         list.push({ type, x: Math.round((at.x + Math.cos(ang) * r) * 100) / 100, z: Math.round((at.z + Math.sin(ang) * r) * 100) / 100,
-          rot: 0, y, scene: sc.name, spawned: true, draw: true });
+          rot: 0, y, scene: sc.name, spawned: true, draw: true, groups: Groups.ids(groups, a.groups) });
       }
       // On the floor there, however high it is; the others beside the first.
       const [first] = a.y == null ? await freeSpots(sc, [list[0]]) : list;
@@ -8735,12 +8818,12 @@ async function runAction(a, ctx) {
     case "halt": {
       // An object with that name, else creatures.
       const that = a.that ? ctx.that : null;
-      const o = objectNamed(sc, that ? (that.kind === "object" ? that.name : "") : a.name);
+      const o = a.groups ? null : objectNamed(sc, that ? (that.kind === "object" ? that.name : "") : a.name);
       if (o && ["wander", "flee", "follow"].includes(a.op)) throw new Error("only creatures wander, flee and follow.");
       if (o) return a.op === "halt" ? haltObject(sc, o) : startMover(sc, a, o);
       await shownEnemies(sc.name); // (one that was placed just now)
-      const list = that ? [sc.beings.get(that.id)].filter(Boolean) : behave.find(sc, a.name);
-      if (!list.length) throw new Error(a.that ? "THAT is no creature or object here." : `nothing named "${a.name}" to move (name an object with the Object tool, or use an enemy's name).`);
+      const list = that ? [sc.beings.get(that.id)].filter(Boolean) : a.groups ? behave.members(sc, a) : behave.find(sc, a.name);
+      if (!list.length) throw new Error(a.groups ? `no creature here is ${a.name}.` : a.that ? "THAT is no creature or object here." : `nothing named "${a.name}" to move (name an object with the Object tool, or use an enemy's name).`);
       if (a.op === "halt") await behave.stop(sc, list);
       else if (a.op === "follow" && !a.whom && !who.name) throw new Error('nobody set this off: write whom, FOLLOW "Goblin" "Mike".');
       else behave.command(sc, list, a.op === "follow" ? { ...a, whom: a.whom || who.name } : a);
@@ -8882,7 +8965,7 @@ const behave = Behave({
     return null;
   },
   people: (sc) => [...sessions].filter(([key, s]) => s.scene === sc.name && !s.bodyElsewhere && downNow.get(key) !== "dead" && (s.at || s.position))
-    .map(([key, s]) => ({ key: playerKey(key), userId: key, name: s.character.name, y: 0, ...(s.at || s.position) })),
+    .map(([key, s]) => ({ key: playerKey(key), userId: key, name: s.character.name, groups: s.groups || [], y: 0, ...(s.at || s.position) })),
   leader: (sc, users, last, of) => leaderAmong(sc, users, last, "", of),
   bring: bringAlong,
   places: (sc) => sc.props.filter((o) => typeof o[9] === "string" && o[9]).map((o) => objectNamed(sc, o[9]))
@@ -8891,7 +8974,8 @@ const behave = Behave({
   write: writeTokens,
   writeSoon: (list) => list.forEach((o) => soon.set(o.id, o)),
   walk: walkEnemy,
-  lockedAt: (sc, from, path) => doorsOn(sc, from, path).find((o) => o.d.lock)?.i ?? -1,
+  groups: () => groups,
+  lockedAt: (sc, b, from, path) => doorsOn(sc, from, path).find((o) => o.d.lock || !behave.opens(b))?.i ?? -1,
   zone: (sc, b, x, z, y) => zoneUpdate(sc, enemyKey(b.id), x, z, y, { kind: "enemy", id: b.id, name: b.name }),
   near: distanceTrigger,
   noteSpot,
@@ -9042,6 +9126,13 @@ setInterval(() => {
 // Stops a creature where it is seen, before somebody takes it over.
 async function stayHere(tokenId) {
   for (const sc of states.values()) if (sc.beings.has(tokenId)) await behave.halt(sc, [sc.beings.get(tokenId)]);
+}
+
+// Creatures ({ id }) and characters ({ userId }) are in a group from now on, or no longer.
+async function putInGroup(who, group, on) {
+  const list = Array.isArray(who) ? who : [];
+  await foundry(Groups.put, { sceneId: syncSceneId, group, on, tokens: list.filter((w) => w?.id).map((w) => String(w.id)),
+    actors: list.map((w) => sessions.get(String(w?.userId))?.actorId).filter(Boolean) });
 }
 
 // Tells the GMs who look at the scene what its creatures do by themselves: only what changed since the last time.
@@ -9499,6 +9590,7 @@ async function broadcastPositions() {
       else for (const [gm, d] of dms) if (d.view === scene) send({ to: gm, ...msg });
     }
     tellWhere();
+    tellGroups();
     for (const gm of dms.keys()) { // one who looks at another scene now hears what is heard there
       const at = soundScene(gm);
       if (heardAt.has(gm) && heardAt.get(gm) !== at) send(mixMessage(gm));

@@ -748,6 +748,15 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - The tool strip is as wide as the wider mode needs, so Scene / Play doesn't move the windows; the side windows keep room for their scrollbar.
 - Check: `tools/check_flicker.sh` compares every picture after a click.
 
+### Groups for triggers, creatures that open no doors (owner ask, built 2026-12-26, awaiting the owner's test)
+
+- **Owner's words:** "create groups for triggers to apply black lists and white lists. For example, I would like to set the rats to run away from all entities not within the group "Rat.""; "enable or disable whether or not they go through doors".
+- `rules-bot/groups.js`: groups = flag `foundry3d.groups` of the bot's user (id -> name); who is in them = the same flag on a creature's token or a character's actor. Everything that asks whether somebody is meant goes through `means` (kind, groups, not).
+- By itself: `flee.from` "groups" with `groups` and `except`; `doors` 0 = opens none. Scripts: `player|enemy|anyone [NOT] IN "Rats" OR "Bats"`, `GROUP "Rats"` in place of a name, `SPAWN .. IN`. The settings of both are the GM's business: players never get groups.
+- **Doors:** `pathfind.gd doors` = false searches only what is open now (layer CLEAR); whoever asks for a way has to set it (`nd` in positions and in `route-get`) and call `ready(tree, true)`. The bot stops them at doors shut meanwhile (`behave.shut`).
+- Messages: GM `group-set {id?, name, who}`, `group-delete {id}`, `group-put {id, who, on}`; bot, only to GMs, `groups {scene, first, list, who}`.
+- Check: `node tools/check_creature_groups.js` (`ONLY=select|flee|script|doors`).
+
 ## 14. Roadmap
 
 Build order (set 2026-12-12; one step per build):

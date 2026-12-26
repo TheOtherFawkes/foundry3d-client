@@ -3,7 +3,9 @@
 //
 // A creature's own behaviour is JSON in its token's flag foundry3d.behave, made by clean():
 //   { move: "" | "stay" | "follow" | "wander" | "patrol", whom: "" = its owner, or a name, centre: [x, z, y], radius, points: [[x, z, y], ...], back: 0/1,
-//     speed, pause, through: 0/1, flee: { on: 0/1, from: "players" | "anyone" | a name, within, speed, seen: 0/1 } }
+//     speed, pause, through: 0/1, doors: 0/1 (0 = it opens none: a shut door is a wall to it),
+//     flee: { on: 0/1, from: "players" | "anyone" | "groups" | a name, within, speed, seen: 0/1,
+//       groups: [ids or names, groups.js], except: 0/1 (from "groups": only from those in them, or from all but those) } }
 // One that belongs to a player (Foundry's ownership) follows them unless it was told otherwise: "" is
 // "follow" for those, "stay" keeps it where it is.
 // Distances are straight lines from middle to middle, in squares (1 = the side of one), height included.
@@ -11,6 +13,8 @@
 // One tick five times a second looks at every creature that has something to do. Only the clients
 // know the walls, so the ways they need are asked in lists (client/roam.gd picks the places), and
 // all tokens are written to Foundry together: a crowd costs a message, not one per creature.
+
+const Groups = require("./groups.js");
 
 const ASK_AT_ONCE = 10;   // creatures per question to a client
 const CALM = 2000;        // ms without anyone near until one that fled goes on
@@ -67,8 +71,8 @@ function place(sc, leadKey, id) {
 const pace = (far) => Math.min(8, Math.max(1.2, far * 2));
 const wayLength = (from, path) => path.reduce((sum, q, i) => sum + Math.hypot(q[0] - (i ? path[i - 1] : from)[0], q[1] - (i ? path[i - 1] : from)[1]), 0);
 
-const DEFAULTS = { move: "", whom: "", centre: null, radius: 5, points: [], back: 0, speed: 1, pause: 3, through: 0,
-  flee: { on: 0, from: "players", within: 5, speed: 3.5, seen: 0 } };
+const DEFAULTS = { move: "", whom: "", centre: null, radius: 5, points: [], back: 0, speed: 1, pause: 3, through: 0, doors: 1,
+  flee: { on: 0, from: "players", within: 5, speed: 3.5, seen: 0, groups: [], except: 0 } };
 
 // What the GM's client sent (all of it, or changes on `was`), made safe. null = does nothing by itself.
 function clean(raw, was = null) {
@@ -88,12 +92,15 @@ function clean(raw, was = null) {
     speed: n(src.speed, old.speed, 0.01),
     pause: n(src.pause, old.pause, 0),
     through: bit(src.through, old.through),
+    doors: bit(src.doors, old.doors),
     flee: {
       on: bit(f.on, old.flee.on),
       from: typeof f.from === "string" && f.from.trim() ? f.from.trim() : old.flee.from,
       within: n(f.within, old.flee.within, 0.1),
       speed: n(f.speed, old.flee.speed, 0.01),
       seen: bit(f.seen, old.flee.seen),
+      groups: Array.isArray(f.groups) ? f.groups.filter((g) => typeof g === "string" && g) : old.flee.groups,
+      except: bit(f.except, old.flee.except),
     },
   };
 }
@@ -104,15 +111,16 @@ const parse = (text) => {
     return null;
   }
 };
+const opensNone = (text) => typeof text === "string" && text.includes('"doors":0');
 const does = (o) => !!o && (!["", "stay"].includes(o.move) || !!o.flee.on);
 
 // on = what this needs from bot.js:
 //   isLive(name), inFight(name), playedAt(b) (where whoever plays that creature has it, else null),
-//   people(sc) [{ key, userId, name, x, z, y }],
+//   people(sc) [{ key, userId, name, groups, x, z, y }], groups() (all there are, { id: name }),
 //   leader(sc, users, last, of) (where the player among these is whom it follows, { key, x, z, y }, or null;
 //   of = which character of theirs it belongs to, followers.js),
 //   bring(sc, b, at) (puts it beside there at once), askRoutes(sc, list), write(list) (returns ids that are gone),
-//   walk(sc, id, from, path, speed), lockedAt(sc, from, path) (index of the point behind a locked door, else -1),
+//   walk(sc, id, from, path, speed), lockedAt(sc, b, from, path) (index of the point behind the first door it can't go through, else -1),
 //   zone(sc, b, x, z), near(sc, trigger, who, that) (a distance trigger goes off), noteSpot(sc, e), tell(sc)
 module.exports = (on) => {
   // ---------- Who is where ----------
@@ -128,7 +136,7 @@ module.exports = (on) => {
         const at = where(b);
         Object.assign(e, { x: at.x, z: at.z, y: at.y });
       }
-      Object.assign(b, { name: e.name, friendly: e.dp === 1, dead: !!e.dead, body: !!e.body, owners: e.ow || [], of: e.of || "", stuck: e.mv === 0, pace: e.mv || 1, ownTurn: !!e.ot, at: { x: e.x, z: e.z, y: e.y || 0 }, rot: e.rot || 0 });
+      Object.assign(b, { name: e.name, friendly: e.dp === 1, dead: !!e.dead, body: !!e.body, groups: e.gr || [], owners: e.ow || [], of: e.of || "", stuck: e.mv === 0, pace: e.mv || 1, ownTurn: !!e.ot, at: { x: e.x, z: e.z, y: e.y || 0 }, rot: e.rot || 0 });
       if (b.text !== e.bh) {
         b.text = e.bh;
         b.own = parse(e.bh);
@@ -209,6 +217,8 @@ module.exports = (on) => {
 
   const all = (sc) => [...sc.beings.values()].filter((b) => !b.body);
   const find = (sc, name) => named(all(sc).filter((b) => !b.dead), name);
+  // The creatures of a group, or not of it (`sel`: groups.js means).
+  const members = (sc, sel) => all(sc).filter((b) => !b.dead && Groups.means(on.groups(), sel, { kind: "enemy", groups: b.groups }));
 
   // A script line for these creatures: move, patrol, wander or flee (triggers.js).
   function command(sc, list, a) {
@@ -217,7 +227,7 @@ module.exports = (on) => {
       b.held = false;
       b.job = null;
       if (a.op === "flee") {
-        b.flee = a.stop ? { on: 0 } : { on: 1, from: a.from, within: a.within, speed: a.speed, seen: a.seen ? 1 : 0 };
+        b.flee = a.stop ? { on: 0 } : { on: 1, from: a.from, within: a.within, speed: a.speed, seen: a.seen ? 1 : 0, ...(a.sel ? { sel: a.sel } : {}) };
         continue;
       }
       const at = where(b);
@@ -282,6 +292,29 @@ module.exports = (on) => {
     release(sc, list);
     return halt(sc, list.filter((b) => !b.own?.move || b.own.move === "stay"));
   }
+  // Whether it opens doors: all else it does goes on, by another way if it has to.
+  const opens = (b) => b.own?.doors !== 0;
+  function doors(sc, list) {
+    for (const b of list) {
+      b.again = true;
+      b.next = 0;
+    }
+    on.tell(sc);
+    return shut(sc);
+  }
+  // A door was shut: whoever can't open it and has it before them stops, and looks for another way.
+  function shut(sc) {
+    const list = [...sc.beings.values()].filter((b) => {
+      const r = !opens(b) && !on.playedAt(b) && rest(b);
+      return r && !(b.mine && mainOf(b)?.through) && on.lockedAt(sc, b, r.from, r.points) >= 0;
+    });
+    for (const b of list) {
+      b.again = true;
+      b.next = 0;
+    }
+    return halt(sc, list);
+  }
+
   // The GM put it somewhere else: the area it wanders in goes along. Returns what to keep of it.
   function moved(sc, id, at) {
     const b = sc.beings.get(id);
@@ -480,7 +513,10 @@ module.exports = (on) => {
     const at = where(b);
     const from = lower(flee.from);
     let list = people;
-    if (!["players", "player"].includes(from)) {
+    // (no group picked yet: from nobody)
+    const sel = flee.sel || (from === "groups" ? { groups: flee.groups, not: !!flee.except } : null);
+    if (sel) list = Groups.ids(on.groups(), sel.groups).length ? pick(movers(sc, people).filter((o) => o.id !== self.id), sel) : [];
+    else if (!["players", "player"].includes(from)) {
       const others = all(sc).filter((o) => o.id !== self.id && !o.dead).map((o) => ({ name: o.name, ...where(o) }));
       // (anyone: not its own kind, or a herd would run apart)
       list = from === "anyone" ? people.concat(others.filter((o) => base(o.name) !== base(self.name))) : named(people.concat(others), flee.from);
@@ -496,7 +532,7 @@ module.exports = (on) => {
     for (const a of asks) {
       const run = a.flee ? { flee: a.threats.map(pt), within: a.flee.within, seen: a.flee.seen } : null;
       if (mainOf(a.b)?.through || a.through) answers.set(a.b.id, straight(a));
-      else list.push({ id: a.b.id, ...(run || (a.follow ? { follow: a.follow, lead: a.lead, keep: a.b.keep } : a.wander ? { wander: a.wander, radius: a.radius, away: a.away.map(pt), within: a.within } : { to: a.to, crowd: a.crowd ? 1 : 0 })) });
+      else list.push({ id: a.b.id, ...(opens(a.b) ? {} : { nd: 1 }), ...(run || (a.follow ? { follow: a.follow, lead: a.lead, keep: a.b.keep } : a.wander ? { wander: a.wander, radius: a.radius, away: a.away.map(pt), within: a.within } : { to: a.to, crowd: a.crowd ? 1 : 0 })) });
     }
     if (list.length) for (const r of (await on.askRoutes(sc, list)) || []) answers.set(String(r.id), r);
     const now = Date.now();
@@ -523,7 +559,7 @@ module.exports = (on) => {
       }
       let path = r.points;
       if (!a.through) {
-        const cut = on.lockedAt(sc, r.start, path);
+        const cut = on.lockedAt(sc, b, r.start, path);
         if (cut >= 0) path = path.slice(0, cut);
       }
       b.cornered = !!a.flee && !path.length;
@@ -598,16 +634,17 @@ module.exports = (on) => {
 
   // ---------- Distances ----------
 
-  const pick = (list, who) => (who.name ? named(list, who.name) : who.kind === "player" ? list.filter((o) => o.kind === "player")
+  const pick = (list, who) => (who.groups ? list.filter((o) => Groups.means(on.groups(), who, o)) : who.name ? named(list, who.name) : who.kind === "player" ? list.filter((o) => o.kind === "player")
     : who.kind === "enemy" ? list.filter((o) => o.kind === "enemy") : list);
 
   // Everybody and everything a distance can be measured to: characters and creatures that aren't
   // dead, named objects, checkpoints.
   const movers = (sc, people) => people.map((p) => ({ ...p, kind: "player" }))
-    .concat(all(sc).filter((b) => !b.dead).map((b) => ({ key: "e:" + b.id, id: b.id, name: b.name, kind: "enemy", ...where(b) })));
-  const targets = (sc, list, name) => {
-    const out = named(list, name);
-    return out.length ? out : named(on.places(sc), name);
+    .concat(all(sc).filter((b) => !b.dead).map((b) => ({ key: "e:" + b.id, id: b.id, name: b.name, groups: b.groups, kind: "enemy", ...where(b) })));
+  const targets = (sc, list, of) => {
+    if (of.groups) return pick(list, of);
+    const out = named(list, of.name);
+    return out.length ? out : named(on.places(sc), of.name);
   };
 
   // WHEN ... WITHIN / BEYOND: looks who crossed the line since the last time. Whoever is seen
@@ -620,7 +657,7 @@ module.exports = (on) => {
       const { d, of } = t.program.near;
       const beyond = t.program.on === "beyond";
       const before = sc.near.get(t.id) || new Map(), now = new Map();
-      const to = targets(sc, everybody, of.name);
+      const to = targets(sc, everybody, of);
       const hits = [];
       for (const w of pick(everybody, t.program.who)) {
         const far = to.filter((o) => o.key !== w.key).map((o) => ({ o, d: dist(o, w) }));
@@ -651,7 +688,7 @@ module.exports = (on) => {
   function check(sc, c, who, that) {
     const everybody = movers(sc, on.people(sc));
     const from = c.who ? pick(everybody, c.who) : everybody.filter((o) => o.key === who);
-    const to = c.of.that ? everybody.concat(on.places(sc)).filter((o) => o.key === that?.key) : targets(sc, everybody, c.of.name);
+    const to = c.of.that ? everybody.concat(on.places(sc)).filter((o) => o.key === that?.key) : targets(sc, everybody, c.of);
     const far = from.map((w) => Math.min(...to.filter((o) => o.key !== w.key).map((o) => dist(o, w)))).filter(Number.isFinite);
     return far.length ? far.some((f) => (c.beyond ? f > c.d : f <= c.d)) : null;
   }
@@ -659,6 +696,6 @@ module.exports = (on) => {
   // For the GM's Selection window.
   const state = (b) => ({ ...(b.owners?.length ? { owned: 1 } : {}), id: b.id, own: b.own, doing: busy(b) || b.back ? b.doing || b.why || "" : "", script: !!b.script || !!b.flee });
 
-  return { learn, where, rest, walks, put, halt, command, stop, held, release, changed, moved, reset, pause, tick, forget, check, find, state, busy, taken, isFollowing };
+  return { learn, where, rest, walks, put, halt, command, stop, held, release, changed, moved, reset, pause, tick, forget, check, find, members, opens, doors, shut, state, busy, taken, isFollowing };
 };
-Object.assign(module.exports, { clean, does, named, follows, pace, wayLength, place });
+Object.assign(module.exports, { clean, opensNone, does, named, follows, pace, wayLength, place });

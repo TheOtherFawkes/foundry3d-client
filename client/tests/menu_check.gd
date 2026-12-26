@@ -170,6 +170,10 @@ func _play() -> void:
 	_msg({"type": "status-list", "first": true, "last": true, "list": [{"id": "stun", "name": "Stunned", "img": ""}]})
 	await _look("Play, Status effects...", {"Status effects": dm.status_window.get_child(0, false)})
 	dm.status_window.hide()
+	_msg({"type": "groups", "scene": "crypt", "first": true, "list": [["r", "Rats"]], "who": [["e:a", ["r"]]]})
+	dm.open_groups()
+	await _look("Play, Groups...", {"Groups": dm.groups_window.get_child(0, false)})
+	dm.groups_window.hide()
 	dm.open_turn_rules()
 	_msg({"type": "turn-rules", "scene": "crypt", "all": {}, "here": {}, "fight": null, "config": null, "usual": {
 		"counts": [{"id": "attacks", "name": "Attacks", "hint": ""}, {"id": "actions", "name": "Actions", "hint": ""}],
@@ -199,7 +203,7 @@ func _play() -> void:
 	await _look("Play, picked two creatures")
 	_msg(folk.call(""))
 	dm._set_selection(["a"])
-	for o in [["wanders and runs away", {"move": "wander", "centre": [0, 0, 0], "flee": {"on": 1}}, "wander"], ["patrols, stopped", {"move": "patrol", "points": [[0, 0, 0], [1, 0, 0]]}, "held"]]:
+	for o in [["wanders and runs away", {"move": "wander", "centre": [0, 0, 0], "flee": {"on": 1, "from": "groups", "except": 1, "groups": ["r"]}}, "wander"], ["patrols, stopped", {"move": "patrol", "points": [[0, 0, 0], [1, 0, 0]]}, "held"]]:
 		var own: Dictionary = dm.Behave.START.duplicate(true)
 		for k in o[1]:
 			if k == "flee":

@@ -6,12 +6,13 @@ extends VBoxContainer
 const Reach := preload("res://reach.gd")
 const Pathfind := preload("res://pathfind.gd")
 const MOVES := [["stay", "Stays"], ["follow", "Follows"], ["wander", "Wanders"], ["patrol", "Patrols a route"]]
-const START := {"move": "", "whom": "", "radius": 5.0, "points": [], "back": 0, "speed": 1.0, "pause": 3.0, "through": 0,
-	"flee": {"on": 0, "from": "players", "within": 5.0, "speed": 3.5, "seen": 0}}
+const START := {"move": "", "whom": "", "radius": 5.0, "points": [], "back": 0, "speed": 1.0, "pause": 3.0, "through": 0, "doors": 1,
+	"flee": {"on": 0, "from": "players", "within": 5.0, "speed": 3.5, "seen": 0, "groups": [], "except": 0}}
 const NOW := {"follow": "following", "alone": "waiting: whoever it follows isn't here", "cut off": "following, but there is no way to them", "wander": "wandering", "patrol": "on its route", "move": "walking where a script sent it", "flee": "running away",
 	"cornered": "it wants to run away, but can't get any farther", "back": "going back to its place", "ready": "at its place, watching for whoever it runs from",
 	"held": "stays here, as you moved or stopped it. Go on lets it carry on", "fight": "waits until the fight is over", "stuck": "can't walk: a status effect holds it",
 	"played": "waits while somebody plays it", "dead": "dead"}
+const GROUPS := [["Only these groups", "groups"], ["Everyone except these groups", "groups but"]]
 const ROUTE_COLOR := Color(0.45, 0.8, 1.0)
 const FLEE_COLOR := Color(1.0, 0.6, 0.2)
 
@@ -30,9 +31,11 @@ var draw_button: Button
 var route_label: Label
 var back_check: CheckBox
 var through_check: CheckBox
+var doors_check: CheckBox
 var flee_check: CheckBox
 var flee_box: VBoxContainer
 var from_pick: OptionButton
+var groups_menu: MenuButton   # which groups it runs from, or doesn't
 var seen_check: CheckBox
 var state: Label
 var stop_button: Button
@@ -79,13 +82,28 @@ func setup(dm_mode) -> void:
 	_spin("speed", "Speed", "squares a second", 0.25, 0.01, "How fast it walks. A player walks 4 squares a second.")
 	_spin("pause", "Pause", "seconds", 0.5, 0.0, "How long it stands at each place it gets to. Wandering: about that long, now shorter, now longer.")
 	through_check = _check(self, "through", "Goes through walls", "It goes straight through everything, like a ghost, instead of looking for a way.")
+	doors_check = _check(self, "doors", "Opens doors", "On: it goes through every door that isn't locked. Off: a shut door is a wall to it, whoever sends it; open doors and doorways it still goes through.")
 	flee_check = _check(self, "on", "Runs away", "It runs from whoever comes near, to a place it can get to away from them. When they are gone for two seconds it goes on with what it did, or back to its place.")
 	flee_box = VBoxContainer.new()
 	add_child(flee_box)
 	row = _row(flee_box, "", "From")
-	from_pick = _pick(row, "Whom it runs from. Anyone = players and all creatures but its own kind. Or only those with one name.")
-	from_pick.get_popup().about_to_popup.connect(func(): _fill_from(str(_own()["flee"]["from"])))
-	from_pick.item_selected.connect(func(i: int): _set_flee("from", from_pick.get_item_metadata(i)))
+	from_pick = _pick(row, "Whom it runs from. Anyone = players and all creatures but its own kind. Or only those with one name, only those in some groups, or everyone who isn't in them (groups: the button Groups... below).")
+	from_pick.get_popup().about_to_popup.connect(func(): _fill_from(_from()))
+	from_pick.item_selected.connect(func(i: int):
+		var from: String = from_pick.get_item_metadata(i)
+		if from.begins_with("groups"):
+			_change({"flee": {"from": "groups", "except": 1 if from == GROUPS[1][1] else 0}})
+		else:
+			_set_flee("from", from))
+	row = _row(flee_box, "groups", "Groups")
+	groups_menu = MenuButton.new()
+	groups_menu.flat = false
+	groups_menu.focus_mode = Control.FOCUS_NONE
+	groups_menu.tooltip_text = "Tick one or more. Nobody ticked: it runs from nobody.\nPut creatures and characters in groups with the button Groups... below."
+	groups_menu.get_popup().hide_on_checkable_item_selection = false
+	groups_menu.about_to_popup.connect(_fill_groups)
+	groups_menu.get_popup().index_pressed.connect(_on_group)
+	row.add_child(groups_menu)
 	_spin("flee_within", "Nearer than", "squares", 0.5, 0.1, "It runs as soon as they are this near, in a straight line (the orange ring).", flee_box)
 	_spin("flee_speed", "Speed", "squares a second", 0.25, 0.01, "How fast it runs. A player walks 4 squares a second.", flee_box)
 	seen_check = _check(flee_box, "seen", "Only from those it can see", "On: whoever is behind a wall or a shut door doesn't scare it.")
@@ -243,9 +261,45 @@ func _on_move(i: int) -> void:
 	_change({"move": move})
 
 
+# What the list "From" says of the first one picked.
+func _from() -> String:
+	var flee: Dictionary = _own()["flee"]
+	return GROUPS[1][1] if flee["from"] == "groups" and flee.get("except", 0) else str(flee["from"])
+
+
+# The groups it runs from (or doesn't) that still exist.
+func _its_groups() -> Array:
+	return (_own()["flee"].get("groups", []) as Array).filter(func(g): return dm.group_name(str(g)) != "")
+
+
+func _fill_groups() -> void:
+	var pop := groups_menu.get_popup()
+	pop.clear()
+	for g in dm.groups:
+		pop.add_check_item(str(g[1]))
+		pop.set_item_metadata(-1, str(g[0]))
+		pop.set_item_checked(-1, _its_groups().has(str(g[0])))
+	pop.add_item("New group..." if dm.groups.is_empty() else "Groups...")
+
+
+func _on_group(i: int) -> void:
+	var pop := groups_menu.get_popup()
+	var id = pop.get_item_metadata(i)
+	if id == null:
+		dm.open_groups()
+		return
+	var list := _its_groups()
+	if list.has(id):
+		list.erase(id)
+	else:
+		list.append(id)
+	pop.set_item_checked(i, list.has(id))
+	_set_flee("groups", list)
+
+
 # Creatures and characters it can run from: one name, or all with that name and a number.
 func _fill_from(want: String) -> void:
-	_fill_names(from_pick, [["Players", "players"], ["Anyone", "anyone"]], want)
+	_fill_names(from_pick, [["Players", "players"], ["Anyone", "anyone"]] + GROUPS, want)
 
 
 func _fill_names(pick: OptionButton, first: Array, want: String) -> void:
@@ -326,9 +380,10 @@ func refresh() -> void:
 	_show_number("flee_speed", float(flee["speed"]))
 	back_check.button_pressed = bool(own["back"])
 	through_check.button_pressed = bool(own["through"])
+	doors_check.button_pressed = bool(own.get("doors", 1))
 	flee_check.button_pressed = bool(flee["on"])
 	seen_check.button_pressed = bool(flee["seen"])
-	_fill_from(str(flee["from"]))
+	_fill_from(_from())
 	filling = false
 	_fill_names(whom_pick, [["Its owner", ""]], str(own.get("whom", "")))
 	rows["whom"].visible = move == "follow" and not drawing
@@ -338,7 +393,10 @@ func refresh() -> void:
 	rows["speed"].visible = move in ["wander", "patrol"] or drawing
 	rows["pause"].visible = rows["speed"].visible
 	through_check.visible = rows["speed"].visible or move == "follow"
+	doors_check.visible = not (through_check.visible and through_check.button_pressed)
 	flee_box.visible = bool(flee["on"])
+	rows["groups"].visible = flee["from"] == "groups"
+	groups_menu.text = ", ".join(PackedStringArray(_its_groups().map(func(g): return dm.group_name(str(g))))) if not _its_groups().is_empty() else "Choose..."
 	draw_button.text = "Finish route" if drawing else "Draw route..."
 	route_label.text = "%d points" % (clicks.size() + 1 if drawing else (own["points"] as Array).size())
 	var k: Dictionary = known.get(dm.selected_id, {})
@@ -458,7 +516,7 @@ func update_marks() -> void:
 	elif own["move"] == "patrol":
 		points = (own["points"] as Array).map(func(p): return Vector3(p[0], p[2], p[1]))
 	var closed: bool = not own["back"] and not drawing and points.size() > 2
-	var key := str(points, closed, own["through"], dm.loaded_scene)
+	var key := str(points, closed, own["through"], own.get("doors", 1), dm.loaded_scene)
 	if key != drawn:
 		drawn = key
 		_draw_route(points, closed, bool(own["through"]), key)
@@ -478,7 +536,8 @@ func _draw_route(points: Array, closed: bool, through: bool, key: String) -> voi
 	if points.size() < 2:
 		return
 	var pf := Pathfind.new(dm.view)
-	if not through and not await pf.ready(get_tree()):
+	pf.doors = bool(_own().get("doors", 1))
+	if not through and not await pf.ready(get_tree(), not pf.doors):
 		return
 	if key != drawn:
 		return
