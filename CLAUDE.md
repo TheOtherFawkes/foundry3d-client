@@ -1449,6 +1449,7 @@ Build order (set 2026-12-12; one step per build):
 - **Owner's words:** players "don't currently have a way to place torches in the world to help sight and navigation"; "The players should be able to place those items in the world, pick them up, move them, etc. using the same gizmo"; reach "should be somewhat generous".
 - What a player puts down is an entry of the same list as the GM's laid items (`bot.js lootOf`), with `k, doc, by, who, lit` (`rules-bot/placing.js` explains them). `doc` = the whole Foundry item: it is either on the character or in the scene, through `trade.js safely`, whatever stops halfway. Never send `doc` to clients.
 - Reach is a true distance from the body; the client only shows it, the bot decides. Not for the GM.
+- **Every player within reach may move, put out or take whatever lies there, the GM's items too** (owner, 2026-12-26: a rule that only its owner may "breaks a core tenant"). Never build in a restriction for players that the owner didn't ask for.
 - `client/placing.gd` is also the owner of a second `dm_gizmo.gd` (what the gizmo asks of dm_mode.gd is listed at its end). If the gizmo needs something new from `dm`, it has to be there too.
 - Light of a laid item: props key `shine` (`scene_view.gd _set_shine`, `gives_light`), from `lt` and `lit`; without `lit` an item shines as what it looks like.
 - While something is dragged everybody sees it (`loot-at`, about 5 a second, not stored); `view.held` = what is being dragged on this screen.
@@ -1456,6 +1457,17 @@ Build order (set 2026-12-12; one step per build):
 - Reach: `foundry3d.gameplay` {reach} in squares, usual one `REACH`; players' games learn it with every `loot`.
 - Library models face +Z, our own objects -Z (`resting.gd upright_on`).
 - Check: `xvfb-run -a -s "-screen 0 1920x1200x24" node tools/check_place.js`.
+
+### Throwing items (owner ask, built 2026-12-27, awaiting the owner's test)
+
+- **Owner's words:** "Success, right in the center. Fail, up to 1 space away. Crit fail, up to 2 spaces away."; "This should also enable using thrown items as improvised weapons"; "If another creature is inadvertently hit by an object, all the same rules will be applied to that new creature, regardless of intent."
+- `rules-bot/throwing.js` (its header explains all of it) and `client/throwing.gd`; the rolls are the module's `throwing` and `struck`. It lands through `placing.js drop`, so everything about laid items counts for it.
+- It hits only where it lands, not on its way there (not decided by the owner; `land` in throwing.gd is the place).
+- Only clients know the walls: `place-get` with `land` asks one where it comes down and who stands there.
+- How heavy: by name, flag `foundry3d.itemWeights` of the bot's user, else by its weight. Distances: `foundry3d.gameplay` {throwFar, throwStrong}. `throwStrong` is off at first.
+- The d4 for improvised weapons is not in the Foundry system; it is from Alchemy RPG's help page for Mörk Borg, in `data/throw.json`.
+- A question a game asks itself, without the bot: `roll_prompt.gd ask_here`.
+- Check: `xvfb-run -a -s "-screen 0 1920x1200x24" node tools/check_throw.js`.
 
 ### Logs that send themselves to the GM (owner ask, built 2026-12-26, awaiting the owner's test)
 

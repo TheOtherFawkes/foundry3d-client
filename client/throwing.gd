@@ -10,6 +10,7 @@ const SceneView := preload("res://scene_view.gd")
 const Reach := preload("res://reach.gd")
 const BODY := 0.5              # squares: whoever stands this near to where it lands is hit
 const OFF := 1.0               # how far off an ordinary miss comes down (rules-bot/throwing.js OFF)
+const OVER := 0.5              # squares: what is lower doesn't stop something that missed
 const GOOD := Color(1.0, 0.82, 0.25)
 const BAD := Color(1.0, 0.35, 0.25)
 
@@ -294,7 +295,7 @@ func land(q: Dictionary) -> Dictionary:
 	var off := Vector3(float(q["off"][0]), 0, float(q["off"][1]))
 	var missed := off.length() > 0.0
 	if missed:
-		p = _down(p + off.normalized() * _free(p, off))
+		p = _down(p + off.normalized() * _free(p, off) + Vector3(0, OVER, 0))
 	var hit := standing(p, by, meant if missed else "")
 	var kind: String = main.view.laid_model(str(q.get("look", "chest")))[0]
 	var o: Dictionary = main.placing.on_floor(kind, p, randf_range(-PI, PI))
@@ -311,10 +312,9 @@ func land(q: Dictionary) -> Dictionary:
 func _free(p: Vector3, off: Vector3) -> float:
 	var far := off.length()
 	var way := off / far
-	for h in [0.12, 0.6]:
-		var hit: Dictionary = main.view.surface_hit(p + Vector3(0, h, 0), way)
-		if not hit.is_empty():
-			far = minf(far, maxf(0.0, p.distance_to(hit["position"] - Vector3(0, h, 0)) - 0.15))
+	var hit: Dictionary = main.view.surface_hit(p + Vector3(0, OVER, 0), way)
+	if not hit.is_empty():
+		far = minf(far, maxf(0.0, p.distance_to(hit["position"] - Vector3(0, OVER, 0)) - 0.15))
 	while far > 0.0 and main.view.blocks_line(p, p + way * (far + 0.1)):  # (walls nobody sees)
 		far = maxf(0.0, far - 0.05)
 	return far

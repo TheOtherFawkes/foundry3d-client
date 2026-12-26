@@ -101,13 +101,19 @@ const rolled = [];
     return a;
   };
   const thing = (name, carryWeight, more) => ({ name, type: "misc", system: { quantity: 1, carryWeight, ...more } });
-  const karg = await person("Karg", "p1", 2, [thing("Torch", 1, { quantity: 9 }), thing("Rope", 1), thing("Anvil", 5), thing("Stone", 0, { quantity: 9 }), thing("Barrel", 2),
+  const karg = await person("Karg", "p1", 2, [thing("Torch", 1, { quantity: 9 }), thing("Rope", 1), thing("Anvil", 5), thing("Stone", 0, { quantity: 60 }), thing("Barrel", 2),
     { name: "Knife", type: "weapon", system: { quantity: 1, carryWeight: 1, damageDie: "d6", weaponType: "melee", equipped: false } }]);
   const vark = await person("Vark", "p2", 0, []);
   const goblin = await Actor.create({ name: "Goblin", type: "creature", system: { hp: { value: 99, max: 99 }, attack: "Knife d4", special: "" } });
   goblin.getRollData = () => goblin.system;
   const [foe] = await game.scenes.get("sync").createEmbeddedDocuments("Token", [{ name: "Goblin", actorId: goblin.id, width: 1, x: 5250, y: 4950, elevation: 0, disposition: -1, displayName: 20,
     flags: { foundry3d: { enemy: true, type: "actor:" + goblin.id, model: "skeleton-minion", scene: "hall", rot: 0 } } }]);
+  const F = require(path.join(root, "rules-bot/foundry.js"));
+  globalThis.fight = { order: [], at: 0 };
+  F.combatStart = async ({ tokenIds }) => { globalThis.fight.order = tokenIds.map((id) => ({ tokenId: id, name: game.scenes.get("sync").tokens.get(id).name })); return { combatId: "c", roll: "" }; };
+  F.combatState = async () => ({ round: 1, turn: globalThis.fight.at, current: globalThis.fight.order[globalThis.fight.at], order: globalThis.fight.order });
+  F.combatNext = async () => { globalThis.fight.at = (globalThis.fight.at + 1) % globalThis.fight.order.length; return { round: 1, newRound: false }; };
+  F.combatEnd = async () => {};
   const bot = startBot(`globalThis.foundry.applications = { handlebars: { renderTemplate: async (_f, d) => "<p>" + d.cardTitle + "</p>" }, ...globalThis.foundry.applications }; Object.assign(globalThis.foundry.utils, page.utils);
     window.__f3dRoll = (e) => onRoll(e); await page.evaluate(F.installRolls); await page.evaluate(F.installAreas, 1.5);
     await page.evaluate(Trade.install); await page.evaluate(Placing.install); await page.evaluate(Throwing.install);`, { utils, exposeFunction: async (n, f) => { globalThis[n] = f; } });
@@ -283,7 +289,7 @@ const rolled = [];
   await gm.shot("gm");
   await gm.ask({ do: "m.settings.open()" });
   await until(() => gm.see("m.settings._throw_far['light'].value == 18.0 and m.settings._throw_far['medium'].value == 9.0 and m.settings._throw_far['heavy'].value == 4.5 and not m.settings._throw_strong.button_pressed"), "Settings > Gameplay: 18, 9 and 4.5 m, Strength off", 5);
-  await gm.ask({ do: "m.settings._tabs.current_tab = m.settings._tabs.get_tab_count() - 1" });
+  await gm.ask({ do: "m.settings._tabs.current_tab = 4" });
   await wait(300);
   await gm.shot("settings");
   const far = async (name) => { await aim(name, to); const f = await mike.see("m.throwing.item['far']"); await click(mike, { button: "right" }); return f; };

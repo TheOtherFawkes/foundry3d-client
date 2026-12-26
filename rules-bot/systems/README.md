@@ -200,6 +200,22 @@ the attacker to each of them.
 Mörk Borg's are in `data/areas.json`: `byName`, and `damage`: `"once"` (one roll for all of them, made for
 the first who is hit) or `"each"`.
 
+### Throwing
+
+Any item can be thrown, if the module has these three (`rules-bot/throwing.js` does the rest: the line, where it comes down, who
+catches it). Without them there is no Throw button.
+
+- `throwable({actor, item})` -> `{size: "light"|"medium"|"heavy"|"none" ("" = it has no weight), load, strong}`. `load` = its weight
+  compared to a medium item, `strong` = how far this character throws compared to an average one; both count only when the GM
+  lets Strength and weight decide. `actor` may be missing.
+- `throwing({attacker, target, itemId, light, on})` starts a flow that rolls how well it was aimed and ends with
+  `thrown: {ok, crit, fumble, hit, w}`. `target` = only somebody it is to hurt, `on` = whose name to write. `w` = it as a weapon, any
+  plain data with `die` ("" = it does no damage).
+- `struck({attacker, target, w, hit, crit, light})` starts the flow for whoever stands where it came down, from after the roll to
+  hit on. `hit` and `crit` are only there if it was aimed at them. The item is no longer the attacker's.
+
+Mörk Borg: `data/throw.json` (Presence against DR 12, improvised weapons d4, the weights, words).
+
 ### The player's screen
 
 The screen is made of pieces that the game itself has, the same for every system; each player can

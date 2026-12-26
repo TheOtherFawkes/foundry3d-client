@@ -5645,6 +5645,9 @@ func _update_reach(delta: float) -> void:
 		hud.set_target(area.text, area.good)
 		reach_left = 0.0
 		return
+	if throwing.busy():
+		hud.set_target("")  # (its own line says how far)
+		return
 	var at: Vector2 = get_viewport().get_visible_rect().size / 2.0 \
 			if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else get_viewport().get_mouse_position()
 	var key := _char_at(at)
