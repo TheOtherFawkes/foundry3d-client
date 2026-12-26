@@ -30,6 +30,7 @@ const SAVE_PATH := "user://ui/layout.json"
 const InputActions := preload("res://input_actions.gd")
 const Edges := preload("res://window_edges.gd")
 const GameWindow := preload("res://game_window.gd")
+const Settle := preload("res://settle.gd")
 const GRIP_COLOR := Color(0.8, 0.8, 0.85)
 const PANEL_COLOR := Color(0.13, 0.13, 0.15)
 const DOCK_COLOR := Color(0.07, 0.07, 0.08)
@@ -76,6 +77,7 @@ const OLD_PANELS := {"dm.main": "", "dm.structure": "dm.tool", "dm.paint": "dm.t
 		"dm.scene_mix": "dm.music", "dm.music_ambience": "dm.music"}
 const OLD_DEFAULTS := {"dm.scene": ["", "dm.main", "dm.structure", "dm.paint"], "dm.play": ["", "dm.main", "dm.enemies", "dm.content"]}
 var mode := ""                 # "scene" or "play", set by the DM layer
+var bars := Callable()          # sizes the DM's bars, which say what the margins are (dm_mode.gd)
 var margins := {"left": 0.0, "top": 0.0, "bottom": 0.0}  # what the DM's strip and bars cover (dm_frame.gd)
 var slots := {}                # "dm.scene" / "dm.play" -> [id, id, id, id] ("" = nothing)
 var floats := {}               # the same keys -> [{id, x, y, w?, h?}]: panels that float (w, h: sized by hand)
@@ -104,6 +106,8 @@ func _ready() -> void:
 	for side in SIDES:
 		_make_dock(side)
 	_make_slots()
+	Settle.add(_lay_out)
+	add_child(Settle.new())
 	for side in SIDES:
 		var z := ColorRect.new()
 		z.color = Color(0.9, 0.75, 0.2, 0.25)
@@ -414,7 +418,11 @@ func _cap(c: Control, side: String, contents: Array, vp: Vector2, from := 0.0, l
 			c.offset_bottom = -from
 
 
-func _process(_delta: float) -> void:
+# Sizes and places everything (settle.gd: every frame, as often as it takes). Returns what it came to.
+func _lay_out() -> Array:
+	if bars.is_valid():
+		bars.call()
+	var out: Array = []
 	# Docked panels follow their owner's screen; docks show only with something
 	# in them; side docks fit between top and bottom.
 	for id in panels:
@@ -429,11 +437,11 @@ func _process(_delta: float) -> void:
 		docks[side].visible = any and dock_on[side]
 	var vp := get_viewport().get_visible_rect().size
 	var dm_shown := _slots_on() and panels.keys().any(func(id): return _slotted(id) and _shown(panels[id]["parent"]))
-	var bars: Dictionary = margins if dm_shown else {"left": 0.0, "top": 0.0, "bottom": 0.0}
+	var used_by: Dictionary = margins if dm_shown else {"left": 0.0, "top": 0.0, "bottom": 0.0}
 	for side in SIDES:
-		_cap(docks[side], side, [dock_box[side]], vp, bars.get(side, 0.0))
-	var top: float = bars["top"] + (docks["top"].size.y if docks["top"].visible else 0.0)
-	var bottom: float = bars["bottom"] + (docks["bottom"].size.y if docks["bottom"].visible else 0.0)
+		_cap(docks[side], side, [dock_box[side]], vp, used_by.get(side, 0.0))
+	var top: float = used_by["top"] + (docks["top"].size.y if docks["top"].visible else 0.0)
+	var bottom: float = used_by["bottom"] + (docks["bottom"].size.y if docks["bottom"].visible else 0.0)
 	for side in ["left", "right"]:
 		docks[side].offset_top = top
 		docks[side].offset_bottom = -bottom
@@ -442,17 +450,18 @@ func _process(_delta: float) -> void:
 		var used: Array = two.filter(func(f): return f["frame"].visible)
 		slot_cols[side].visible = dm_shown and not used.is_empty()
 		if slot_cols[side].visible:
-			_cap(slot_cols[side], side, used.map(func(f): return f["holder"]), vp, bars["left"] if side == "left" else 0.0, WINDOW_WIDTH,
+			_cap(slot_cols[side], side, used.map(func(f): return f["holder"]), vp, used_by["left"] if side == "left" else 0.0, WINDOW_WIDTH,
 				(slot_ids.slice(0, 2) if side == "left" else slot_ids.slice(2, 4)).map(func(id): return _share(id, vp)).max())
 			if widths.has(side):  # as wide as the DM made it, as far as there is room beside the other one
 				var other: Control = slot_cols["right" if side == "left" else "left"]
-				var w := minf(widths[side], maxf(vp.x - bars["left"] - (other.size.x if other.visible else 0.0), Edges.LEAST.x))
+				var w := minf(widths[side], maxf(vp.x - used_by["left"] - (other.size.x if other.visible else 0.0), Edges.LEAST.x))
 				if side == "left":
 					slot_cols[side].offset_right = slot_cols[side].offset_left + w
 				else:
 					slot_cols[side].offset_left = -w
 			slot_cols[side].offset_top = top
 			slot_cols[side].offset_bottom = -bottom
+			out.append(slot_cols[side].get_global_rect())
 	for id in float_frames:
 		var f: Dictionary = float_frames[id]
 		f["frame"].visible = dm_shown
@@ -462,11 +471,13 @@ func _process(_delta: float) -> void:
 		if WIDE.has(id):
 			room.y -= least.y  # with its title still between the bars where _float_new puts it
 		var mine: Dictionary = f["entry"]
-		var full := Vector2(vp.x - bars["left"], vp.y - top - bottom)
+		var full := Vector2(vp.x - used_by["left"], vp.y - top - bottom)
 		var to := Vector2(float(mine.get("w", maxf(minf(maxf(need.x, WINDOW_WIDTH), room.x), least.x))), float(mine.get("h", least.y + minf(need.y, room.y)))).min(full).max(least)
 		f["frame"].size = to
 		# Anywhere, but its title stays where it can be grabbed and it never covers the bars on the left and top.
-		f["frame"].position = Vector2(clampf(mine["x"], bars["left"], maxf(vp.x - 100.0, bars["left"])), clampf(mine["y"], top, maxf(vp.y - bottom - 40.0, top)))
+		f["frame"].position = Vector2(clampf(mine["x"], used_by["left"], maxf(vp.x - 100.0, used_by["left"])), clampf(mine["y"], top, maxf(vp.y - bottom - 40.0, top)))
+		out.append([to, f["frame"].get_global_rect()])
+	return out
 
 
 # Ctrl+Enter in a box of several lines (a TextEdit) presses that panel's main
@@ -977,6 +988,7 @@ func _make_frame(parent: Node) -> Dictionary:
 	head.add_child(title)
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO  # wider than 25% of the screen: scrolls (_cap)
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_RESERVE  # its bar's room is always kept: nothing moves sideways when it comes and goes
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	frame.add_child(scroll)
 	var holder := VBoxContainer.new()

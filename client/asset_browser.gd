@@ -685,6 +685,7 @@ func _drop(at: Vector2, data: Variant) -> void:
 
 func _fill_chips() -> void:
 	for c in _chips.get_children():
+		_chips.remove_child(c)
 		c.queue_free()
 	var l := Label.new()
 	l.text = "Pick items to tag them" if _picked.is_empty() else ("%s:" % _items[_picked[0]]["name"] if _picked.size() == 1 else "%d picked:" % _picked.size())

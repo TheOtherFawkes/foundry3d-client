@@ -236,6 +236,9 @@ var enemy_ranges := {}         # enemy id -> how far its own attack reaches (rea
 var reach_ring: MeshInstance3D # how far the ability that is being aimed reaches
 var reach_label: Label         # at the mouse while aiming: distance and whether it reaches
 var ability_box: HFlowContainer  # what the selected character can do, one button each
+var ability_cache := {}        # whoever was asked about (str(_actor())) -> their abilities, as last heard
+var ability_shown: Array = []  # what ability_box has buttons for
+const ANSWER_WAIT := 1.5       # s the last one's things stay in Selection while the rules bot is asked about the next
 var ability_use: Button        # uses the ability on the targets picked with Shift, or on nobody
 var sheet_cache := {}          # enemy id -> stats from the rules bot
 var keys_label: Label
@@ -548,6 +551,9 @@ func _ready() -> void:
 	_tool_panels()
 	_show_tool_parts()
 	ui.visible = false
+	panels.bars = func():
+		if active:
+			frame.fit(top_bar)
 	InputActions.on_changed(_refresh_keys)
 	_watch_panels()
 
@@ -800,7 +806,10 @@ func on_message(msg: Dictionary) -> void:
 		"enemy-sheet":
 			var sh = msg.get("sheet")
 			if sh is Dictionary:
-				sheet_cache[str(sh.get("id", ""))] = sh
+				var whose := str(sh.get("id", ""))
+				sheet_cache[whose] = sh
+				if enemies.has(whose):
+					sheet_cache["kind " + str(enemies[whose].get("kind", ""))] = sh
 				_show_sheet()
 		"enemy-ranges":
 			for e in msg.get("list", []):
@@ -810,8 +819,9 @@ func on_message(msg: Dictionary) -> void:
 			_show_owners(msg)
 		"abilities":
 			var who := {"userId": str(msg["userId"])} if str(msg.get("userId", "")) != "" else {"id": str(msg.get("id", ""))}
+			ability_cache[str(who)] = msg["list"] if msg.get("list") is Array else []
 			if who == _actor():
-				_show_abilities(msg.get("list", []))
+				_show_abilities(ability_cache[str(who)])
 		"hp-changed":
 			for c in msg.get("list", []):
 				roll_log.note("%s: %+d HP" % [_side_name(c), int(c.get("amount", 0))], str(msg.get("attackId", "")))
@@ -1292,6 +1302,7 @@ func _show_selection_parts() -> void:
 	creature_play.visible = not edit_mode
 	many_box.visible = ids.size() > 1
 	sel_label.visible = ids.size() > 1
+	sheet_label.visible = not ids.is_empty()
 	if ids.size() > 1 and enemies.has(selected_id):
 		var en: Dictionary = enemies[selected_id]
 		sel_label.text = "Stats and abilities of %s, %d/%d HP%s:" % [en["name"], int(en["hp"]), int(en["max_hp"]), " (dead)" if en["dead"] else ""]
@@ -4307,7 +4318,6 @@ func _unhandled_input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	if not active:
 		return
-	frame.fit(top_bar)
 	_inspect_refresh()
 	if show_pending != "":
 		show_wait -= delta
@@ -5127,16 +5137,33 @@ func _ask_abilities() -> void:
 	if edit_sheet != null:
 		edit_sheet.follow(_picked_characters())
 	_stop_aiming()
-	_show_abilities([])
 	var who := _actor()
-	if not who.is_empty() and rule_names.has("abilities"):
-		_send_here({"type": "abilities-get"}.merged(who))
+	if who.is_empty() and selection.is_empty() and picked_players.is_empty():
+		return  # nobody is picked, so none of it shows
+	if who.is_empty() or not rule_names.has("abilities"):
+		_show_abilities([])
+		return
+	_send_here({"type": "abilities-get"}.merged(who))
+	if ability_cache.has(str(who)):
+		_show_abilities(ability_cache[str(who)])  # as they were last time, until the answer is here
+		return
+	# Until then the last one's stay, but can't be used: taking them away and
+	# putting the new ones there a moment later makes the whole window jump.
+	ability_box.mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_DISABLED
+	get_tree().create_timer(ANSWER_WAIT).timeout.connect(func():
+		if _actor() == who and not ability_cache.has(str(who)):
+			_show_abilities([]))
 
 
 func _show_abilities(list: Array) -> void:
 	if ability_box == null:
 		return
+	ability_box.mouse_behavior_recursive = Control.MOUSE_BEHAVIOR_INHERITED
+	if list == ability_shown:
+		return
+	ability_shown = list.duplicate(true)
 	for c in ability_box.get_children():
+		ability_box.remove_child(c)
 		c.queue_free()
 	for a in list:
 		if not a is Dictionary:
@@ -8101,10 +8128,19 @@ func _show_prop_preview(pl: Dictionary) -> void:
 func _show_sheet() -> void:
 	if sheet_label == null:
 		return
-	var sh = sheet_cache.get(selected_id)
-	if selected_id == "" or not sh is Dictionary:
-		sheet_label.text = "" if selected_id == "" else "Loading stats ..."
+	var id := selected_id
+	var sh = sheet_cache.get(id)
+	if id != "" and not sh is Dictionary:
+		get_tree().create_timer(ANSWER_WAIT).timeout.connect(func():
+			if selected_id == id and not sheet_cache.has(id):
+				sheet_label.text = "Loading stats ..."
+				sheet_label.self_modulate.a = 1.0)
+		sh = sheet_cache.get("kind " + str(enemies[id].get("kind", ""))) if enemies.has(id) else null  # what the last one of its kind had
+	if not sh is Dictionary:
+		# The lines go on taking their room, unseen: the window doesn't jump twice.
+		sheet_label.self_modulate.a = 0.0
 		return
+	sheet_label.self_modulate.a = 1.0
 	var lines: Array = sh["lines"].duplicate() if sh.get("lines") is Array else []
 	lines.append("Right click: move." + ("  Right click a player: attack." if can_defend else ""))
 	sheet_label.text = "\n".join(PackedStringArray(lines))

@@ -180,6 +180,7 @@ func _fill() -> void:
 		_cells.clear()
 		_thumbs.clear()
 		for c in _rows.get_children():
+			_rows.remove_child(c)
 			c.queue_free()
 		for h in HEADS if not ids.is_empty() else []:
 			_label(_rows, h)

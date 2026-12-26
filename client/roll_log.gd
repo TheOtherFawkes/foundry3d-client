@@ -416,6 +416,7 @@ class View extends ScrollContainer:
 		var old = by_id.get(id)
 		if old != null:
 			by_id.erase(id)
+			rows.remove_child(old)
 			old.queue_free()
 			if picked == id:
 				_pick("")

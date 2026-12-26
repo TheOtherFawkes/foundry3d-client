@@ -9,6 +9,7 @@ extends Node
 # doesn't fit scrolls, under the title, which stays. What was sized by hand stays so, whatever
 # its contents do.
 
+const Settle := preload("res://settle.gd")
 const Edges := preload("res://window_edges.gd")
 const SAVE_PATH := "user://ui/windows.json"
 const REACH := 80.0            # px of a window that stay on the screen, to grab it by
@@ -92,6 +93,7 @@ func _set_up(title: Control) -> void:
 		fit())
 	panel.visibility_changed.connect(fit)
 	_open.append(weakref(self))
+	Settle.add(_fit_now)
 
 
 func _on_title(e: InputEvent) -> void:
@@ -108,16 +110,17 @@ func _on_title(e: InputEvent) -> void:
 		fit()
 
 
-func _process(_delta: float) -> void:
-	fit()
-
-
 # Another window in the same panel from now on (the GM's editor in the character sheet).
 func use(window_id: String, usual: Vector2, place := Callable()) -> void:
 	id = window_id
 	least = usual
 	usual_place = place
 	fit()
+
+
+func _fit_now() -> Rect2:
+	fit()
+	return panel.get_global_rect() if is_instance_valid(panel) else Rect2()
 
 
 func fit() -> void:
@@ -190,11 +193,21 @@ static func popup_kept(w: Window, window_id: String, usual: Vector2i) -> void:
 	else:
 		var size := usual.min(room - Vector2i(20, 50))
 		rect = Rect2i((room.x - size.x) / 2, maxi((room.y - size.y) / 2, 38), size.x, size.y)
+	# (Wrapped texts ask for far too much height until they are laid out, and the window would grow
+	# with them: it only follows its contents again once they have their places, still before it is drawn.)
+	if not w.has_meta("wraps"):
+		w.set_meta("wraps", w.wrap_controls)
+	w.wrap_controls = false
 	w.popup(rect)
-	# (Wrapped texts ask for far too much height until they are laid out, and the window grows with them.)
-	await w.get_tree().process_frame
-	await w.get_tree().process_frame
-	if not is_instance_valid(w) or not w.visible:
+	Settle.after(_opened.bind(w, window_id, rect))
+
+
+static func _opened(w, window_id: String, rect: Rect2i) -> void:
+	if not is_instance_valid(w) or not w.has_meta("wraps"):
+		return
+	w.wrap_controls = w.get_meta("wraps")
+	w.remove_meta("wraps")
+	if not w.visible:
 		return
 	w.size = rect.size
 	w.position = rect.position

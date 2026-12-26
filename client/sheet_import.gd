@@ -186,6 +186,7 @@ func _guessed(key: String) -> bool:
 
 func _build_form() -> void:
 	for c in form.get_children():
+		form.remove_child(c)
 		c.queue_free()
 	fields.clear()
 	apply_button.disabled = false

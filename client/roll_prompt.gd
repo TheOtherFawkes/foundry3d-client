@@ -53,6 +53,7 @@ func _ready() -> void:
 	roll_log.removed.connect(func(id: String):
 		for c in feed_box.get_children():
 			if c.get_meta("id") == id:
+				feed_box.remove_child(c)
 				c.queue_free())
 	roll_log.changed.connect(func(e: Dictionary):  # (such as a creature's name that is shown now)
 		for c in feed_box.get_children():
@@ -112,6 +113,7 @@ func _label(parent: Node, size: int, color: Color) -> Label:
 func reset(scene_only := false) -> void:
 	waiting = []
 	for c in feed_box.get_children():
+		feed_box.remove_child(c)
 		c.queue_free()
 	if not scene_only:
 		making = []

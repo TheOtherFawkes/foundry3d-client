@@ -32,6 +32,7 @@ var shown := ""
 func setup(m, sender: Callable, for_gm: bool) -> void:
 	main = m
 	send = sender
+	process_priority = 1  # after whoever says whom it is about
 	gm = for_gm
 	filling = true  # (the fields get their first values)
 	is_one = _tick(self, "Vehicle or mount", "It can be pulled or ridden, and %s opens what it carries. Works for any creature, whatever it looks like." % InputActions.key_text("cargo"),

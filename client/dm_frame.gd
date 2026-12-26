@@ -261,6 +261,26 @@ func fit(top: Control) -> void:
 			need += c.get_combined_minimum_size().x + 5.0
 	var wide: float = dm.get_viewport().get_visible_rect().size.x
 	view_row.custom_minimum_size.x = ceilf(clampf(need, 0.0, maxf(wide - MESSAGE_W, 100.0)))
+	# As wide in both modes, or all windows on the left would jump when the mode changes.
+	var edge := strip.get_theme_stylebox("panel").get_minimum_size()
+	var room: float = dm.get_viewport().get_visible_rect().size.y - top.size.y - line.size.y - edge.y
+	strip.custom_minimum_size.x = groups.values().map(func(f): return _columns(f, room)).max() + edge.x
 	strip.offset_top = top.size.y
 	strip.offset_bottom = -line.size.y
 	dm.panels.margins = {"left": strip.size.x, "top": top.size.y, "bottom": line.size.y}
+
+
+# How wide a VFlowContainer is when it has this much height.
+func _columns(flow: VFlowContainer, height: float) -> float:
+	var all := 0.0
+	var wide := 0.0
+	var y := 0.0
+	for c: Control in flow.get_children():
+		var s := c.get_combined_minimum_size()
+		if y > 0.0 and y + s.y > height:
+			all += wide + flow.get_theme_constant("h_separation")
+			wide = 0.0
+			y = 0.0
+		wide = maxf(wide, s.x)
+		y += s.y + flow.get_theme_constant("v_separation")
+	return all + wide

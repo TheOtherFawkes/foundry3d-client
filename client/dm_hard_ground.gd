@@ -206,6 +206,7 @@ func _refresh_play() -> void:
 		return
 	shown = now
 	for c in play_list.get_children():
+		play_list.remove_child(c)
 		c.queue_free()
 	for t in areas():
 		var b := CheckBox.new()

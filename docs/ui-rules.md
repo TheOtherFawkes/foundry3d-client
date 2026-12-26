@@ -121,6 +121,9 @@ name field.
 - A new window gets this from `client/game_window.gd` (`keep` for our own panels,
   `popup_kept` for Godot's windows, `keep_popup` for a list under a button); the GM's
   windows get it from `ui_panels.gd`. Never give a window a fixed size or place of its own.
+- Nothing may flicker: whoever sizes or places windows does it through `client/settle.gd`, never
+  in `_process`; a list is emptied with `remove_child` before `queue_free`; what waits for the
+  rules bot leaves the old contents until the answer is there.
 - **Contents use the room:** lists, text fields, sliders and pictures get wider with the
   window (`SIZE_EXPAND_FILL`), and at least one list or text box gets higher. A fixed
   `custom_minimum_size` is only for the usual size: hand it to `keep`, so that it gives way.

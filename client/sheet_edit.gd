@@ -479,6 +479,7 @@ func _fill_found() -> void:
 	if not is_instance_valid(_found_box):
 		return
 	for c in _found_box.get_children():
+		_found_box.remove_child(c)
 		c.queue_free()
 	for e in _found.slice(0, _shown):
 		var b := _button(_found_box, "%s   (%s, %s)" % [str(e["name"]), str(e["type"]), str(e.get("where", ""))], func():

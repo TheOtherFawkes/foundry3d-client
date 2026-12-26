@@ -10,6 +10,7 @@ extends Control
 # have slots and vertical. What the player changed is saved per game system in
 # user://hud/<system id>.json and wins over the module's layout, which wins over LAYOUT.
 
+const Settle := preload("res://settle.gd")
 const HudSkin := preload("res://hud_skin.gd")
 const Hotbar := preload("res://hotbar.gd")
 const StatusIcons := preload("res://status_icons.gd")
@@ -85,6 +86,7 @@ func _init() -> void:
 
 
 func _ready() -> void:
+	Settle.add(_lay_out)
 	add_child(hotbar)
 	health = Health.new()
 	_piece("health", health, false)
@@ -259,6 +261,13 @@ func _process(_delta: float) -> void:
 		r.texture = StatusIcons.texture(_bare[r])
 		if r.texture != null:
 			_bare.erase(r)
+
+
+# Sizes and places the pieces (settle.gd). Returns what it came to.
+func _lay_out() -> Array:
+	var out: Array = []
+	if not is_visible_in_tree():
+		return out
 	for id in pieces:
 		var p: Dictionary = pieces[id]
 		var node: Control = p["node"]
@@ -275,6 +284,8 @@ func _process(_delta: float) -> void:
 		var k := scale_of(id) * unit()
 		node.scale = Vector2(k, k)
 		node.position = _make_way(id, Rect2(_spot(d, want * k), want * k))
+		out.append([node.position, want])
+	return out
 
 
 func _file() -> String:

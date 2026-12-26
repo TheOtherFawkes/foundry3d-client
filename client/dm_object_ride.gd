@@ -13,6 +13,7 @@ var wanted: Array = []         # creatures to pick as soon as they are here
 
 func setup(d) -> void:
 	dm = d
+	process_priority = 1  # after dm_mode.gd has decided whom Selection is about
 	tick = CheckBox.new()
 	tick.text = "Vehicle or mount"
 	tick.focus_mode = Control.FOCUS_NONE

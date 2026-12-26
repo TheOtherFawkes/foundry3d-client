@@ -730,6 +730,15 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - Messages: `item-read {itemId}` -> `item-text {itemId, list, first, last}`; `story-get` -> `story {of, who, notes, rich, fixed, list, first, last}`; `story-set {of, field, n, text, base, flat}` -> `story-saved {of, field, n, clash?, error?}`.
 - Check: `node tools/check_character.js` (`SHOTS=<folder>` under `xvfb-run`).
 
+### Windows settle before they are drawn (owner report, built 2026-12-26, awaiting the owner's test)
+
+- **Owner's words:** "The windows stutter and glitch every single time anything is clicked." The cause: windows took their size in `_process` from the picture before, so one or two wrong pictures were drawn after a click; lists were emptied with `queue_free` alone, which leaves the old rows in for one more picture; and Selection was emptied and filled again when the bot answered.
+- `client/settle.gd`: whoever sizes or places windows gives that to `Settle.add()` instead of `_process`. It runs after everything else of the frame, and again until nothing changes. `Settle.after()` = once, for a window that has just been opened (`game_window.gd popup_kept`).
+- Emptying a box: `remove_child` before `queue_free`.
+- What waits for the bot keeps showing what was there before (or room for it) until the answer; "Loading ..." only after a second or so (`dm_mode.gd ability_cache`, `_show_sheet`, `dm_content.gd _had`).
+- The tool strip is as wide as the wider mode needs, so Scene / Play doesn't move the windows; the side windows keep room for their scrollbar.
+- Check: `tools/check_flicker.sh` compares every picture after a click.
+
 ## 14. Roadmap
 
 Build order (set 2026-12-12; one step per build):

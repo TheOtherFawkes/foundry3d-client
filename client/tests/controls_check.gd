@@ -8,15 +8,19 @@ extends "res://tests/menu_check.gd"
 
 class Link extends "res://foundry_link.gd":
 	var sent: Array = []
+	var answer := Callable()   # (flicker_check.gd: what the rules bot says to it)
 
 	func send_module(data: Dictionary) -> void:
 		sent.append(data)
+		if answer.is_valid():
+			answer.call(data)
 
 const InputActions := preload("res://input_actions.gd")
 const SKIP := ["Quit", "Quit game", "Leave game...", "Reload scene"]  # (the last one waits for the rules bot: tools/check_reload.js)
 # Values that change by themselves or say nothing.
 const NOISE := ["quiet", "status_time", "undo_last", "undo_check", "frame_took", "now_state", "undo_pending_label", "undo_floors", "undo_grounds", "changed_controls", "_t_dark"]
 const NOISY := ["marker", "picker", "assets", "link", "gizmo", "splash"]  # scripts
+var PARTS := ["_scene_tools", "_scene_selections", "_play", "_windows", "_dialogs", "_player"]
 const HERE := [Vector2(900, 480), Vector2(1010, 560)]
 
 var out: FileAccess
@@ -28,6 +32,7 @@ var gestures := {}             # state -> what the tool makes there with its set
 var nothing := 0
 var actions := 0
 var state_now := ""
+var bad := 0
 
 
 func _ready() -> void:
@@ -68,11 +73,16 @@ func _ready() -> void:
 	dm.zoom = 12.0
 	dm._update_camera()
 	home = dm._snapshot()
-	for part in ["_scene_tools", "_scene_selections", "_play", "_windows", "_dialogs", "_player"]:
+	for part in PARTS:
 		if only == "" or only == part:
 			await call(part)
+	_done()
 	print("CONTROLS CHECK: %d controls, %d actions, %d that changed nothing" % [used.size(), actions, nothing])
-	get_tree().quit()
+	get_tree().quit(bad)
+
+
+func _done() -> void:
+	pass
 
 
 func _start() -> void:

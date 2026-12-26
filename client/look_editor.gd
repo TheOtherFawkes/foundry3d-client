@@ -596,6 +596,7 @@ func _build_rows() -> void:
 		return
 	_rows_for = base_id
 	for c in slot_box.get_children() + extras_box.get_children() + preset_grid.get_children():
+		c.get_parent().remove_child(c)
 		c.queue_free()
 	part_lists.clear()
 	color_buttons.clear()

@@ -10,6 +10,7 @@ var own: CheckBox
 
 func setup(d) -> void:
 	dm = d
+	process_priority = 1  # after dm_mode.gd has decided whom Selection is about
 	box = Box.new()
 	add_child(box)
 	box.setup(null, dm._send_here, true)

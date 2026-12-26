@@ -26,6 +26,8 @@ var item_types: Array = []
 var loot: Array = []           # set by main: items lying in the shown scene [{id, name, x, z, y, ...}]
 
 var _found: Array = []         # the rules bot's last answer, as results
+var _asked := 0                # counts questions to Foundry and answers
+var _had := {}                 # kind -> that answer, for when the other tool is used again
 var _packs := {}               # compendium id -> its name, for the list that is coming in
 var _unread: Array = []        # compendiums that Foundry could not read
 var _more := ""                # what to say when it has more than it sent
@@ -232,7 +234,7 @@ func build_item_tool(box: VBoxContainer) -> void:
 
 func _set_kind(k: String) -> void:
 	kind = k
-	_found = []
+	_found = _had.get(kind, [])  # what it was last time, until Foundry has answered
 	_show_kind()
 	_fill()
 	refresh()
@@ -261,7 +263,11 @@ func refresh() -> void:
 		_fill()
 	elif send.is_valid():
 		send.call({"type": "content-list", "kind": kind, "query": _search.text.strip_edges(), "source": where})
-		_status.text = "Asking Foundry..."
+		_asked += 1
+		var nth := _asked
+		_status.get_tree().create_timer(0.7).timeout.connect(func():  # (it usually answers at once: no text that only flashes)
+			if nth == _asked:
+				_status.text = "Asking Foundry...")
 
 
 # Fills the player list from who is in the game now.
@@ -298,7 +304,7 @@ func _fill() -> void:
 			_add({"src": "kind", "id": "", "name": "Any of these", "type": ""}, "a random built-in one each time")
 	for e in _found:
 		_add(e["entry"], e["where"])
-	_status.text = ("Nothing found. " if results.is_empty() else "") + _more
+	_status.text = ("Nothing found. " if results.is_empty() and _had.has(kind) else "") + _more
 
 
 func _add(entry: Dictionary, where: String) -> void:
@@ -326,6 +332,8 @@ func on_message(msg: Dictionary) -> void:
 				_found.append({"entry": {"src": src, "id": str(e.get("id", "")), "name": str(e.get("name", "?")), "type": str(e.get("type", ""))},
 						"where": "%s, %s" % [e.get("type", ""), where]})
 			if msg.get("last", true):
+				_asked += 1
+				_had[kind] = _found
 				_more = "" if _unread.is_empty() else "Foundry couldn't read: " + ", ".join(PackedStringArray(_unread))
 				_fill()
 			if kind == "items" and msg.get("itemTypes") is Array and not msg["itemTypes"].is_empty():
