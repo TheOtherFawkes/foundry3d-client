@@ -142,7 +142,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await gm.press("Runs away");
   await choose("from_pick", "groups but");
   await wait(300);
-  check(saved(gnawer).flee.from === "groups" && saved(gnawer).flee.except === 1, "From: Everyone except these groups");
+  check(saved(gnawer).flee.from === "groups" && saved(gnawer).flee.except === 1, "From: All but these groups");
   await wait(600);
   check(!["flee", "cornered"].includes(await doing(gnawer)), "no group ticked: from nobody");
   await ui("m.dm.behave._fill_groups()");

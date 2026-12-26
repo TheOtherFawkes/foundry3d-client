@@ -12,7 +12,7 @@ const NOW := {"follow": "following", "alone": "waiting: whoever it follows isn't
 	"cornered": "it wants to run away, but can't get any farther", "back": "going back to its place", "ready": "at its place, watching for whoever it runs from",
 	"held": "stays here, as you moved or stopped it. Go on lets it carry on", "fight": "waits until the fight is over", "stuck": "can't walk: a status effect holds it",
 	"played": "waits while somebody plays it", "dead": "dead"}
-const GROUPS := [["Only these groups", "groups"], ["Everyone except these groups", "groups but"]]
+const GROUPS := [["Only these groups", "groups"], ["All but these groups", "groups but"]]
 const ROUTE_COLOR := Color(0.45, 0.8, 1.0)
 const FLEE_COLOR := Color(1.0, 0.6, 0.2)
 
@@ -88,6 +88,7 @@ func setup(dm_mode) -> void:
 	add_child(flee_box)
 	row = _row(flee_box, "", "From")
 	from_pick = _pick(row, "Whom it runs from. Anyone = players and all creatures but its own kind. Or only those with one name, only those in some groups, or everyone who isn't in them (groups: the button Groups... below).")
+	from_pick.custom_minimum_size.x = 200
 	from_pick.get_popup().about_to_popup.connect(func(): _fill_from(_from()))
 	from_pick.item_selected.connect(func(i: int):
 		var from: String = from_pick.get_item_metadata(i)
