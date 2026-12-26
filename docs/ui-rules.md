@@ -61,9 +61,9 @@ Always visible, never in a window (`client/dm_frame.gd`, top bar in
   **Show <scene> to players** (all of them; also shown while they are apart).
   **Reload scene** makes the scene anew on the GM's screen and for the players in it, as
   if everybody had left and come back. It changes nothing in the scene.
-- **File menu:** New, Open..., Save, Save as..., Show to players, Log-in picture..., Leave game.... Open... lists
-  the saved scenes; its Delete button asks first and refuses the scene shown to
-  players. Save, and Show to players, on a scene that was never saved ask for a
+- **File menu:** New, Open..., Save, Save as..., Rename..., Show to players, Log-in picture..., Leave game.... Open... lists
+  the saved scenes; its Rename... and Delete... buttons are for the one picked there. Delete asks first and refuses
+  the scene shown to players. Rename... changes only the name, at any time; another scene's name is refused. Save, and Show to players, on a scene that was never saved ask for a
   name first. Save as... asks before replacing a saved scene.
 - **Edit menu:** Undo / Redo (named after the step), Copy, Paste, Duplicate,
   Delete, Select all, Deselect, Group, Ungroup, Attach, Detach, Remove all
@@ -324,6 +324,7 @@ window managers take Alt. While Alt is held in Scene mode the game holds the poi
 | C / V / M | Character window / its tab Look / Macros |
 | T / N | Chat and dice / Handouts |
 | L | Take the torch in the hand / put it away |
+| O | Travel scene: the party sets off (if the GM lets players) |
 | Q | Animations of your own character (wave, bow, sit ...) |
 | R, F, G, H, J, K | The choices of a roll that waits for an answer |
 | X / Shift+X | Your next / previous character (in a fight: the one whose turn it is) |

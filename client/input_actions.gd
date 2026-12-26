@@ -101,6 +101,7 @@ static var ACTIONS := [
 	{"id": "move_back", "mode": "player", "pos": true, "keys": [[KEY_S, 0], [KEY_DOWN, 0]], "group": "walk", "name": "walk back"},
 	{"id": "strafe_left", "mode": "player", "pos": true, "keys": [[KEY_A, 0]], "group": "strafe", "label": "step sideways", "name": "step left"},
 	{"id": "strafe_right", "mode": "player", "pos": true, "keys": [[KEY_D, 0]], "group": "strafe", "name": "step right"},
+	{"id": "run", "mode": "player", "keys": [[KEY_SHIFT, 0]], "label": "(hold) run"},
 	{"id": "turn_left", "mode": "player", "pos": true, "keys": [[KEY_LEFT, 0]], "group": "turn", "label": "turn", "name": "turn left"},
 	{"id": "turn_right", "mode": "player", "pos": true, "keys": [[KEY_RIGHT, 0]], "group": "turn", "name": "turn right"},
 	{"id": "free_mouse", "mode": "player", "keys": [[KEY_TAB, 0]], "label": "free the mouse for buttons (again: look around)"},
@@ -113,6 +114,7 @@ static var ACTIONS := [
 	{"id": "handouts", "mode": "player", "keys": [[KEY_N, 0]], "label": "handouts: what the GM has shown you"},
 	{"id": "animate", "mode": "player", "keys": [[KEY_Q, 0]], "label": "animations: wave, bow, sit, dance ..."},
 	{"id": "torch", "mode": "player", "keys": [[KEY_L, 0]], "label": "take your torch or put it away"},
+	{"id": "set_off", "mode": "player", "keys": [[KEY_O, 0]], "label": "on a travel scene, if the GM lets players: the party sets off"},
 	{"id": "next_character", "mode": "player", "keys": [[KEY_X, 0]], "group": "party", "label": "your next / previous character (in a fight: the one whose turn it is)", "name": "next character"},
 	{"id": "previous_character", "mode": "player", "keys": [[KEY_X, M_SHIFT]], "group": "party", "name": "previous character"},
 	{"id": "followers", "mode": "player", "keys": [[KEY_Z, 0]], "group": "followers", "label": "your followers: stay here or follow / go to where you look", "name": "followers: stay here / follow me"},
@@ -460,6 +462,18 @@ static func set_keys(id: String, keys: Array) -> void:
 
 
 # Every action back to its default keys.
+# The event without the Shift, Ctrl or Alt that is held for this action, so that other keys still do their own thing.
+static func without(event: InputEvent, id: String) -> InputEvent:
+	var held := keys_of(id).map(func(k): return k[0])
+	var out := event
+	for m in [[KEY_SHIFT, "shift_pressed"], [KEY_CTRL, "ctrl_pressed"], [KEY_ALT, "alt_pressed"]]:
+		if m[0] in held and event is InputEventWithModifiers and event.get(m[1]):
+			if out == event:
+				out = event.duplicate()
+			out.set(m[1], false)
+	return out
+
+
 static func reset_all() -> void:
 	for a in ACTIONS:
 		_apply_keys(a["id"], a["keys"])

@@ -605,6 +605,13 @@ function install() {
       }
       if (changes.size) await write(changes);
     },
+    // A scene has another name now.
+    renamed: async ({ was, to }) => {
+      const other = (n) => (n === was ? to : n);
+      for (const o of on.values()) if (o.w) o.w = o.w.map(other);
+      for (const o of [war?.where, st?.where]) if (o) Object.assign(o, { here: other(o.here), others: o.others.map(other) });
+      look();
+    },
     // The usual fade time; v = change it. Gives it back.
     usual: async ({ v } = {}) => {
       if (Number.isFinite(v)) await game.user.setFlag("foundry3d", "fade", Math.max(0, v));
@@ -838,6 +845,17 @@ class Music {
     }
     this.onChange(changed, gone);
     if (mix) this.onMix(fades);
+  }
+
+  // A scene has another name now: called() here, at once, renamed() in Foundry's page.
+  called(was, to) {
+    const other = (n) => (n === was ? to : n);
+    for (const e of this.all.values()) if (e.w) e.w = e.w.map(other); // (playing has the same entries)
+    const o = this.war?.where;
+    if (o) this.war.where = { here: other(o.here), others: o.others.map(other) };
+  }
+  renamed(was, to) {
+    return this.run("renamed", { was, to });
   }
 
   listLevel(id) {

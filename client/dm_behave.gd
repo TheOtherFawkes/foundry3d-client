@@ -49,6 +49,11 @@ var waiting := {}             # changes not sent yet: setting -> value
 var timer := Timer.new()
 
 
+func renamed(was: String, now: String) -> void:
+	if str(waiting.get("scene", "")) == was:
+		waiting["scene"] = now
+
+
 func setup(dm_mode) -> void:
 	dm = dm_mode
 	add_theme_constant_override("separation", 5)

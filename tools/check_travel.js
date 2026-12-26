@@ -149,6 +149,23 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await until(() => mike.see("true and m._travels()"), "it goes on");
   check(Math.abs((await middle()) - s) < 6, "from where they stood");
 
+  // Stopped, and they run off in all directions: Set off brings them back first.
+  await press();
+  await until(async () => !(await mike.see("true and m._travels()")), "stopped once more");
+  const camp = await middle(), dog = await place("Dog", 1, -camp, 1);
+  await bot.run(`foundry(({ id }) => game.scenes.get("sync").tokens.get(id).actor.update({ ownership: { default: 0, p1: 3 } }), { id: "${dog}" })`);
+  await until(() => bot.run(`!!stateNow("hall").beings.get("${dog}")?.owners?.length && behave.isFollowing(stateNow("hall").beings.get("${dog}"))`), "he has a dog now");
+  await bot.run(`(() => { const sc = stateNow("hall"); placeBeing(sc, "p:p1", { x: 45, z: ${-camp - 30}, y: 0 }); placeBeing(sc, "p:p2", { x: -70, z: ${-camp + 25}, y: 0 }); placeBeing(sc, "e:${dog}", { x: 60, z: ${-camp + 90}, y: 0 }); })()`);
+  await until(async () => (await me())[0] === 45, "he is far off in the woods");
+  await press();
+  await until(() => mike.see("true and m._travels()"), "Set off again");
+  await wait(1000);
+  s = await middle();
+  const spots = [await me(), await spot("p2"), await bot.run(`(({ x, z }) => [x, z])(behave.where(stateNow("hall").beings.get("${dog}")))`)];
+  check(spots.every((p) => Math.abs(p[0]) <= 2.1 && Math.abs(p[1] + s) < 6), "both characters and the dog are on the road at once: " + JSON.stringify(spots) + " middle " + -s);
+  check(Math.hypot(spots[0][0] - spots[1][0], spots[0][1] - spots[1][1]) > 0.7, "... not in one another");
+  check(Math.abs(await gm.see('m.others["p1"]["node"].position.x')) < 2.1, "... on the GM's screen too");
+
   // Far along: Foundry has them there too, and who comes joins the group.
   await bot.run('(() => { const t = stateNow("hall").trip; t.s += 5000; t.told = 0; })()');
   await until(async () => (await middle()) > 5000 && (await mike.see("m.view.road.trip['s']")) > 5000, "far along the road");
@@ -174,6 +191,27 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   errors.splice(0, errors.length, ...errors.filter((e) => !/fight/.test(e)));
   await press();
   await until(() => mike.see("true and m._travels()"), "afterwards they can");
+
+  // Players set off themselves, if the GM lets them.
+  await press();
+  await until(async () => !(await mike.see("true and m._travels()")), "stopped");
+  check(!(await mike.see("true and m._may_set_off()")), "a player can't set off by himself");
+  await mike.ask({ do: "m._send({'type': 'travel-set', 'on': true, 'scene': 'hall'})" });
+  await until(() => errors.some((e) => /The GM says when/.test(e)), "nor by a message");
+  errors.length = 0;
+  await gm.ask({ do: "m.dm.travel_ui._players.set_pressed(true)" });
+  await until(() => mike.see("true and m._may_set_off()"), "the GM lets players do it");
+  await until(() => gm.see("m.dm.travel_ui._players.button_pressed and m.view.road.trip['p']"), "... and the tick stays");
+  await wait(300);
+  if (shots) await mike.shot("travel-hint");
+  await mike.ask({ key: "O" });
+  await until(() => mike.see("true and m._travels()"), "with the key he sets off");
+  await until(() => gm.see("m.dm.travel_ui._go.text == 'Stop'"), "the GM can stop it");
+  await mike.ask({ do: "m._send({'type': 'travel-set', 'on': false, 'scene': 'hall'})" });
+  await until(() => errors.some((e) => /The GM says when/.test(e)), "a player can't");
+  errors.length = 0;
+  await gm.ask({ do: "m.dm.travel_ui._players.set_pressed(false)" });
+  await until(() => mike.see("not m.view.road.trip['p']"), "the GM takes it back");
   check(!errors.length, "no error messages" + (errors.length ? ": " + errors.join(" / ") : ""));
   console.log(problems() ? problems() + " problems" : "All fine.");
   process.exit(problems() ? 1 : 0);

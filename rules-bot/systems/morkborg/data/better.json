@@ -1,0 +1,18 @@
+{
+  "words": {
+    "name": "Getting Better",
+    "button": "Get better...",
+    "tip": "How often this character may get better. The GM gives these.",
+    "ask": "Rolls Mörk Borg's Getting Better once: hit points, every ability, and what is left in the debris. Abilities can get worse too.",
+    "none": "No Getting Better left. The GM gives them.",
+    "nobody": "Pick a living player's character first.",
+    "given": "{name} may get better.",
+    "gave": "May get better: {names}",
+    "found": "{name} keeps the scroll {item}.",
+    "field": "How often they may still get better, with the button on their character sheet."
+  },
+  "setting": {
+    "label": "Getting Better at the start",
+    "hint": "How many times a character may get better from the start. It counts for new ones and for all who were never given or used one.\nMore for one character, or for all: Selection > Gets better, Combat > Party gets better."
+  }
+}

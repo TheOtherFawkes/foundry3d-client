@@ -57,6 +57,13 @@ func on_saved(upload_id: String) -> void:
 	_waiting.erase(upload_id)
 
 
+# A scene has another name now: what is on its way to it goes by that. (Pieces already sent: bot.js nowCalled.)
+func renamed(was: String, now: String) -> void:
+	for job in _sending + _waiting.values():
+		if str(job["name"]) == was:
+			job["name"] = now
+
+
 # The bot answered with an error: stop sending and waiting.
 func cancel_all() -> void:
 	_sending.clear()

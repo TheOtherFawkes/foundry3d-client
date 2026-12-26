@@ -54,7 +54,8 @@ const Settings := preload("res://settings.gd")
 const DebugLog := preload("res://debug_log.gd")
 const LAUNCH_FILE := "user://launch.cfg"  # last URL, GM/bot user names and passwords per server
 
-const MOVE_SPEED := 4.0        # grid squares per second
+const MOVE_SPEED := 4.0        # grid squares per second, running (Shift)
+const WALK := 0.5              # ... and how much of that walking is
 const TURN_SPEED := 2.2        # radians per second (left/right arrows)
 const MOUSE_SENS := 0.0025     # radians per pixel of mouse movement (mouse-look)
 const PITCH_LIMIT := 1.4       # how far up or down the player can look
@@ -1685,6 +1686,27 @@ func _end_possession(reason: String) -> void:
 		dm.show_error(reason)
 
 
+# The GM gave a scene another name. All of it goes on as it was; only what we say and hear it by changes.
+func _scene_renamed(was: String, now: String) -> void:
+	if was == "" or now == "" or not joined:
+		return
+	if is_dm:
+		dm.scene_renamed(was, now)
+		if viewed_sent == was:
+			viewed_sent = now
+	if load_name != was:
+		return
+	load_name = now
+	if str(last_scene[0]) == was:
+		last_scene = [now, last_scene[1]]
+	if not _playing():
+		return
+	if load_state != "":
+		_send({"type": "scene-again"})  # we are just loading it
+	else:
+		scene_label.text = "Scene: " + now
+
+
 # The scene on this screen: the one the GM views, or the one we play in.
 func _scene_here() -> String:
 	return load_name if _playing() else str(dm.loaded_scene)
@@ -1963,6 +1985,8 @@ func _on_module_message(msg: Dictionary) -> void:
 				if int(msg.get("led", 0)) > 0 and _is_me(msg):
 					_on_led(msg)
 				_queue_path(str(msg.get("userId", "")), msg.get("points", []), int(msg.get("led", 0)) > 0)
+		"scene-renamed":
+			_scene_renamed(str(msg.get("was", "")), str(msg.get("name", "")))
 		"scene-patch":
 			if joined and _playing():
 				_on_scene_patch(msg)
@@ -2106,7 +2130,7 @@ func _on_module_message(msg: Dictionary) -> void:
 				en["leg"] = (en["node"] as Node3D).position
 				en["speed"] = maxf(float(msg.get("speed", ENEMY_SPEED)), 0.01)
 		"travel":
-			view.road.trip = {"on": bool(msg.get("on", false)), "s": float(msg.get("s", 0.0)), "v": maxf(0.0, float(msg.get("v", 0.0)))}
+			view.road.trip = {"p": bool(msg.get("p", false)), "on": bool(msg.get("on", false)), "s": float(msg.get("s", 0.0)), "v": maxf(0.0, float(msg.get("v", 0.0)))}
 			if is_dm:
 				dm.travel_ui.sync()
 		"route-get":
@@ -2809,7 +2833,7 @@ func _process(delta: float) -> void:
 		token.rotation.y = wrapf(token.rotation.y + turn * TURN_SPEED * delta, -PI, PI)
 		var forward := Vector3(0, 0, -1).rotated(Vector3.UP, token.rotation.y)
 		var right := Vector3(1, 0, 0).rotated(Vector3.UP, token.rotation.y)
-		var motion: Vector3 = (forward * walk + right * strafe).limit_length(1.0) * riding.slowed(riding.speed() if riding.driving() else MOVE_SPEED * my_pace) * delta
+		var motion: Vector3 = (forward * walk + right * strafe).limit_length(1.0) * riding.slowed(riding.speed() if riding.driving() else MOVE_SPEED * my_pace * (1.0 if Input.is_action_pressed("run") else WALK)) * delta
 		if motion.length() > remaining:
 			motion = motion.normalized() * remaining
 		if motion != Vector3.ZERO:
@@ -2858,6 +2882,12 @@ func _path_point() -> Array:
 # plays only watches them pass.
 func _travels() -> bool:
 	return view.road.moving() and load_state == "" and not view.scene_loading and not party.waiting and not (is_dm and possess_enemy)
+
+
+# Whether we can start that walk: the GM lets players do it, and nothing is in the way.
+func _may_set_off() -> bool:
+	return view.road.on() and not view.road.moving() and (is_dm or bool(view.road.trip.get("p", false))) and load_state == "" \
+			and not bool(turn_msg.get("active", false)) and not death.active()
 
 
 # Send what we recorded since the last send, if we moved or turned.
@@ -4209,9 +4239,18 @@ func _global_keys(event: InputEvent) -> bool:
 	return false
 
 
+# Shift is held to run, not for another key or a click.
+func running() -> bool:
+	return joined and _playing() and Input.is_action_pressed("run") \
+			and ["move_forward", "move_back", "strafe_left", "strafe_right"].any(func(a): return Input.is_action_pressed(a))
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and InputActions.is_typing(self):
 		return  # typing: no hotkeys
+	var resets := event.is_action_pressed("reset_turn")  # (also while running: it has no other key)
+	if running():
+		event = InputActions.without(event, "run")
 	if _global_keys(event):
 		get_viewport().set_input_as_handled()
 		return
@@ -4324,6 +4363,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			_toggle_window("animate")
 			get_viewport().set_input_as_handled()
 			return
+		if event.is_action_pressed("set_off") and _may_set_off():
+			_send({"type": "travel-set", "on": true, "scene": load_name})
+			get_viewport().set_input_as_handled()
+			return
 		if event.is_action_pressed("torch"):
 			_toggle_torch()
 			get_viewport().set_input_as_handled()
@@ -4348,7 +4391,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_send({"type": "turn-end", "turnId": turn_id})
 			get_viewport().set_input_as_handled()
 			return
-		if event.is_action_pressed("reset_turn") and my_turn:
+		if resets and my_turn:
 			roll_label.text = "Resetting your turn ..."
 			_send_path(true)
 			turn_waiting = true
@@ -4586,6 +4629,8 @@ func _update_use_hint() -> void:
 		var order: String = followers.hint(_mouse_aim())
 		if order != "" and text.length() < 90:
 			text += ("     " if text != "" else "") + order
+		if _may_set_off() and text.length() < 90:
+			text += ("     " if text != "" else "") + InputActions.key_text("set_off") + ": set off along the road"
 		if text == "":
 			text = graves.text_near(token.position)
 	hud.set_hint(area.hint() if area.active() else pointer.hint() if pointer.measuring else text)

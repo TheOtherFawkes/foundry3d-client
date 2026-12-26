@@ -138,7 +138,7 @@ func _build_curves() -> void:
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	help.custom_minimum_size.x = 200
 	box.add_child(help)
-	for c in [["sky", "Sky", ["night", "dusk", "day"], "Which sky shows. Day = the scene's own sky; in between it fades over dusk to the stars."],
+	for c in [["sky", "Sky", ["night", "dusk", "day"], "Which sky shows. Day = the scene's own sky; in between it fades over the sky at dusk to the one at night."],
 			["light", "Light", ["0 %", "50 %", "100 %"], "How bright it is outside and in. 100 % = as the scene's own sky makes it by day, 0 % = black but for lamps."]]:
 		var row := HBoxContainer.new()
 		box.add_child(row)

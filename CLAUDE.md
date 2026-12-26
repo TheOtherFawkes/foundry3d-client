@@ -1333,6 +1333,20 @@ Build order (set 2026-12-12; one step per build):
 - Only weapons with "Uses ammo" count, as in Foundry. Creatures aren't refused.
 - Check: `node tools/check_ammo.js`.
 
+### Rename scenes (owner report, built 2026-12-26, awaiting the owner's test)
+
+- **Owner's words:** "I don't currently have a way to rename scenes." File > Rename..., and Rename... in the Open window.
+- A scene's name is its key everywhere, so everything that keeps one has to follow, in the middle of a game too: in Foundry `rules-bot/rename.js`, in the bot `callIt` (bot.js), in the clients `scene_renamed` / `_scene_renamed`. **Whatever keeps a scene's name from now on needs its line there.**
+- Foundry can't delete files: the old one stays, marked as deleted, and its name is free again. Messages that still say the old name count for the new one (`renamed`, until another scene gets that name).
+- Messages: GM `scene-rename {name, to_name}`; bot `scene-renamed {was, name}` to all.
+- Check: `node tools/check_rename.js`.
+
+### Set off gathers everybody (owner ask, built 2026-12-26, awaiting the owner's test)
+
+- **Owner's words:** "If players run off in totally random directions during a travel scene, they should all be coralled back to the road when the GM selects, "Head off"."
+- `travel.js gather`: at Set off, whoever isn't with the group on the road is put beside it at once, connected or not, also creatures that follow a player or that one plays. The group is where those on the road are, else where most are. Other creatures stay (friendly ones within 12 squares come along, as before).
+- Check: `node tools/check_travel.js`.
+
 ### Bugs file, first round (owner reports, built 2026-12-26, awaiting the owner's test)
 
 - **Creatures' own data:** a system may keep armor and attack as `{name}` or as text; the module's rules read both (`data/creatures.json`). A creature's armor counts and its attack has its own move, such as "bite".
@@ -1358,3 +1372,32 @@ Build order (set 2026-12-12; one step per build):
 - `client/in_reach.gd things()` is the one list of what E can use, for the key, the hint and the wheel, in the order E always had. Something new that E uses is an entry there, never an extra `if` elsewhere. The one meant shines, only while there are several.
 - A shut hidden door is never in the list; E still opens it when nothing else is there.
 - Check: `tests/in_reach_check.tscn` (`xvfb-run`), `tools/check_laid.js`.
+
+### Players can set off (owner ask, built 2026-12-26, awaiting the owner's test)
+
+- **Owner's words:** "There should also be a player option to "Head off." that the GM can enable or disable." Tick "Players can set off too" under Set off in World (Play mode); off at first; for the whole world (flag `foundry3d.playersSetOff` of the bot's user).
+- Players press O while the party stands (`main.gd _may_set_off`); the hint on their screen says so. They can't stop it or change the speed.
+- Messages: GM `travel-players {on}`; `travel` carries `p`; `travel-set {on: true}` also from players.
+
+### Skies for day, dusk and night (owner ask, built 2026-12-26, awaiting the owner's test)
+
+- **Owner's words:** "I need to be able to decide what the different skies are for the 3 times, night, dusk, and day." World > Sky (the day), Sky at dusk, Sky at night; the two show only with a fixed hour or the world clock.
+- Per scene: scene JSON `sky.dusk`, `sky.night` = "file:..."; missing = the usual ones (`scene_sky.gd NAMED`, `at_time`). Whatever picture is used at night is evened out around the horizon (`_evened`).
+- Check: `SHOTS=<folder> node tools/check_sky.js`.
+
+### Getting Better is given by the GM (owner ask, built 2026-12-26, awaiting the owner's test)
+
+- **Owner's words:** "Get Better's should work similarly to Omens. Characters or entire parties can be given them by the GM, and the GM can set how many any given, or all character start with." The rolls are the Foundry system's own script (`actor/get-better.js`), never rules of our own.
+- All of it is in the rules module (`getBetter`, `giveBetter`, words in `data/better.json`). Count: actor flag `foundry3d.counts.better`; missing = the number at the start (flag `foundry3d.betterAtStart` of the bot's user), so changing that also counts for characters nobody has touched.
+- A scroll the script draws is only shown in chat by the system; `getBetter` listens to the table's `draw` meanwhile and gives it to the character.
+- GM: Selection > Gets better (all picked), Combat > Party gets better, the exact number in Stats and items, the start in Settings > Gameplay.
+- For any rules module: `gmRolls` with `party`, `creatureRolls` with `many`, numbers in `switches`, and `foundry3d.counts` = numbers that Reset turn puts back.
+- Check: `node tools/check_better.js` (`MB=<source of the Foundry system>` = with its real script).
+
+### Walk and run (owner ask, built 2026-12-26, awaiting the owner's test)
+
+- **Owner's words:** "The current speed is good for running, but it should be half as fast for walking. Standard, shift to run." Walking 2 squares a second, with Shift (action `run`, changeable) 4 (`main.gd` MOVE_SPEED, WALK).
+- While somebody runs, Shift means only that: `_unhandled_input` takes it off every key and click (`InputActions.without`), so 1 is still 1. Standing or walking, Shift + key is what it always was. Only Shift + Backspace (Reset turn) works in both. A new key with Shift needs nothing for this.
+- Below 3 squares a second models walk instead of jog (`avatar.gd STROLL_SPEED`).
+- Not changed: distances in fights, animals and vehicles that are driven (their own speed), drifting within the group on travel scenes, and creatures.
+- Check: `node tools/check_walk.js`.

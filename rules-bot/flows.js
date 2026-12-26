@@ -248,6 +248,11 @@ module.exports = ({ step, send, sessions, possessed, dms, playersOf, onStep, onE
     forget(userId) {
       for (const f of flows.values()) f.sentTo.delete(userId);
     },
+    // A scene has another name now (its flows know already).
+    renamed(was, to) {
+      if (waitingSent.has(was)) waitingSent.set(to, waitingSent.get(was));
+      waitingSent.delete(was);
+    },
     sendWaiting: (to, scene) => sendWaiting(to, scene, waitingList(scene)),
   };
 };

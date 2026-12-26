@@ -81,6 +81,12 @@ Moving characters as the GM (Play mode, Select): drag a player's character, a cr
 - It counts for weapons with "Uses ammo" ticked (Stats and items). Nobody counts the ammo of creatures.
 - **The GM can switch it off:** Settings > Gameplay > Track ammo. It is the same setting as Foundry's own "Track ammo".
 
+### Getting Better (Mörk Borg)
+
+- A character gets better only when the GM says so. The GM picks one or several characters in Play mode and presses **Gets better** in Selection, or **Party gets better** in Combat for all living ones. Each press gives one.
+- The player opens their character (C) and presses **Get better...** when they like. It rolls hit points, abilities and what is left in the debris with the Foundry system's own rules, and uses one up. A scroll that turns up is put among their things.
+- **At the start:** Settings > Gameplay > Getting Better at the start = how many each character has from the beginning. It also counts for existing characters who were never given or used one. The exact number of one character: Selection > Stats and items.
+
 ### Bodies
 
 - The dead stay where they fell, creatures and characters, also when the players come back to the scene later. Only the GM removes one: pick it in Play mode and press Delete.
@@ -221,6 +227,10 @@ In the Generator pick the preset "Carved cave", or Kind: Cave with Caves: Carved
 - What can be traded is what can be taken from a body. A character of your own that you aren't playing needs nobody's yes.
 - In a fight, only on the turn of one of the two. Reset turn takes the trade back; if the other one has used the things up already, the trade stays.
 
+## Rename a scene
+
+- **File > Rename...** gives the open scene another name; **File > Open...** has Rename... for any other. Everything in the scene stays with it, and you can do it while players are in it.
+
 ## Reload scene
 
 - **Reload scene** (top bar) makes the scene anew on your screen and for every player in it, as if everybody had left and come back. Use it when something looks wrong on somebody's screen. Where everybody stands, a running fight, opened doors and triggers that have gone off stay as they are.
@@ -266,6 +276,7 @@ In the Generator pick the preset "Carved cave", or Kind: Cave with Caves: Carved
 - **Draw distance** is for players: things begin to fade a little before the middle and are gone at that many metres. The GM's view never fades. Any number can be typed.
 - **The horizon** is pictures far away. They shift a little as one walks and can't be reached. They don't show with the Dark sky.
 - **One object from far away** (a tower, a volcano): pick it and tick Always visible in Selection. "Fog on it (%)" then gives it a fixed amount of fog, the same from near and far: 0 = none, 100 = only its outline. Several picked objects can be set at once.
+- **Day, dusk and night:** with a fixed hour or the world clock, World shows two more buttons under Sky: **Sky at dusk** and **Sky at night**. Sky itself is the one by day. Each opens the skies as pictures, your own too; "The usual one" takes it back.
 - **Own sky:** Library > From my computer, then World > Sky opens all skies as pictures, yours among them. A panorama twice as wide as high looks right; other pictures are stretched.
 - A new scene has the open sky; a dungeon or cave from the Generator has none until you pick one.
 - **Fog in this scene** (World window): the air is clear up to "Distance fog starts at (m)", 30 unless you change it, and thickens from there. It also hides the sky and the horizon, the more the thicker it is and the nearer it starts. The drifting mist is separate: Mist density 0 turns it off.
@@ -276,7 +287,8 @@ In the Generator pick the preset "Carved cave", or Kind: Cave with Caves: Carved
 A scene the party walks through by itself while the players talk: an endless road with scenery going by.
 
 - **Make one:** File > New, World window in Scene mode, tick **Travel scene**. Path and Shoulder are textures; Clutter is what stands beside the path (click it for the list with "How often", + adds a clutter list or the object picked in the Library). Path width, how dense and how far out the clutter stands, walking speed and group spread are below it. Sky, hour, weather and draw distance are the scene's own, as in any scene. Save and Show to players as usual.
-- **Set off:** World window in Play mode, **Set off**. **Stop** halts the party for a camp or an encounter, Set off goes on from there. The speed can be changed on the way. The trip ends when another scene is shown.
+- **Set off:** World window in Play mode, **Set off**. It first brings everybody back onto the road, wherever they ran, also characters nobody is playing and creatures that follow a player. **Stop** halts the party for a camp or an encounter, Set off goes on from there. The speed can be changed on the way. The trip ends when another scene is shown.
+- **Players can set off too** (below Set off, off at first): while the party stands, any player in the scene can start the walk with O; their screen says so. Only the GM can stop it. It counts for all travel scenes of the world.
 - **Players** walk along by themselves, also while typing or with a window open. W and S let them get a little ahead or fall back, A and D move them sideways, the mouse looks around. They stay on the path and within the group's spread.
 - Characters nobody is playing and friendly creatures within 12 squares come along. Neutral and hostile creatures stay where they are.
 - A fight stops the trip. Set off again afterwards.

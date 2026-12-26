@@ -128,7 +128,7 @@ const rolled = [];
   // ---------- The GM's switch ----------
   await gm.ask({ do: "m.settings.open()" });
   const tick = "m.settings._switches.get_child(1)";
-  await until(() => gm.see("m.settings._switches.get_child_count() == 2 and m.settings._switches.get_child(0).text == 'Track ammo' and " + tick + ".button_pressed"), "Settings > Gameplay has the switch, on", 5);
+  await until(() => gm.see("m.settings._switches.get_child_count() >= 2 and m.settings._switches.get_child(0).text == 'Track ammo' and " + tick + ".button_pressed"), "Settings > Gameplay has the switch, on", 5);
   await gm.ask({ do: "m.settings._tabs.current_tab = m.settings._tabs.get_tab_count() - 1" });
   await wait(300);
   await gm.shot("ammo");

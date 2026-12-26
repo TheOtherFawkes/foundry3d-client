@@ -63,7 +63,7 @@ function shiftActor(s, a, b, money = []) {
     more.money.push([path, -o[last]]);
     o[last] = 0;
   }
-  return { snap: { ...s, system, items }, more };
+  return { snap: { ...s, system, items, ...(s.counts ? { counts: shift(s.counts, a.counts || {}, b.counts || {}) } : {}) }, more };
 }
 
 // The same for creatures' hit points, { id: hp }. One that was killed meanwhile stays dead. most: { id: the most it has }.

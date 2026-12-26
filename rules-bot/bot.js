@@ -20,6 +20,7 @@ const Clock = require("./clock.js");
 const Campaign = require("./campaign.js");
 const Fill = require("./fill.js");
 const Joins = require("./joins.js");
+const Rename = require("./rename.js");
 const Turns = require("./turns.js");
 const Acts = require("./acts.js");
 const { Keep } = require("./keep.js");
@@ -1027,6 +1028,7 @@ function applyPatch(a, patch) {
 function changeScene(sc, raw) {
   const scene = cleanScene(raw.scene);
   const { logic, errors } = T.cleanLogic(raw.logic, knownKinds());
+  for (const j of logic.joins || []) j.from = renamed.get(j.from) || j.from;
   const old = sc.scene || {};
   const patch = diffScene(old, scene);
   if (patch.doors) {
@@ -1139,7 +1141,7 @@ const outdated = new Map();
 async function liveUpdate(from, name, id, data) {
   const answer = (more) => send({ to: from, type: "scene-live", uploadId: id, ...more });
   try {
-    const fileName = sceneFileName(name);
+    const fileName = renamed.get(sceneFileName(name)) || sceneFileName(name);
     const sc = await stateOf(fileName);
     if (outdated.get(fileName)?.has(from)) return answer({ replaced: true });
     if (data.patch && (!sc.raw || sc.rawId !== String(data.base))) return answer({ resend: true });
@@ -1150,7 +1152,7 @@ async function liveUpdate(from, name, id, data) {
     sc.raw = raw;
     sc.rawId = id;
     answer(errors ? { errors } : {});
-    const stored = (more) => send({ to: from, type: "scene-stored", name: fileName, uploadId: id, ...more });
+    const stored = (more) => send({ to: from, type: "scene-stored", name: sc.name, uploadId: id, ...more });
     flushScene(fileName).then(() => stored({}), (e) => stored({ error: e.message }));
   } catch (e) {
     console.error("Live change failed: " + e.message);
@@ -1178,6 +1180,130 @@ function stateOf(name) {
     })().finally(() => stateLoads.delete(name)));
   }
   return stateLoads.get(name);
+}
+
+// ---- A scene gets another name (rename.js). Whatever goes on in it goes on: players, fights, scripts, music.
+
+const renamed = new Map(); // earlier name -> what the scene is called now, until another one gets that name
+let renaming = false;      // Foundry and the bot don't call it the same for a moment: nobody looks what is where
+
+// A client that didn't know of it yet still says the old name.
+function nowCalled(msg) {
+  if (!renamed.size) return;
+  const keys = ["scene", "source", "into"];
+  if (["scene-show", "scene-reload", "scene-load", "scene-piece", "scene-delete", "scene-rename"].includes(msg.type)) keys.push("name");
+  for (const k of keys) {
+    const to = typeof msg[k] === "string" && renamed.get(msg[k]);
+    if (!to) continue;
+    send({ to: msg.from, type: "scene-renamed", was: msg[k], name: to });
+    msg[k] = to;
+  }
+}
+
+async function renameScene(was, to) {
+  if (was === to) return;
+  if (renaming || Date.now() < sceneMovingUntil) throw new Error("The players are just going to another scene. Try it again in a moment.");
+  const all = await foundry(F.listScenes);
+  if (!all.includes(was)) throw new Error(`There is no saved scene '${was}'.`);
+  const same = all.find((n) => n !== was && n.toLowerCase() === to.toLowerCase());
+  if (same) throw new Error(`There is a scene '${same}' already. Choose another name.`);
+  const sc = await openScene(was);
+  await flushScene(was);
+  while (sc.saving || sc.dirty) await flushScene(was); // (changed again meanwhile)
+  let free;
+  sc.saving = new Promise((r) => { free = r; }); // the GM's changes wait until it is over
+  renaming = true;
+  let moved = false;
+  try {
+    while (broadcasting || ticking) await new Promise((r) => setTimeout(r, 20));
+    await foundryLong(F.saveScene, { fileName: to, json: JSON.stringify({ ...sc.scene, version: sc.version }) }, 300000);
+    if (!(await foundry(Rename.hasFile, { name: to }))) throw new Error(`On Foundry's computer '${to}' is the same file as an older scene, which differs only in capital letters. Choose another name.`);
+    const path = await foundry(F.scenePath, { fileName: to });
+    moved = true;
+    await foundry(Rename.entry, { was, to });
+    await foundry(Rename.tags, { sceneId: syncSceneId, was, to });
+    callIt(sc, was, to, path);
+    await music.renamed(was, to).catch((e) => console.warn("Music: " + e.message));
+    moved = false;
+    await foundry(Rename.tags, { sceneId: syncSceneId, was, to }).catch(() => {}); // what was put there in the meantime
+    sc.dirty = sc.logicDirty = true;
+  } catch (e) {
+    if (moved) { // halfway: back to how it was
+      await foundry(Rename.entry, { was: to, to: was, back: true }).catch(() => {});
+      await foundry(Rename.tags, { sceneId: syncSceneId, was: to, to: was }).catch(() => {});
+    }
+    throw e;
+  } finally {
+    renaming = false;
+    sc.saving = null;
+    free();
+  }
+  await flushScene(to);
+  await lootChanged(to);
+  if (turnRules[was]) {
+    turnRules[to] = turnRules[was];
+    delete turnRules[was];
+    await foundry(Turns.rulesKept, { set: JSON.stringify(turnRules) });
+  }
+  fs.rmSync(path.join(localScenesDir, was + ".json"), { force: true });
+  keepFights();
+  console.log(`Scene renamed: ${was} is now ${to}`);
+  const scenes = await foundry(F.listScenes);
+  for (const gm of dms.keys()) send({ to: gm, type: "scene-list", scenes });
+  await broadcastPositions();
+}
+
+// Everything here that goes by the scene's name, in one go. Never waits in between.
+function callIt(sc, was, to, path) {
+  sc.name = to;
+  sc.path = path;
+  const key = (map) => {
+    if (!map.has(was)) return map.delete(to);
+    map.set(to, map.get(was));
+    map.delete(was);
+  };
+  for (const map of [states, fights, lootLists, bodiesSeen, outdated]) key(map);
+  const tag = (o) => { if (o?.scene === was) o.scene = to; };
+  for (const map of [sessions, possessed, nearby, attackLog, lootGone, behaveTold]) for (const o of map.values()) tag(o);
+  for (const o of [...flows.list(), ...jobs]) tag(o);
+  for (const u of statViews.values()) tag(u);
+  for (const list of parties.values()) list.forEach(tag);
+  for (const turn of fights.values()) {
+    tag(turn);
+    for (const one of [turn, ...turn.waiting]) (one.player?.lootTaken || []).forEach(tag);
+  }
+  for (const d of dms.values()) {
+    if (d.view === was) d.view = to;
+    if (d.turnRules === was) d.turnRules = to;
+  }
+  for (const { dm, playing } of left.values()) {
+    if (dm?.view === was) dm.view = to;
+    tag(playing);
+  }
+  for (const [id, at] of heardAt) if (at === was) heardAt.set(id, to);
+  for (const id of Object.keys(apart)) if (apart[id] === was) apart[id] = to;
+  for (const [k, v] of [...joins.gone]) {
+    if (!k.startsWith(was + "/")) continue;
+    joins.gone.delete(k);
+    joins.gone.set(to + k.slice(was.length), v);
+  }
+  for (const o of states.values()) {
+    if (!o.cleanLogic?.joins?.some((j) => j.from === was)) continue;
+    for (const j of [...o.cleanLogic.joins, ...(o.raw?.logic?.joins || [])]) if (j.from === was) j.from = to;
+    o.logicText = JSON.stringify(o.cleanLogic);
+  }
+  if (battle === was) battle = to;
+  music.called(was, to);
+  names.renamed(was, to);
+  trades.renamed(was, to);
+  flows.renamed(was, to);
+  renamed.delete(to);
+  for (const [k, v] of renamed) if (v === was) renamed.set(k, to);
+  renamed.set(was, to);
+  if (currentScene?.name === was) Object.assign(currentScene, { name: to, path });
+  rememberCurrentScene();
+  send({ to: "all", type: "scene-renamed", was, name: to });
+  tellWhere();
 }
 
 // Whether players are on a scene: only there do triggers run.
@@ -1633,13 +1759,16 @@ function cleanScene(scene) {
     .map((f) => withTex([Math.round(f[0]), Math.round(f[1])], f[2]));
   const skyIn = scene.sky && typeof scene.sky === "object" ? scene.sky : {};
   const SKIES = ["dark", "day", "dusk", "night", "overcast"];
-  const sky = skyIn.k === "image" && typeof skyIn.t === "string" && texId(skyIn.t) && skyIn.t.startsWith("file:") && !skyIn.t.includes("..")
+  const skyPicture = (t) => typeof t === "string" && texId(t) && t.startsWith("file:") && !t.includes("..");
+  const sky = skyIn.k === "image" && skyPicture(skyIn.t)
     ? { k: "image", t: skyIn.t }
     : { k: SKIES.includes(skyIn.k) ? skyIn.k : "dark" };
   // Time of day (hour 0-24); missing = the sky's own fixed light.
   if (num(skyIn.h) && skyIn.h >= 0 && skyIn.h <= 24) sky.h = Math.round(skyIn.h * 4) / 4;
   // The sky and the light follow the world clock (clock.js).
   if (skyIn.c) { sky.c = 1; delete sky.h; }
+  // Its own pictures for dusk and night; missing = the usual ones.
+  if (sky.k !== "dark") for (const time of ["dusk", "night"]) if (skyPicture(skyIn[time])) sky[time] = skyIn[time];
   // The players' draw distance and what stands on the horizon (client scene_sky.gd DEFAULTS).
   // Missing (older scenes) stays missing: the clients then choose the sky.
   const distIn = scene.distance && typeof scene.distance === "object" ? scene.distance : null;
@@ -2005,10 +2134,10 @@ const lootGone = new Map(); // item id -> { l, scene }: what a GM took away, for
 
 // What scenes that were laid into others brought along.
 const joins = new Joins.Joins({
-  tokens: (name) => foundry(Joins.tokens, { sceneId: syncSceneId, name }),
+  tokens: (name) => foundry(Joins.tokens, { sceneId: syncSceneId, name: renamed.get(name) || name }),
   whole: (ids) => foundry(Joins.whole, { sceneId: syncSceneId, ids }),
   apply: (list) => foundry(Joins.apply, { sceneId: syncSceneId, list }),
-  lootOf,
+  lootOf: (name) => lootOf(renamed.get(name) || name),
   lootChanged,
   nextId: () => String(nextLootId++),
   moved: (name, list) => { for (const c of list) creatureJumped(stateNow(name), c.id, c); },
@@ -2238,6 +2367,7 @@ function onMessage(data, sender) {
   const from = senderOf(data, sender);
   if (!from) return;
   data.from = from;
+  nowCalled(data);
   if (data.type === "overheard") { // a client got what was only for somebody else (client/foundry_link.gd)
     warnOnce("overheard", "This Foundry server hands every message to everyone. The game shows nobody what isn't for them, but somebody who changes their client could read hidden names and rolls.");
     return;
@@ -2387,7 +2517,7 @@ async function refreshParties() {
   if (!syncSceneId) return;
   await sweepFollowers();
   const raw = await foundry(F.parties, { sceneId: syncSceneId, sceneTags: [...new Set([shownName(), ...peopled()])], rules: characterRules() });
-  if (Date.now() < sceneMovingUntil) return;
+  if (Date.now() < sceneMovingUntil || renaming) return;
   // (a creature counts where its player is)
   parties = new Map(raw.map((u) => [u.userId, u.list.filter((c) => !c.enemy || c.scene === (sessions.get(u.userId)?.scene || shownName()))]));
   for (const [key, s] of sessions) {
@@ -3832,6 +3962,7 @@ async function handle(from, msg) {
         const fileName = sceneFileName(msg.name);
         // Under a new name (New, Save as) or in place of a saved scene.
         outdated.get(fileName)?.delete(from);
+        renamed.delete(fileName); // (another scene has this name from now on)
         const sc = states.get(fileName) || newState(fileName);
         const errors = changeScene(sc, { scene: msg.scene, logic: msg.logic }) || [];
         states.set(fileName, sc);
@@ -3956,11 +4087,24 @@ async function handle(from, msg) {
       }
       case "travel-set": {
         // The party sets off along the road of a travel scene, stops, or goes at another speed.
-        requireDm(from);
-        const sc = await stateOf(sceneOf(msg));
+        // A player may only set off, in the scene they are in, if the GM lets them.
+        if (!dms.has(from)) {
+          const s = msg.on ? actingSession(from) : null;
+          if (!s || !travel.playersMay()) throw new Error("The GM says when the party sets off.");
+          if (stateNow(s.scene).trip?.on) break;
+          if (downNow.get(s.ownerId || from)) throw new Error("You can't do that now.");
+          msg.scene = s.scene;
+          delete msg.v;
+        }
+        const sc = await stateOf(dms.has(from) ? sceneOf(msg) : msg.scene);
         if (msg.on && !isLive(sc.name)) throw new Error("The players aren't in this scene: show it to them first.");
         if (msg.on && turnIn(sc.name)) throw new Error("End the fight first, then the party can go on.");
         await travel.set(sc, !!msg.on, Number.isFinite(msg.v) ? msg.v : undefined);
+        break;
+      }
+      case "travel-players": {
+        requireDm(from);
+        await travel.players(!!msg.on);
         break;
       }
       case "graves-set": {
@@ -4130,6 +4274,11 @@ async function handle(from, msg) {
         list.splice(0, list.length, ...list.filter((l) => kept.includes(l.join)), ...items.map((l) => ({ ...l, id: String(nextLootId++) })));
         await lootChanged(name);
         await broadcastPositions();
+        break;
+      }
+      case "scene-rename": {
+        requireDm(from);
+        await renameScene(sceneFileName(msg.name), sceneFileName(msg.to_name));
         break;
       }
       case "scene-delete": {
@@ -4936,7 +5085,7 @@ async function handle(from, msg) {
       case "gameplay-set": {
         // Settings > Gameplay: { set: { newCharacter, rerolls } or null (the usual) } or { player, on } (one more roll).
         requireDm(from);
-        // Also { switches: { id: on } }: those of the game system's rules.
+        // Also { switches: { id: on or a number } }: those of the game system's rules.
         await newChars.gm(from, msg.type === "gameplay-set" ? { ...msg, switches: isRecord(msg.switches) ? msg.switches : undefined } : {});
         if (msg.switches || msg.set === null) for (const key of sessions.keys()) await sendSheets(key);
         break;
@@ -5932,10 +6081,11 @@ async function handle(from, msg) {
         requireDm(from);
         const { gmRolls, creatureRolls } = systemMessage();
         const rule = String(msg.rule || "");
-        const own = creatureRolls.some((r) => r.rule === rule);
-        if (!own && !gmRolls.some((r) => r.rule === rule)) throw new Error("There is no such rule for this game system.");
-        if (own && !msg.id) throw new Error("Select a creature first.");
-        const r = await withDice(F.runRule, own ? { rule, sceneId: syncSceneId, id: String(msg.id) } : { rule });
+        // who (or id): for whom the GM picked; without them it is one of Combat's: "party" = for all the players' characters.
+        const picked = msg.who || msg.id, r0 = (picked ? creatureRolls : gmRolls).find((r) => r.rule === rule);
+        if (!r0) throw new Error(creatureRolls.some((r) => r.rule === rule) ? "Select a creature first." : "There is no such rule for this game system.");
+        const party = () => [...new Set([...sessions.values()].filter((s) => !s.enemy).map((s) => s.actorId))].map((actorId) => ({ actorId }));
+        const r = await withDice(F.runRule, r0.many || r0.party ? { rule, who: r0.party ? party() : statusRefs(msg.who) } : picked ? { rule, sceneId: syncSceneId, id: String(msg.id) } : { rule });
         send({ to: from, type: "orders-done", notes: [r.text.replace(/\n/g, ", ")] });
         break;
       }
@@ -7177,8 +7327,8 @@ function endScripts(ref) {
 // stack: the buttons whose scripts are running, which PRESS presses as they are by themselves.
 // Returns what it did, as pressButton does: whether its own button hit or worked, if it pressed that, else any of those it pressed.
 async function doScript(job, prog, what, stack) {
-  const { from, ref, scene } = job;
-  const sc = stateNow(scene);
+  const { from, ref } = job;
+  const sc = stateNow(job.scene);
   const place = { weather: weatherInfo(sc), inside: await isInside(sc, ref, from) };
   const abilities = await foundry(F.actorAbilities, { ...ref, place });
   let run = `${from}-${Date.now()}-${++scriptRuns}`;
@@ -7193,7 +7343,7 @@ async function doScript(job, prog, what, stack) {
     const off = () => { if (job.off) throw new CalledOff(); };
     off();
     if (job.free) return requireDm(from);
-    while (turnIn(scene)?.waiting.some((f) => f.turnId === job.turnId)) await new Promise((r) => setTimeout(r, 250)); // somebody acts in between
+    while (turnIn(job.scene)?.waiting.some((f) => f.turnId === job.turnId)) await new Promise((r) => setTimeout(r, 250)); // somebody acts in between
     off();
     const s = actingSession(from);
     if (!s || refOf(from, s).key !== ref.key) throw new CalledOff();
@@ -7238,7 +7388,7 @@ async function doScript(job, prog, what, stack) {
     },
   };
   const r = await Mac.runMacro(prog, abilities, (count, sides) => foundry(F.rollDice, { count, sides, run }),
-    (a) => a.op === "act" ? act(sc, [ref.enemy ? { id: ref.tokenId } : { userId: ref.userId }], a.act, a.seconds, false) : scriptMusic(a, scene), place, can);
+    (a) => a.op === "act" ? act(sc, [ref.enemy ? { id: ref.tokenId } : { userId: ref.userId }], a.act, a.seconds, false) : scriptMusic(a, job.scene), place, can);
   await post(r.lines, r.details);
   const mine = did.filter((d) => d.key === stack.at(-1));
   return { ok: !did.length || (mine.length ? mine : did).some((d) => d.ok), damage: hurt };
@@ -8838,9 +8988,18 @@ function loadEntry(scene, id) {
 // The party on the road of a travel scene.
 const travel = Travel({
   send,
+  foundry,
+  scenes: () => states.values(),
   behave,
   walk: walkEnemy,
   write: writeTokens,
+  follows: (sc, b) => !!b.owners?.length && !b.dead && !b.body && !riders.driverOf(sc, b.id) && !riders.carried(sc, enemyKey(b.id)) && (behave.isFollowing(b) || !!playerIn("", b.id)),
+  put(sc, key, id, at) {
+    const who = key ? playerKey(key) : enemyKey(id);
+    const moved = placeBeing(sc, who, at);
+    zoneUpdate(sc, who, at.x, at.z, at.y, null); // (nothing goes off because of it)
+    return moved;
+  },
   playedAt: (b) => !!ridePlace(b.id) || [...possessed.values()].some((p) => p.enemy && p.tokenId === b.id),
   walkers: (sc) => [...sessions].filter(([key, s]) => s.scene === sc.name && !s.bodyElsewhere && !downNow.get(key) && (s.at || s.position) && !riders.carried(sc, playerKey(key)))
     .map(([key, s]) => ({ key, s, alone: !led.has(key) && !playerIn(key, "") && ![...possessed.values()].some((p) => p.ownerId === key) })),
@@ -9309,7 +9468,7 @@ function onItsWay(scene, id) {
 }
 
 async function broadcastPositions() {
-  if (broadcasting || !page || !syncSceneId) return;
+  if (broadcasting || renaming || !page || !syncSceneId) return;
   if (sessions.size === 0 && dms.size === 0) return;
   broadcasting = true;
   try {
@@ -9376,7 +9535,7 @@ setInterval(() => {
 
 let ticking = false;
 setInterval(async () => {
-  if (ticking || !page) return;
+  if (ticking || !page || renaming) return;
   ticking = true;
   try {
     await flushMoves();
@@ -9434,6 +9593,7 @@ const BOOT = Date.now().toString(36) + Math.random().toString(36).slice(2, 8); /
       console.warn("No asset library next to the rules bot: players will see placeholders for library objects.");
     }
     await clock.start().catch((e) => console.warn("Could not read Foundry's world time: " + e.message));
+    await travel.players().catch((e) => console.warn("Could not read who may set off: " + e.message));
     await newChars.load().catch((e) => console.warn("Could not read the settings for new characters: " + e.message));
     await foundry(F.charDrop, { finished: !newChars.rerolls() }).catch((e) => console.warn("Could not delete old rolled characters: " + e.message));
     await restorePlayers().catch((e) => console.warn("Could not bring back the disconnected characters: " + e.message));

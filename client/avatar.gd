@@ -37,7 +37,7 @@ const StatusIcons := preload("res://status_icons.gd")
 const Moves := preload("res://whole_moves.gd")
 const ObjectFigure := preload("res://object_figure.gd")
 const MODEL_SCALE := 0.45      # the models are about 2.2 units tall; 1 grid square = ~1 m
-const STROLL_SPEED := 2.0      # slower than this it strolls, if the model can
+const STROLL_SPEED := 3.0      # slower than this it walks (players: 2.0), if the model can; else it runs
 const STROLL_ANIM_SPEED := 1.1
 const WALK_ANIM_SPEED := 2.0   # squares per second at which the walk animation looks right
 const BLEND_TIME := 0.2

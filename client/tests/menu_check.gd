@@ -44,10 +44,10 @@ func _ready() -> void:
 			get_window().size = Vector2i(int(xy[0]), int(xy[1]))
 	await _wait(20)
 	_msg({"type": "joined", "role": "dm", "name": "GM"})
-	_msg({"type": "system", "can": ["attack", "abilities", "morale", "reaction", "partyInitiative", "misery", "graves"], "initiative": "party",
+	_msg({"type": "system", "can": ["attack", "abilities", "morale", "reaction", "giveBetter", "partyInitiative", "misery", "graves"], "initiative": "party",
 		"initiativeWords": {"party": "party d6", "individual": "individual d20", "hint": "Click to switch."},
-		"gmRolls": [{"rule": "misery", "name": "Misery check", "hint": "The daily roll."}],
-		"creatureRolls": [{"rule": "morale", "name": "Morale check", "hint": "Whether it flees."}, {"rule": "reaction", "name": "Reaction", "hint": "How it takes to the players."}]})
+		"gmRolls": [{"rule": "misery", "name": "Misery check", "hint": "The daily roll."}, {"rule": "giveBetter", "name": "Party gets better", "hint": "One more for everybody.", "party": true}],
+		"creatureRolls": [{"rule": "morale", "name": "Morale check", "hint": "Whether it flees."}, {"rule": "reaction", "name": "Reaction", "hint": "How it takes to the players."}, {"rule": "giveBetter", "name": "Gets better", "hint": "One more for each.", "many": true}]})
 	_msg({"type": "enemy-types", "types": [{"id": "skeleton-minion", "name": "Skeleton Minion"}, {"id": "skeleton-warrior", "name": "Skeleton Warrior"}]})
 	await _wait(20)
 	dm = m.dm

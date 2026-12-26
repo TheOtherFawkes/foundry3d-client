@@ -5,11 +5,12 @@ extends Node3D
 # Scene data (scene_view.gd keeps it, this draws it):
 #   "sky": {k: "dark" | "image", t: "file:..." (a picture all around: Library category "sky" or a
 #          file of the host), h: hour of the day,
-#          c: 1 = the hour of the world clock (world_clock.gd)}. Older words for a picture: NAMED.
+#          c: 1 = the hour of the world clock (world_clock.gd),
+#          dusk, night: "file:..." = the pictures for those, else NAMED}. Older words for a picture: NAMED.
 #   "distance": {on 0|1, d = how far players see (m), trees, hills, mountains, clouds 0|1 = what
 #          stands on the horizon, size = how tall that is in percent}; DEFAULTS
 #
-# With an hour the scene's own picture is the sky of the day; the DUSK and NIGHT ones fade in and
+# With an hour the scene's own picture is the sky of the day; those for dusk and night fade in and
 # out as the sun moves. How light the scene is, where the sun stands and which colour the distance
 # fades to are read from the picture, so any picture works. With the world clock, how fast that goes
 # and how light it is come from the GM's two curves.
@@ -207,12 +208,17 @@ static func pictures(data) -> Array:
 		return []
 	var out := [NAMED.get(k, str(sk.get("t", "")))]
 	if sk.has("h") or sk.has("c"):
-		out += [NAMED["dusk"], NAMED["night"]]
+		out += [at_time(sk, "dusk"), at_time(sk, "night")]
 	var dist := clean(data.get("distance"))
 	for l in LAYERS:
 		if dist[l[0]] == 1:
 			out.append(l[1])
 	return out
+
+
+# The picture for "dusk" or "night": the one the GM chose, else the usual one.
+static func at_time(sk: Dictionary, time: String) -> String:
+	return str(sk[time]) if sk.has(time) else NAMED[time]
 
 
 func _ready() -> void:
@@ -352,10 +358,10 @@ func forget_failures() -> void:
 
 # ---------------- The sky ----------------
 
-# One of the skies that are shown: {tex, top, low, ambient, sun = light 0-1, at = where its sun is or null}.
-func _one(id: String, shown := true) -> Dictionary:
+# One of the skies that are shown (time: "dusk", "night" or "" = the scene's own): {tex, top, low, ambient, sun = light 0-1, at = where its sun is or null}.
+func _one(id: String, shown := true, time := "") -> Dictionary:
 	var word = NAMED.find_key(id)
-	var p: Array = PLAIN[word if word != null else "day"]
+	var p: Array = PLAIN[time if time != "" else word if word != null else "day"]
 	var out := {"tex": _picture(id) if shown else null, "top": p[0], "low": p[1], "ambient": p[2], "sun": p[3], "at": null}
 	if out["tex"] != null or (not shown and _known.has(id)):
 		var k: Dictionary = _known[id]
@@ -368,7 +374,7 @@ func _one(id: String, shown := true) -> Dictionary:
 		out["sun"] = maxf(day, 0.15)
 		out["low"] = k["low"]
 		out["at"] = k["sun"]
-		if id == NAMED["night"]:
+		if time == "night" or id == NAMED["night"]:
 			out["low"] = k["low_even"]
 			if not k.has("even_tex"):
 				k["even_tex"] = ImageTexture.create_from_image(k["even"])
@@ -395,6 +401,7 @@ func apply() -> void:
 			view.sun.rotation_degrees = Vector3(-55, 30, 0)
 		return
 	var ids: Array = [sky["t"], sky["t"]]
+	var times := ["", ""]
 	var mixed := 0.0
 	var hour: float = view.sky_hour()
 	var clocked: bool = sky.has("c")
@@ -408,10 +415,11 @@ func apply() -> void:
 		if clocked:
 			dawn = minf(_seen_at[1] * 2.0, 1.0)
 			day = maxf(_seen_at[1] * 2.0 - 1.0, 0.0)
-		ids = [NAMED["night"], NAMED["dusk"]] if day <= 0.0 else [NAMED["dusk"], sky["t"]]
+		times = ["night", "dusk"] if day <= 0.0 else ["dusk", ""]
+		ids = times.map(func(w): return at_time(sky, w) if w != "" else sky["t"])
 		mixed = dawn if day <= 0.0 else day
-	var a := _one(ids[0])
-	var b := _one(ids[1]) if ids[1] != ids[0] else a
+	var a := _one(ids[0], true, times[0])
+	var b := _one(ids[1], true, times[1])
 	ambient = (a["ambient"] as Color).lerp(b["ambient"], mixed)
 	var shine := lerpf(a["sun"], b["sun"], mixed)
 	if clocked:

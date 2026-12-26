@@ -24,6 +24,7 @@ var _list: GroupList
 var _menu: PopupMenu
 var _go: Button
 var _speed: SpinBox
+var _players: CheckBox         # they may set off too
 var _status: Label
 var _syncing := false
 var _spoken := ""              # the scene the speed below was set for by hand
@@ -63,6 +64,12 @@ func build(owner_dm, scene_part: VBoxContainer, play_part: VBoxContainer, ground
 	row = dm.builder._row(play_box, "")
 	_go = dm._button(row, "Set off", _toggle)
 	_status = _text(row, "")
+	_players = CheckBox.new()
+	_players.text = "Players can set off too"
+	_players.tooltip_text = "On: while the party stands, any player in the scene can set off with a key; their screen says which. Only you can stop.\nCounts for all travel scenes in this world."
+	_players.focus_mode = Control.FOCUS_NONE
+	_players.toggled.connect(func(yes: bool): dm.send.call({"type": "travel-players", "on": yes}))
+	play_box.add_child(_players)
 	_speed = dm.builder._spin(dm.builder._row(play_box, "Speed (m/s)"), 0.0, 100.0, 0.1, 1.2)
 	_speed.tooltip_text = "How fast the party walks, for this trip. The scene's own speed is set in Scene mode."
 	_speed.value_changed.connect(func(v):
@@ -210,6 +217,11 @@ func _show_status() -> void:
 
 # ---------------- Both ----------------
 
+func renamed(was: String, now: String) -> void:
+	if _spoken == was:
+		_spoken = now
+
+
 # Shows the settings and the walk of the scene that is open, in the mode in use.
 func sync() -> void:
 	if _on == null:
@@ -235,9 +247,10 @@ func sync() -> void:
 			_fill_list()
 		var trip: Dictionary = dm.view.road.trip
 		var going := bool(trip.get("on", false))
+		_players.set_pressed_no_signal(bool(trip.get("p", false)))
 		_go.text = "Stop" if going else "Set off"
 		_go.tooltip_text = "The party stops where it is: for a camp or an encounter. Set off goes on from there." if going else \
-				"The party walks along the road by itself, from where it stands. Players can drift within the group. Friendly creatures beside them come along; a fight stops the walk."
+				"Brings everybody onto the road, wherever they ran, and the party walks along it by itself. Players can drift within the group. Friendly creatures beside them come along; a fight stops the walk."
 		if _spoken != dm.loaded_scene:
 			_speed.value = float(t["v"]) if not trip.has("v") or not going else float(trip["v"])
 	elif _list != null:

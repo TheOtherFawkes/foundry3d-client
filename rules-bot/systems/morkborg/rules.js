@@ -52,6 +52,10 @@ module.exports = (data) => {
   // ---------- Attacks, step by step ----------
 
   const isCharacter = (actor) => actor?.type === "character";
+  // How often a character may get better: the GM gives these. Nobody has touched theirs yet = the GM's number to start with.
+  const BETTER = "flags.foundry3d.counts.better";
+  const betterAtStart = () => Number(game.user.getFlag("foundry3d", "betterAtStart")) || 0;
+  const betterLeft = (actor) => Math.max(0, Math.floor(Number(actor.flags?.foundry3d?.counts?.better ?? betterAtStart()) || 0));
   const t = (key) => game.i18n.localize(key);
   // Whoever attacks a character doesn't roll for it, not even another character: the one attacked rolls to
   // dodge. (The owner's word: "all attacks on players automatically hit, and players must roll Dodge".)
@@ -964,8 +968,11 @@ module.exports = (data) => {
       const left = [{ row: [{ text: `HP  ${hp}`, size: 18, width: 150 },
         button("-1", { kind: "hp", delta: -1 }, "HP -1"), button("+1", { kind: "hp", delta: 1 }, "HP +1"), button("Broken", { kind: "broken" }, "Broken")] }];
       left.push({ row: [label(`Omens  ${omens}`), button("Spend", { kind: "omen" }, "Spend Omen"), button("Roll", { kind: "omens" }, "Roll Omens")] });
-      left.push({ row: [label(`Silver  ${num(sys.silver)}`),
-        { button: "Get better...", action: { kind: "getBetter" }, ask: { title: "Get better", text: "The GM decides when a character gets better. Roll it now?" } }] });
+      left.push({ row: [label(`Silver  ${num(sys.silver)}`)] });
+      if (isCharacter(actor)) {
+        const { words } = data.better, n = betterLeft(actor);
+        left.push({ row: [{ ...label(`${words.name}  ${n}`), tip: words.tip }, ...(n ? [{ button: words.button, action: { kind: "getBetter" }, ask: { title: words.name, text: words.ask } }] : [])] });
+      }
       left.push({ section: "REST" });
       left.push({ row: [{ choice: [["short", "Short rest"], ["long", "Long rest"]], form: "rest", field: "length" },
         { choice: [["eat", "Eat and drink"], ["donteat", "No food or drink"], ["starve", "Starving"]], form: "rest", field: "food" }] });
@@ -1238,6 +1245,7 @@ module.exports = (data) => {
       if (isCharacter(doc)) {
         add("omens.value", t("MB.Omens"), { kind: "number" });
         add("omens.max", "Most Omens", { kind: "number" });
+        out.push({ path: BETTER, label: data.better.words.name, kind: "number", value: betterLeft(doc), hint: data.better.words.field });
         add("powerUses.value", "Powers left today", { kind: "number" });
         add("powerUses.max", "Powers a day", { kind: "number" });
       }
@@ -1418,11 +1426,17 @@ module.exports = (data) => {
     },
     // What the GM can switch in Settings > Gameplay (README, "Settings of the game system"). set: { id: on }, null = as usual.
     async switches({ set }) {
+      const out = [];
       const own = game.settings.settings.get("morkborg.trackAmmo");
-      if (!own) return [];
-      const to = set === null ? own.default !== false : set?.ammo;
-      if (typeof to === "boolean" && to !== tracksAmmo()) await game.settings.set("morkborg", "trackAmmo", to);
-      return [{ id: "ammo", ...data.ammo.setting, on: tracksAmmo() }];
+      if (own) {
+        const to = set === null ? own.default !== false : set?.ammo;
+        if (typeof to === "boolean" && to !== tracksAmmo()) await game.settings.set("morkborg", "trackAmmo", to);
+        out.push({ id: "ammo", ...data.ammo.setting, on: tracksAmmo() });
+      }
+      const n = set === null ? 0 : Math.floor(Number(set?.better));
+      if (n >= 0 && n !== betterAtStart()) await game.user.setFlag("foundry3d", "betterAtStart", n);
+      out.push({ id: "better", ...data.better.setting, number: betterAtStart() });
+      return out;
     },
 
     // What an item costs, in silver. null = nobody has said.
@@ -1478,9 +1492,45 @@ module.exports = (data) => {
       return { text: r.text };
     },
 
+    // The system's own Getting Better, for one of those the GM gave. It only shows a scroll it finds in chat: here they get it.
     async getBetter({ actor }) {
+      const { words } = data.better, n = betterLeft(actor);
+      if (!isCharacter(actor) || !n) throw new Error(words.none);
       const m = await load("actor/get-better.js");
-      return card(actor, () => m.getBetter(actor), "Done: see your sheet.");
+      const table = CONFIG.RollTable.documentClass.prototype, own = Object.getOwnPropertyDescriptor(table, "draw"), draw = table.draw;
+      const draws = [];
+      await actor.update({ [BETTER]: n - 1 });
+      table.draw = async function (...args) {
+        const d = await draw.apply(this, args);
+        draws.push(d);
+        return d;
+      };
+      let r;
+      try {
+        r = await card(actor, () => m.getBetter(actor), "Done: see your sheet.");
+      } catch (e) {
+        await actor.update({ [BETTER]: n }); // nothing came of it
+        throw e;
+      } finally {
+        if (own) Object.defineProperty(table, "draw", own); else delete table.draw;
+      }
+      const found = (await Promise.all(draws.flatMap((d) => d?.results || []).map((e) => fromUuid(e.documentUuid)))).filter((i) => i?.documentName === "Item");
+      if (!found.length) return r;
+      await actor.createEmbeddedDocuments("Item", found.map((i) => { const { name, type, img, system } = i.toObject(); return { name, type, img, system }; }));
+      const text = found.map((i) => words.found.replace("{name}", actor.name).replace("{item}", i.name)).join("\n");
+      await tell(esc(text), null, actor);
+      return { text: r.text + "\n" + text };
+    },
+    // The GM gives one to each of them.
+    async giveBetter({ actors }) {
+      const { words } = data.better;
+      const list = actors.filter((a) => isCharacter(a) && this.fallen({ actor: a })?.state !== "dead");
+      if (!list.length) throw new Error(words.nobody);
+      for (const actor of list) {
+        await actor.update({ [BETTER]: betterLeft(actor) + 1 });
+        await tell(esc(words.given.replace("{name}", actor.name)), null, actor);
+      }
+      return { text: words.gave.replace("{names}", list.map((a) => `${a.name} (${betterLeft(a)})`).join(", ")) };
     },
 
     async morale({ actor }) {

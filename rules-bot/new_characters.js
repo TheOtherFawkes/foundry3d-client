@@ -12,7 +12,7 @@
 // ---------- These run in the bot's Foundry page ----------
 
 // set = what changes: { newCharacter, rerolls }, null = back to the usual. player, on = lets that one roll once more, or not.
-// switches = those of the rules module that change: { id: on }.
+// switches = those of the rules module that change: { id: on, or a number }.
 async function gameplay({ set, player, on, switches }) {
   if (set === null) await game.user.setFlag("foundry3d", "gameplay", "{}");
   else if (set) await game.user.setFlag("foundry3d", "gameplay", JSON.stringify({ ...JSON.parse(game.user.getFlag("foundry3d", "gameplay") || "{}"), ...set }));
