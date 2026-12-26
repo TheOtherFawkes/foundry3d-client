@@ -4058,11 +4058,24 @@ async function handle(from, msg) {
       }
       case "travel-set": {
         // The party sets off along the road of a travel scene, stops, or goes at another speed.
-        requireDm(from);
-        const sc = await stateOf(sceneOf(msg));
+        // A player may only set off, in the scene they are in, if the GM lets them.
+        if (!dms.has(from)) {
+          const s = msg.on ? actingSession(from) : null;
+          if (!s || !travel.playersMay()) throw new Error("The GM says when the party sets off.");
+          if (stateNow(s.scene).trip?.on) break;
+          if (downNow.get(s.ownerId || from)) throw new Error("You can't do that now.");
+          msg.scene = s.scene;
+          delete msg.v;
+        }
+        const sc = await stateOf(dms.has(from) ? sceneOf(msg) : msg.scene);
         if (msg.on && !isLive(sc.name)) throw new Error("The players aren't in this scene: show it to them first.");
         if (msg.on && turnIn(sc.name)) throw new Error("End the fight first, then the party can go on.");
         await travel.set(sc, !!msg.on, Number.isFinite(msg.v) ? msg.v : undefined);
+        break;
+      }
+      case "travel-players": {
+        requireDm(from);
+        await travel.players(!!msg.on);
         break;
       }
       case "graves-set": {
@@ -8928,6 +8941,8 @@ function loadEntry(scene, id) {
 // The party on the road of a travel scene.
 const travel = Travel({
   send,
+  foundry,
+  scenes: () => states.values(),
   behave,
   walk: walkEnemy,
   write: writeTokens,
@@ -9531,6 +9546,7 @@ const BOOT = Date.now().toString(36) + Math.random().toString(36).slice(2, 8); /
       console.warn("No asset library next to the rules bot: players will see placeholders for library objects.");
     }
     await clock.start().catch((e) => console.warn("Could not read Foundry's world time: " + e.message));
+    await travel.players().catch((e) => console.warn("Could not read who may set off: " + e.message));
     await newChars.load().catch((e) => console.warn("Could not read the settings for new characters: " + e.message));
     await foundry(F.charDrop, { finished: !newChars.rerolls() }).catch((e) => console.warn("Could not delete old rolled characters: " + e.message));
     await restorePlayers().catch((e) => console.warn("Could not bring back the disconnected characters: " + e.message));

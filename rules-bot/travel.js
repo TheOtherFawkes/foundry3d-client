@@ -28,13 +28,20 @@ function clean(t, pal, num, kind) {
   };
 }
 
-// on = what this needs from bot.js: send(data), walkers(sc) [{ key, s, alone: nobody is in it }] (alive, in the scene),
+// Runs in Foundry's page: whether players may set off as well, for the whole world (on the bot's user).
+async function playersMay({ set }) {
+  if (typeof set === "boolean") await game.user.setFlag("foundry3d", "playersSetOff", set);
+  return !!game.user.getFlag("foundry3d", "playersSetOff");
+}
+
+// on = what this needs from bot.js: send(data), foundry(fn, arg), scenes() (all that are open), walkers(sc) [{ key, s, alone: nobody is in it }] (alive, in the scene),
 //   follows(sc, b): it goes with a player, or one plays it, put(sc, key or null, creature id or null, at) puts them there at once,
 //   step(sc, key, s, points, write), playedAt(b), behave, walk(sc, id, from, path, speed), write(list)
 module.exports = (on) => {
   const road = (sc) => (sc.scene?.travel?.on ? sc.scene.travel : null);
   const middle = (sc) => (sc.trip ? sc.trip.s + (sc.trip.on ? (sc.trip.v * (Date.now() - sc.trip.at)) / 1000 : 0) : 0);
-  const message = (to, sc) => ({ to, type: "travel", scene: sc.name, on: !!sc.trip?.on, s: r2(middle(sc)), v: sc.trip?.v ?? road(sc)?.v ?? 0 });
+  let may = false; // players too
+  const message = (to, sc) => ({ to, type: "travel", scene: sc.name, p: may ? 1 : 0, on: !!sc.trip?.on, s: r2(middle(sc)), v: sc.trip?.v ?? road(sc)?.v ?? 0 });
 
   // Place number i in the group, two abreast from its front on: [x, z from the middle].
   function place(sc, i) {
@@ -141,6 +148,10 @@ module.exports = (on) => {
 
   function tick(sc) {
     const trip = sc.trip, t = road(sc);
+    if (!!t !== !!sc.hadRoad) {
+      sc.hadRoad = !!t;
+      if (t) on.send(message("all", sc));
+    }
     if (!trip) return;
     if (t && t.v !== trip.base) { // the GM changed the scene's own speed
       rebase(sc);
@@ -177,6 +188,12 @@ module.exports = (on) => {
     });
   }
 
-  return { set, tick, message, beside, place, road, middle };
+  // The GM lets players set off as well, or not any more. Without a value: as it was kept.
+  async function players(set) {
+    may = await on.foundry(playersMay, { set });
+    for (const sc of on.scenes()) if (road(sc)) on.send(message("all", sc));
+  }
+
+  return { players, playersMay: () => may, set, tick, message, beside, place, road, middle };
 };
 module.exports.clean = clean;

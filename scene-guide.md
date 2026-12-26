@@ -278,6 +278,7 @@ A scene the party walks through by itself while the players talk: an endless roa
 
 - **Make one:** File > New, World window in Scene mode, tick **Travel scene**. Path and Shoulder are textures; Clutter is what stands beside the path (click it for the list with "How often", + adds a clutter list or the object picked in the Library). Path width, how dense and how far out the clutter stands, walking speed and group spread are below it. Sky, hour, weather and draw distance are the scene's own, as in any scene. Save and Show to players as usual.
 - **Set off:** World window in Play mode, **Set off**. It first brings everybody back onto the road, wherever they ran, also characters nobody is playing and creatures that follow a player. **Stop** halts the party for a camp or an encounter, Set off goes on from there. The speed can be changed on the way. The trip ends when another scene is shown.
+- **Players can set off too** (below Set off, off at first): while the party stands, any player in the scene can start the walk with O; their screen says so. Only the GM can stop it. It counts for all travel scenes of the world.
 - **Players** walk along by themselves, also while typing or with a window open. W and S let them get a little ahead or fall back, A and D move them sideways, the mouse looks around. They stay on the path and within the group's spread.
 - Characters nobody is playing and friendly creatures within 12 squares come along. Neutral and hostile creatures stay where they are.
 - A fight stops the trip. Set off again afterwards.

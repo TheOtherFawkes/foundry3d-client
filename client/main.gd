@@ -2125,7 +2125,7 @@ func _on_module_message(msg: Dictionary) -> void:
 				en["leg"] = (en["node"] as Node3D).position
 				en["speed"] = maxf(float(msg.get("speed", ENEMY_SPEED)), 0.01)
 		"travel":
-			view.road.trip = {"on": bool(msg.get("on", false)), "s": float(msg.get("s", 0.0)), "v": maxf(0.0, float(msg.get("v", 0.0)))}
+			view.road.trip = {"p": bool(msg.get("p", false)), "on": bool(msg.get("on", false)), "s": float(msg.get("s", 0.0)), "v": maxf(0.0, float(msg.get("v", 0.0)))}
 			if is_dm:
 				dm.travel_ui.sync()
 		"route-get":
@@ -2868,6 +2868,12 @@ func _path_point() -> Array:
 # plays only watches them pass.
 func _travels() -> bool:
 	return view.road.moving() and load_state == "" and not view.scene_loading and not party.waiting and not (is_dm and possess_enemy)
+
+
+# Whether we can start that walk: the GM lets players do it, and nothing is in the way.
+func _may_set_off() -> bool:
+	return view.road.on() and not view.road.moving() and (is_dm or bool(view.road.trip.get("p", false))) and load_state == "" \
+			and not bool(turn_msg.get("active", false)) and not death.active()
 
 
 # Send what we recorded since the last send, if we moved or turned.
@@ -4330,6 +4336,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			_toggle_window("animate")
 			get_viewport().set_input_as_handled()
 			return
+		if event.is_action_pressed("set_off") and _may_set_off():
+			_send({"type": "travel-set", "on": true, "scene": load_name})
+			get_viewport().set_input_as_handled()
+			return
 		if event.is_action_pressed("torch"):
 			_toggle_torch()
 			get_viewport().set_input_as_handled()
@@ -4605,6 +4615,8 @@ func _update_use_hint() -> void:
 		var order: String = followers.hint(_mouse_aim())
 		if order != "" and text.length() < 90:
 			text += ("     " if text != "" else "") + order
+		if _may_set_off() and text.length() < 90:
+			text += ("     " if text != "" else "") + InputActions.key_text("set_off") + ": set off along the road"
 		if text == "":
 			text = graves.text_near(token.position)
 	hud.set_hint(area.hint() if area.active() else pointer.hint() if pointer.measuring else text)

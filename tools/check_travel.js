@@ -191,6 +191,27 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   errors.splice(0, errors.length, ...errors.filter((e) => !/fight/.test(e)));
   await press();
   await until(() => mike.see("true and m._travels()"), "afterwards they can");
+
+  // Players set off themselves, if the GM lets them.
+  await press();
+  await until(async () => !(await mike.see("true and m._travels()")), "stopped");
+  check(!(await mike.see("true and m._may_set_off()")), "a player can't set off by himself");
+  await mike.ask({ do: "m._send({'type': 'travel-set', 'on': true, 'scene': 'hall'})" });
+  await until(() => errors.some((e) => /The GM says when/.test(e)), "nor by a message");
+  errors.length = 0;
+  await gm.ask({ do: "m.dm.travel_ui._players.set_pressed(true)" });
+  await until(() => mike.see("true and m._may_set_off()"), "the GM lets players do it");
+  await until(() => gm.see("m.dm.travel_ui._players.button_pressed and m.view.road.trip['p']"), "... and the tick stays");
+  await wait(300);
+  if (shots) await mike.shot("travel-hint");
+  await mike.ask({ key: "O" });
+  await until(() => mike.see("true and m._travels()"), "with the key he sets off");
+  await until(() => gm.see("m.dm.travel_ui._go.text == 'Stop'"), "the GM can stop it");
+  await mike.ask({ do: "m._send({'type': 'travel-set', 'on': false, 'scene': 'hall'})" });
+  await until(() => errors.some((e) => /The GM says when/.test(e)), "a player can't");
+  errors.length = 0;
+  await gm.ask({ do: "m.dm.travel_ui._players.set_pressed(false)" });
+  await until(() => mike.see("not m.view.road.trip['p']"), "the GM takes it back");
   check(!errors.length, "no error messages" + (errors.length ? ": " + errors.join(" / ") : ""));
   console.log(problems() ? problems() + " problems" : "All fine.");
   process.exit(problems() ? 1 : 0);

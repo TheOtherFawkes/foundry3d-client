@@ -113,6 +113,7 @@ static var ACTIONS := [
 	{"id": "handouts", "mode": "player", "keys": [[KEY_N, 0]], "label": "handouts: what the GM has shown you"},
 	{"id": "animate", "mode": "player", "keys": [[KEY_Q, 0]], "label": "animations: wave, bow, sit, dance ..."},
 	{"id": "torch", "mode": "player", "keys": [[KEY_L, 0]], "label": "take your torch or put it away"},
+	{"id": "set_off", "mode": "player", "keys": [[KEY_O, 0]], "label": "on a travel scene, if the GM lets players: the party sets off"},
 	{"id": "next_character", "mode": "player", "keys": [[KEY_X, 0]], "group": "party", "label": "your next / previous character (in a fight: the one whose turn it is)", "name": "next character"},
 	{"id": "previous_character", "mode": "player", "keys": [[KEY_X, M_SHIFT]], "group": "party", "name": "previous character"},
 	{"id": "followers", "mode": "player", "keys": [[KEY_Z, 0]], "group": "followers", "label": "your followers: stay here or follow / go to where you look", "name": "followers: stay here / follow me"},

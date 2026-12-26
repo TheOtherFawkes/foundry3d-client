@@ -1355,3 +1355,9 @@ Build order (set 2026-12-12; one step per build):
 - **Tipped objects and creatures** (`footing.gd`): what lies on its side rests on the ground with its real lowest side and follows slopes; the gizmo's arrows turn with it.
 - **Night horizon:** sky pictures are evened out around the horizon (`scene_sky.gd _evened`), so no glow of the photographed place is left. Check: `tests/night_check.tscn`.
 - **Light levels** are the rules' own three (`scene_fx.gd light_at`: darkness, low light, fully lit), by each light's bright and dim range. Floors between storeys stop light too. The GM reads them in Selection > Light (Play mode). Check: `tests/light_check.tscn`.
+
+### Players can set off (owner ask, built 2026-12-26, awaiting the owner's test)
+
+- **Owner's words:** "There should also be a player option to "Head off." that the GM can enable or disable." Tick "Players can set off too" under Set off in World (Play mode); off at first; for the whole world (flag `foundry3d.playersSetOff` of the bot's user).
+- Players press O while the party stands (`main.gd _may_set_off`); the hint on their screen says so. They can't stop it or change the speed.
+- Messages: GM `travel-players {on}`; `travel` carries `p`; `travel-set {on: true}` also from players.
