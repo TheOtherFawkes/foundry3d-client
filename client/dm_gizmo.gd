@@ -7,6 +7,8 @@ extends "res://addons/gizmo3d/gizmo3D.gd"
 # and undo and File > Save work as for any other move. Everything else that is
 # picked (rooms, walls, wall ends, doors, windows, stairs, effects, floors,
 # markers) shares one stand-in: dm_builder.gd's _move_by moves it, as for a drag.
+#   An object's own axes are those of the tightest box around its shape, and it turns around
+#   that box's middle (shape_axes.gd): stand-in = the object's place * _frame().
 #   Only what the picked things can do shows: doors and windows slide along their
 #   wall, a room's side and a wall's end move flat and don't turn.
 #   Snapping: on (objects 0.25 m; walls and the like the Segment size; whole squares
@@ -20,7 +22,9 @@ extends "res://addons/gizmo3d/gizmo3D.gd"
 
 const SceneView := preload("res://scene_view.gd")
 const Props := preload("res://props.gd")
+const Models := preload("res://models.gd")
 const InputActions := preload("res://input_actions.gd")
+const ShapeAxes := preload("res://shape_axes.gd")
 const LIGHT_H := 1.5   # scene_fx.gd: how high a light shines above its level without its own "h"
 const SOUND_H := 1.0   # and a sound plays
 const STICK_REACH := 1.5  # how far behind a moved object a surface may be to re-stick on
@@ -31,13 +35,15 @@ var _holder: Node3D          # the stand-ins
 var _items: Array = []       # [{"t": "prop" | "light" | "sound" | "sticker" | "built" | "join", "i": id or index, "node": stand-in}]
 const SQUARES := ["effect", "zone", "checkpoint"]   # sit on whole squares
 const OPENINGS := ["door", "window"]
-var own_axes := false        # T: the picked thing's own axes, not the world's
+var own_axes := true         # T: the picked thing's own axes, not the world's
+var _alone := false          # only one stand-in
 var _built_wait := 0         # frames until a big selection's place is worked out again
 var _state: Array = []       # what was picked, and where, when _sync last looked
 var _key := ""               # what the stand-ins were made for
 var _start := {}             # stand-in -> its transform when the drag began
 var _stood := {}             # stand-in -> its object stood on the ground when this drag began
 var _lift_of := {}           # stand-in -> this drag lifts it instead of re-sticking
+var _moved := false          # this drag has changed something
 var _joins: Array = []       # the added scenes that move in this drag: [entry, as it was]
 var _no_pick: Array = []     # meshes left out of the surface test while they move
 
@@ -132,6 +138,7 @@ func _sync() -> void:
 		for it in _items:
 			(it["node"] as Node).queue_free()
 		_items = []
+		_alone = want.size() == 1
 		for w0 in want:
 			var n := Node3D.new()
 			_holder.add_child(n)
@@ -271,7 +278,7 @@ func _place(it: Dictionary) -> void:
 		if not view.props.has(it["i"]) or view.props[it["i"]]["node"] == null:
 			return
 		var g: Transform3D = (view.props[it["i"]]["node"] as Node3D).global_transform
-		n.global_transform = Transform3D(g.basis.orthonormalized(), g.origin)
+		n.global_transform = Transform3D(g.basis.orthonormalized(), g.origin) * _frame(int(it["i"]))
 	elif it["t"] == "join":
 		for j in dm.joins:
 			if j["id"] == it["i"]:
@@ -291,8 +298,27 @@ func _place(it: Dictionary) -> void:
 		n.global_transform = Transform3D(Basis(), view.global_transform * Vector3(float(e["x"]), float(e["y"]) + h, float(e["z"])))
 
 
+# Where the middle and the axes of object id's shape are, seen from the object (its size in it).
+# Of several picked ones only the middle is used: they move and turn along the world's axes.
+func _frame(id: int) -> Transform3D:
+	var o: Dictionary = view.props[id]
+	var kind: String = o["kind"]
+	var v := float(o.get("v", 1.0))
+	var f := Transform3D()
+	if _alone:
+		var key := "%s|%d" % [kind, o["seed"]]  # (generated ones differ)
+		if Models.is_kind(kind):  # (one that isn't here yet has another shape later)
+			key = "%s|%s|%d" % [kind, Models._load(kind).is_empty(), view.shapes_known]
+		f = ShapeAxes.of(o["node"], key, v)
+	else:
+		f.origin = view.footing.bounds(kind).get_center() * Vector3(1, v, 1)
+	f.origin *= float(o["size"])
+	return f
+
+
 func _on_begin(m) -> void:
 	dm.undo_mark("Turn" if m == TransformMode.ROTATE else "Move")
+	_moved = false
 	_start.clear()
 	_lift_of.clear()
 	_stood.clear()
@@ -310,6 +336,9 @@ func _on_begin(m) -> void:
 
 
 func _on_changed(m, _value) -> void:
+	if not _moved and _items.all(func(it): return not _start.has(it["node"]) or (it["node"] as Node3D).global_transform.is_equal_approx(_start[it["node"]])):
+		return  # held, not moved: raising by nothing would take it off the ground it follows
+	_moved = true
 	var fx_moved := false
 	for it in _items:
 		var n: Node3D = it["node"]
@@ -421,7 +450,7 @@ func _apply_join(it: Dictionary) -> void:
 # A drag along the object's outward direction (an arrow off its surface, or a
 # square that holds that direction) lifts it; others re-stick.
 func _lifts(id: int, n: Node3D) -> bool:
-	var out := ((_start[n] as Transform3D).basis * _out_local(_mount_of(id))).normalized()
+	var out := (((_start[n] as Transform3D) * _frame(id).affine_inverse()).basis * _out_local(_mount_of(id))).normalized()
 	var b := transform.basis
 	var pl: int = _edit.plane
 	if pl >= TransformPlane.X and pl <= TransformPlane.Z:
@@ -501,7 +530,7 @@ func _stick(id: int, g: Transform3D) -> Transform3D:
 	if nn.dot(out) < 0.0:
 		nn = -nn  # the side facing the object
 	var p: Vector3 = s["position"]
-	if snapping:
+	if snapping and not use_local_space:  # (along its own axes the steps are its own too)
 		var sp := p.snapped(Vector3(translate_snap, translate_snap, translate_snap))
 		p = sp - nn * nn.dot(sp - p)  # the grid point, kept on the surface
 	var off: float = dm.mount_offset(str(o["kind"]), mount, float(o["size"]), float(o.get("v", 1.0)), p)
@@ -519,20 +548,22 @@ func _apply_prop(it: Dictionary, rotating: bool) -> void:
 		return
 	var o: Dictionary = view.props[id]
 	var n: Node3D = it["node"]
-	var g := Transform3D(n.global_transform.basis.orthonormalized(), n.global_transform.origin)
+	var f := _frame(id)
+	var g := Transform3D(n.global_transform.basis.orthonormalized(), n.global_transform.origin) * f.affine_inverse()
+	g.basis = g.basis.orthonormalized()
 	var lift: bool = _lift_of.get(n, false)
 	var to_view := view.global_transform.affine_inverse()
 	# What stands on the ground goes on doing so, unless it is lifted or tilted by hand.
 	if not _stood.has(n):
 		_stood[n] = view.footing.rests(id)
 	var over := {} if rotating or o.get("t", false) else _surface_toward(g.origin, Vector3.UP)
-	if _stood[n] and (over.is_empty() or view.footing.is_ground(over, float(o["y"]))) and not lift and not dm.free_place and (not rotating or absf(g.basis.y.y - (_start[n] as Transform3D).basis.orthonormalized().y.y) < 0.0005):
+	if _stood[n] and (over.is_empty() or view.footing.is_ground(over, float(o["y"]))) and not lift and not dm.free_place and (not rotating or absf(g.basis.y.y - ((_start[n] as Transform3D).basis * f.basis.inverse()).orthonormalized().y.y) < 0.0005):
 		var at := to_view * g
 		view.move_prop(id, at.origin.x, at.origin.z)
 		view.turn_prop(id, at.basis.get_euler().y)
 		view.footing.put(id)
 		n.global_transform = view.global_transform * Transform3D(Basis.from_euler(Vector3(float(o.get("rx", 0.0)), o["rot"], float(o.get("rz", 0.0)))),
-				(o["node"] as Node3D).position)
+				(o["node"] as Node3D).position) * f
 		return
 	if o.get("t", false):
 		if lift:
@@ -541,10 +572,11 @@ func _apply_prop(it: Dictionary, rotating: bool) -> void:
 		else:
 			var q := to_view * g.origin
 			o["y"] = view.terrain_y(Vector2(q.x, q.z))
-			g.origin = view.global_transform * Vector3(q.x, float(o["y"]) + float(o.get("h", 0.0)), q.z)
+			if not rotating:  # (turned around its middle, its foot goes up or down)
+				g.origin = view.global_transform * Vector3(q.x, float(o["y"]) + float(o.get("h", 0.0)), q.z)
 	elif not rotating and not lift and not dm.free_place:
 		g = _stick(id, g)
-	n.global_transform = g
+	n.global_transform = g * f
 	var l := to_view * g
 	var e := l.basis.get_euler()
 	o["x"] = l.origin.x

@@ -17,6 +17,7 @@ const NAME := 0
 const TICK := 1
 
 signal picked(id: String)
+signal none_picked             # in the viewer: nothing of all this (`none`)
 signal filtered                # the search, the ticks or the tags changed: shows() may differ
 
 var type := "object"           # "object", "texture" or "all": both, with buttons to show one kind (set in setup)
@@ -54,6 +55,9 @@ const RECENT_FILE := "user://recent_assets.json"
 const RECENT_MOST := 30
 static var _recent = null      # item keys, the last used first; the same for every list
 var _recent_shown: Array = []  # ... as this list shows them
+var asked := ""                # the viewer was opened to choose for this (dm_mode.gd browse); "" = to look around
+var none := ""                 # ... and what choosing nothing is called there ("" = something has to be chosen)
+var several := true            # ... and whether more than one can be used
 var _kinds := {}               # "" / "texture" / "object" -> its button (type "all")
 var _viewer                    # asset_viewer.gd, once it was opened
 var _adder: PopupPanel         # "+ Tag": type or pick a tag for what is picked
@@ -151,7 +155,8 @@ func _key(id: String, of := "") -> String:
 
 # list: [{"id", "name", "label", "pack"}]. label: what the list shows.
 # of: "object" or "texture", for a list of both.
-func set_items(list: Array, of := "") -> void:
+# known: the tags have them from another list already.
+func set_items(list: Array, of := "", known := false) -> void:
 	var reg := []
 	var pre := _key("", of)
 	for key in _items.keys():
@@ -165,7 +170,8 @@ func set_items(list: Array, of := "") -> void:
 		reg.append({"key": key, "name": it["name"], "label": it["label"], "pack": it["pack"]})
 	_order.sort_custom(func(a, b): return str(_items[a]["name"]).naturalnocasecmp_to(str(_items[b]["name"])) < 0)
 	_picked = _picked.filter(func(k): return _items.has(k))
-	tags.register(of if of != "" else type, reg)
+	if not known:
+		tags.register(of if of != "" else type, reg)
 	_refilter()
 	if _viewer != null and _viewer.visible:
 		_viewer.renew()
@@ -194,11 +200,14 @@ func shows(id: String, of := "") -> bool:
 # ---------------- Large pictures (asset_viewer.gd) ----------------
 
 func _browse_button(parent: Control) -> void:
-	_button(parent, "Browse...", func():
-		if _viewer == null:
-			_viewer = load("res://asset_viewer.gd").new()  # (it needs this script: a preload would be a loop)
-			add_child(_viewer)
-		_viewer.open(self)).tooltip_text = "Large pictures of everything in this list, to look through.\nNothing in the scene changes."
+	_button(parent, "Browse...", browse).tooltip_text = "Large pictures of everything in this list, to look through.\nNothing in the scene changes."
+
+
+func browse() -> void:
+	if _viewer == null:
+		_viewer = load("res://asset_viewer.gd").new()  # (it needs this script: a preload would be a loop)
+		add_child(_viewer)
+	_viewer.open(self)
 
 
 # The viewer's list starts as the small one stands: its items, search and ticks.

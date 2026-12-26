@@ -1417,43 +1417,14 @@ func _update_transform(shift : bool) -> Vector3:
 			_apply_transform(smotion, snap)
 			return smotion
 		TransformMode.TRANSLATE:
-			var tmotion_mask : Vector3
-			var tplane : Plane
-			var tplane_mv = false
-			
-			match _edit.plane:
-				TransformPlane.VIEW:
-					tplane = Plane(_get_camera_normal(), _edit.center)
-				TransformPlane.X:
-					tmotion_mask = transform.basis[0].normalized()
-					tplane = Plane(tmotion_mask.cross(tmotion_mask.cross(_get_camera_normal())).normalized(), _edit.center)
-				TransformPlane.Y:
-					tmotion_mask = transform.basis[1].normalized()
-					tplane = Plane(tmotion_mask.cross(tmotion_mask.cross(_get_camera_normal())).normalized(), _edit.center)
-				TransformPlane.Z:
-					tmotion_mask = transform.basis[2].normalized()
-					tplane = Plane(tmotion_mask.cross(tmotion_mask.cross(_get_camera_normal())).normalized(), _edit.center)
-				TransformPlane.YZ:
-					tplane = Plane(transform.basis[0].normalized(), _edit.center)
-					tplane_mv = true
-				TransformPlane.XZ:
-					tplane = Plane(transform.basis[1].normalized(), _edit.center)
-					tplane_mv = true
-				TransformPlane.XY:
-					tplane = Plane(transform.basis[2].normalized(), _edit.center)
-					tplane_mv = true
-			
-			var tintersection := tplane.intersects_ray(ray_pos, ray)
-			if tintersection == null:
-				return Vector3.ZERO
-			
-			var tclick := tplane.intersects_ray(_edit.click_ray_pos, _edit.click_ray)
-			if tclick == null:
-				return Vector3.ZERO
-			
-			var tmotion = tintersection - tclick
-			if _edit.plane != TransformPlane.VIEW and !tplane_mv:
-				tmotion = tmotion_mask.dot(tmotion) * tmotion_mask
+			# Changed for this game: see _drag_along and _drag_on.
+			var tbasis := _edit.original.basis  # (the live one can change while a dragged thing is put on a surface)
+			var tmotion : Vector3
+			if _edit.plane >= TransformPlane.X and _edit.plane <= TransformPlane.Z:
+				var taxis := tbasis[_edit.plane - TransformPlane.X].normalized()
+				tmotion = taxis * _drag_along(taxis)
+			else:
+				tmotion = _drag_on(_get_camera_normal() if _edit.plane == TransformPlane.VIEW else tbasis[_edit.plane - TransformPlane.YZ].normalized())
 			
 			# Disable local transformation for TRANSFORM_VIEW
 			var tlocal_coords := use_local_space and _edit.plane != TransformPlane.VIEW
@@ -1461,7 +1432,7 @@ func _update_transform(shift : bool) -> Vector3:
 			if snapping:
 				snap = get_translate_snap()
 			if tlocal_coords:
-				tmotion = transform.basis.inverse() * tmotion
+				tmotion = tbasis.inverse() * tmotion
 			
 			tmotion = _edit_translate(tmotion)
 			
@@ -1499,7 +1470,7 @@ func _update_transform(shift : bool) -> Vector3:
 					local_axis = Vector3(0, 0, 1)
 			
 			if _edit.plane != TransformPlane.VIEW:
-				global_axis = (transform.basis * local_axis).normalized()
+				global_axis = (_edit.original.basis * local_axis).normalized()
 			
 			var rintersection := rplane.intersects_ray(ray_pos, ray)
 			if rintersection == null:
@@ -1562,6 +1533,86 @@ func _update_transform(shift : bool) -> Vector3:
 	
 	return Vector3.ZERO
 
+# Added for this game. The original asks where the mouse ray meets a plane through the axis. Seen
+# nearly along the axis (up and down, from above) that is far beyond the horizon a few pixels
+# further, and things flew hundreds of metres away.
+
+## How little of a direction may be seen (1 = seen from the side) for the mouse to stay exactly on
+## the thing. Less than that, a pixel moves it as far as it would there: never more than twice as
+## far as straight across the screen.
+const LEAST_SEEN := 0.5
+const END_ON := 0.08
+
+## How far along an axis (length 1) the mouse has moved since the click.
+func _drag_along(axis : Vector3) -> float:
+	var camera := get_viewport().get_camera_3d()
+	var at := _edit.click_camera.affine_inverse() * (_edit.center + axis * _edit.click_scale * GIZMO_ARROW_OFFSET)
+	var dir := _edit.click_camera.basis.inverse() * axis
+	var projection := camera.get_camera_projection()
+	var half := get_viewport().get_visible_rect().size / 2.0
+	var depth := 1.0
+	var closer := 0.0  # how the depth grows along the axis, as a part of it
+	if camera.projection != Camera3D.PROJECTION_ORTHOGONAL:
+		depth = -at.z
+		if depth <= 0.0:
+			return 0.0
+		closer = -dir.z / depth
+	# Pixels the arrow moves on the screen for the first bit of the way.
+	var per := Vector2(projection.x.x * half.x * (dir.x - at.x * closer), -projection.y.y * half.y * (dir.y - at.y * closer)) / depth
+	var across := absf(projection.y.y) * half.y / depth
+	var least := across * LEAST_SEEN
+	var seen := per.length()
+	# Seen from its end it has no direction on the screen: up is forward along it.
+	var way := per / seen if seen > across * END_ON else Vector2.UP
+	var moved := (_edit.mouse_pos - _edit.click_pos).dot(way)
+	if seen <= least:
+		return moved / least
+	# Exactly under the mouse, until a pixel is worth too much; from there on evenly.
+	var slow := sqrt(seen * least)
+	if moved * closer > seen - slow:
+		var until := (seen - slow) / closer
+		return until / slow + (moved - until) / least
+	return moved / (seen - moved * closer)
+
+## How far on a plane through the centre (normal: length 1) the mouse has moved since the click.
+func _drag_on(normal : Vector3) -> Vector3:
+	var click := _edit.click_ray
+	var seen := normal.dot(click)
+	var least := 0.1
+	var turned := Basis()
+	if absf(seen) < LEAST_SEEN:
+		# Seen from its edge: as if it were tilted towards the camera.
+		var hinge := normal.cross(click).normalized()
+		if hinge.is_zero_approx():
+			return Vector3.ZERO
+		var by := asin(LEAST_SEEN) - asin(absf(seen))
+		turned = Basis(hinge, by)
+		if absf((turned * normal).dot(click)) < absf(seen):
+			turned = Basis(hinge, -by)
+		least = LEAST_SEEN * 0.5
+	var facing := turned * normal
+	var plane := Plane(facing, _edit.center)
+	var from = plane.intersects_ray(_edit.click_ray_pos, click)
+	if from == null:
+		return Vector3.ZERO
+	# Not beyond where the plane gets lost in the distance: it stops there.
+	var side := signf(facing.dot(click))
+	var far := func(p : Vector2) -> bool: return facing.dot(_get_ray(p)) * side < least
+	var point := _edit.mouse_pos
+	if far.call(point):
+		var near := _edit.click_pos
+		if far.call(near):
+			return Vector3.ZERO
+		for i in 20:
+			var mid := (near + point) / 2.0
+			if far.call(mid):
+				point = mid
+			else:
+				near = mid
+		point = near
+	var to = plane.intersects_ray(_get_ray_pos(point), _get_ray(point))
+	return turned.inverse() * (to - from) if to != null else Vector3.ZERO
+
 func _apply_transform(motion : Vector3, snap : float) -> void:
 	var is_local_coords := use_local_space and _edit.plane != TransformPlane.VIEW
 	for key in _selections:
@@ -1573,6 +1624,9 @@ func _apply_transform(motion : Vector3, snap : float) -> void:
 func _compute_edit(point: Vector2) -> void:
 	_edit.click_ray = _get_ray(point)
 	_edit.click_ray_pos = _get_ray_pos(point)
+	_edit.click_pos = point
+	_edit.click_camera = get_viewport().get_camera_3d().global_transform
+	_edit.click_scale = _gizmo_scale
 	_edit.plane = TransformPlane.VIEW
 	_update_transform_gizmo()
 	_edit.center = transform.origin

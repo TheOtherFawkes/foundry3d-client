@@ -75,7 +75,23 @@ function install(system) {
     };
     return { items: (r.items || []).filter((e) => actor.items.get(e.id)), money: (r.money || []).map((m) => ({ ...m, n: moneyOf(actor, m.path) })) };
   };
-  globalThis.foundry3dCore = { system, hpPath, hp, setHp, abilityList, abilityOf, usable, noHp, isDead, moneyAt, moneyOf, loot };
+  // Whether a creature (its token) breathes and walks as a whole, where its model has no animations for that
+  // (client/whole_moves.gd). Flag foundry3d.lively of its kind's actor, else all do but vehicles that are things:
+  // pulled ones, and those that look like an object. The token's own flag goes before it.
+  const livelyByKind = (t) => {
+    const f = t.flags?.foundry3d || {}, kind = game.actors.get(t.actorId)?.getFlag("foundry3d", "lively");
+    if (typeof kind === "boolean") return kind;
+    if (!f.ride) return true;
+    let look = null;
+    try { look = JSON.parse(f.look || "null"); } catch { /* damaged: none */ }
+    // (without a look it is the model it was placed with: a figure of the game, client/avatar.gd MODEL_CHOICES, or an object)
+    const thing = look ? !!look.obj : !!f.model && !/^(skeleton-.+|knight|barbarian|mage|rogue|rogue-hooded|flat)$/.test(f.model);
+    return f.ride.m !== "haul" && !thing;
+  };
+  const lively = (t) => (typeof t.flags?.foundry3d?.lively === "boolean" ? t.flags.foundry3d.lively : livelyByKind(t));
+  // Only what differs from its kind is kept with a token.
+  const setLively = (t, on) => t.update({ "flags.foundry3d.lively": on === livelyByKind(t) ? null : on });
+  globalThis.foundry3dCore = { lively, setLively, system, hpPath, hp, setHp, abilityList, abilityOf, usable, noHp, isDead, moneyAt, moneyOf, loot };
 }
 
 module.exports = { install };

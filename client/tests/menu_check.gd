@@ -191,7 +191,13 @@ func _play() -> void:
 	await _look("Play, Looks of its kind...", {"Looks of its kind": dm.looks_window.get_child(0, false)})
 	dm.looks_window.hide()
 	dm._set_selection(["a", "b"])
+	# (the second one looks like an object, which has no animations of its own)
+	var folk := func(model: String) -> Dictionary: return {"type": "positions", "scene": "crypt", "players": [], "enemies": [
+		{"id": "a", "name": "Skeleton 1", "type": "skeleton-minion", "x": 0.0, "z": 0.0, "rot": 0.0, "hp": 4, "maxHp": 4, "dead": false},
+		{"id": "b", "name": "Skeleton 2", "type": "skeleton-warrior", "model": model, "x": 1.0, "z": 0.0, "rot": 0.0, "hp": 6, "maxHp": 6, "dead": false}]}
+	_msg(folk.call("table"))
 	await _look("Play, picked two creatures")
+	_msg(folk.call(""))
 	dm._set_selection(["a"])
 	for o in [["wanders and runs away", {"move": "wander", "centre": [0, 0, 0], "flee": {"on": 1}}, "wander"], ["patrols, stopped", {"move": "patrol", "points": [[0, 0, 0], [1, 0, 0]]}, "held"]]:
 		var own: Dictionary = dm.Behave.START.duplicate(true)

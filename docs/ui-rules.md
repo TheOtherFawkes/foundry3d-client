@@ -25,6 +25,9 @@ the player screen.
   mode or help text.
 - The two GM modes are named "Scene" and "Play".
 - When something is renamed, its label, id and every help text change together.
+- **Textures, pictures, skies and objects are chosen by their pictures (owner, 2026-12-26).** A control
+  that holds one is a button with its small picture and name; a click opens the picture browser
+  (`dm_mode.gd browse`). Never a drop-down list of names.
 - **Same name = same view (owner, 2026-12-25).** What has the same name in Scene and in
   Play mode shows the same things in both. What would look different gets another name:
   the fix is a second name, or one content for both, never one name with two contents.
@@ -182,8 +185,8 @@ name field.
 - Every GM hotkey checks the current mode (Scene or Play) before acting.
 - Tab never fires while a text field has focus.
 - N works in Play mode only. T is Turn-based on/off in Play mode and, in
-  Scene mode (Select), switches the gizmo between the object's own axes and
-  the world's.
+  Scene mode (Select), switches the gizmo between the object's own axes (at first:
+  along its length, width and height) and the world's.
 - R in Select: rotate the selection. R with a placing tool: rotate the next item to
   be placed. Both turn 90°; Shift+R turns the other way. Ctrl+wheel turns 15°
   (Objects: the one in hand, never what is under the mouse; Select: picked objects,
@@ -216,6 +219,10 @@ name field.
      window, macro editor, sheet import).
   2. Clear the target. (A left click on nothing does the same.)
   3. Open the Game menu, which frees the cursor.
+- The Game menu lists every window a player can open, with its key as it is set
+  now beside it, so nobody has to know the keys. A click does what the key does.
+  What can't open just now is grey, and its tooltip says why. A new player window
+  needs its row in `settings.gd WINDOWS` and its line in `main.gd _toggle_window`.
 - The screen stays empty but for the pieces of `client/hud.gd`: nothing docks
   there, windows open only when the player asks. Everything that shows all the
   time is such a piece, so the player can move, resize and hide it (Edit HUD).

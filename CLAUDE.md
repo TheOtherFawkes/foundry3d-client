@@ -1046,11 +1046,19 @@ Build order (set 2026-12-12; one step per build):
 ### Gizmo for everything, build grid, storeys that meet (owner ask, built 2026-12-23, awaiting the owner's test)
 
 - **Gizmo:** on whatever Select picks. Objects, lights, sounds and stickers as before; the rest shares one stand-in (`dm_gizmo.gd`, "built"), written back through `dm_builder.gd _move_by`, which always starts from the snapshot (`_take_snapshot`). Doors and windows only slide along their wall; effects, floor squares and roofs move by whole squares and never overwrite one that doesn't move; what is built turns by 90°. Doors, windows and wall pieces go with their wall on its own level. A new thing Select can pick needs its lines in `_take_snapshot`, `_move_by` and `dm_gizmo.gd _allow`.
-- `addons/gizmo3d/gizmo3D.gd` is changed for this in one place (marked): a plane square shows only when both its axes are on.
+- `addons/gizmo3d/gizmo3D.gd` is changed for this (marked): a plane square shows only when both its axes are on, and see the next section.
 - **View switches** are in the View menu too, Show roofs also in the Roof tool: the owner wants these twice.
 - **Grid:** `client/build_grid.gd`, Scene mode, setting `show_gm_grid`.
 - **Storeys:** one step up = the wall height, no 0.5 m between (`step_level`, `_storey`); an existing floor within 0.55 m is taken instead, for older scenes. The Generator still leaves 0.5 m.
 - **Foundations** only under the lowest storey on terrain (`scene_view.gd _upstairs`); an upper one used to get one too, painted with the room's plain wall texture, which kit walls never show.
+
+### Gizmo: no jumps, axes along the shape (owner asks, built 2026-12-26, awaiting the owner's test)
+
+- **Owner's words:** raising or lowering an item "jumps WILDLY far away some times"; "The axis should be oriented with any given objects largest spacial dimensions. So a flat piece of paper should be able to rotate properly".
+- **The jump** had nothing to do with parents: the original asks where the mouse ray meets a plane through the axis, and looking down along an up-and-down arrow that is hundreds of metres away after a few pixels. `gizmo3D.gd _drag_along` stays exactly under the mouse until a pixel is worth twice what it is straight across the screen, then goes on evenly; `_drag_on` does the same for the squares. Never go back to a bare ray and plane.
+- **Axes:** `client/shape_axes.gd` = the tightest box around the drawn shape and its middle, cached per kind. Things without flat sides that aren't thin or long (trees, creatures) keep the axes they stand by, because their tightest box leans anyhow. `dm_gizmo.gd _frame` lays them on the stand-in; the object's saved place and turn aren't touched by picking it. Several picked = the world's axes.
+- Object axes are on at first (T switches). Both files know nothing of the builder, for the players' gizmo later.
+- Check: `tests/gizmo_check.tscn` (`xvfb-run`; `-- --axes` lists the Library's objects with turned axes).
 
 ### Smooth terrain editing (owner ask, built 2026-12-23, awaiting the owner's test)
 
@@ -1274,3 +1282,24 @@ Build order (set 2026-12-12; one step per build):
 - A creature whose place changed without a way (`enemy-path`) is put there; clients never let it walk straight, as that leads through rock.
 - Loose things dragged with Select follow the cave floor under the mouse (`dm_builder.gd _on_cave`), copies keep their height above it.
 - Checks: `godot --headless --path client res://tests/cave_move_check.tscn`, `node tools/check_cave_moves.js` (a new way to move or make something needs its step there).
+
+### Game menu with every window (owner ask, built 2026-12-26, awaiting the owner's test)
+
+- **Owner's words:** "so players don't have to memorize hotkeys." Esc lists every window a player can open with its key, as set in Settings; a click opens it.
+- A new player window needs its row in `settings.gd WINDOWS` and its line in `main.gd _toggle_window` (its hotkey goes through there too) and, if it can't always open, in `_why_not_open`.
+- Check: `node tools/check_game_menu.js`.
+
+### Picture browser everywhere (owner report, built 2026-12-26, awaiting the owner's test)
+
+- **Owner's words:** "The texture picking on the Selection: Object still opens the old list, rather than our nice texture/object picker."
+- `dm_mode.gd browse(what, title, now, done, none, several)` opens the Browse window to choose a texture, an object or a sky; every single choice goes through it. In Selection's fields: a property of type String with the hint `texture:<name of none>` (`texture_field.gd`). Never a drop-down list of names again.
+- Kept as they were, with Browse... in them: New walls / floors / objects (scale, turn and tint are there too), and the object list for creatures (it shows each one on the creature while you look).
+- A laid item can look like any object: `look` = a built-in kind (as before) or `asset:...`, that one in its own size (`scene_view.gd _laid_model`, `bot.js laidLook`).
+- Check: `tests/viewer_check.tscn` (`-- --only=fields`).
+
+### Breathing and walking can be switched off (owner report, built 2026-12-26, awaiting the owner's test)
+
+- **Owner's words:** "The dynamic "breathing" animation is terrific for the unanimated models, but there's no way to disable it. Now I have carts that walk and breathe too."
+- Selection > Breathes and walks, only for those that move by `whole_moves.gd`; Set for its kind = all of the same actor, new ones too. `rules-bot/core.js lively` decides: token flag `foundry3d.lively`, else the kind's actor flag, else on, but off for vehicles that are pulled or look like an object. Only what differs from the kind is kept on the token.
+- Off = no breathing, no steps or hops, whatever "Gets along" says; attacks, falling over and Animate still show. Positions carry `nb: 1`. Messages (GM): `lively-set {ids, on, kind?}`; `enemy-place` entries may carry `lively`.
+- Check: `node tools/check_vehicles.js`.

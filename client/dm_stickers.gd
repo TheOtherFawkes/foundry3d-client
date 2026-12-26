@@ -390,18 +390,11 @@ func fields(add: Callable, i: int) -> void:
 		else:
 			fx.repaint(view.stickers[i])
 	var put_v := func(k: String, cut: bool) -> Callable: return set_v.bind(k, cut)
-	var ids: Array = Textures.BUILT_IN.keys()
-	ids.append_array(Textures.library_ids())
-	for f in dm.tex_files:
-		if f is String and Textures.is_valid_file(f):
-			ids.append("file:" + f)
-	if not it.call()["t"] in ids:
-		ids.append(it.call()["t"])
 	add.call("Name", TYPE_STRING, get_v.call("name", ""), func(v): put_v.call("name", false).call(str(v).replace("\"", "").strip_edges()),
 			"Trigger scripts show and hide it by this name: SHOW \"name\", HIDE \"name\". Several may share one.")
 	add.call("Shown at start", TYPE_BOOL, get_v.call("on", true), put_v.call("on", false), "Off: players see it only once a trigger script shows it. You see it faintly.")
-	add.call("Picture", TYPE_INT, func(): return maxi(0, ids.find(it.call().get("t", ""))), func(v): put_v.call("t", false).call(ids[clampi(int(v), 0, ids.size() - 1)]),
-			"Your own pictures: Library > From my computer.", PROPERTY_HINT_ENUM, dm._inspect_enum(ids.map(func(id): return Textures.label(id))))
+	add.call("Picture", TYPE_STRING, get_v.call("t", ""), func(v): put_v.call("t", false).call(str(v)),
+			"Opens the pictures to choose from. Your own: Library > From my computer.", PROPERTY_HINT_NONE, "texture:")
 	for k in ["w", "h"]:
 		add.call("Width" if k == "w" else "Height", TYPE_FLOAT, func(): return snappedf(float(it.call().get(k, 1.0)) * fx.grown(it.call()), 0.001),
 				func(v): put_v.call(k, true).call(maxf(0.01, v) / fx.grown(it.call())), "In squares. Shift+wheel resizes both.")

@@ -324,6 +324,7 @@ async function getPositions({ sceneId, tokens, sceneTag }) {
       ...(Number(t.disposition) >= 0 && !f.body && !f.ride ? { tr: 1 } : {}), // neutral or friendly: players can ask it to trade
       ...(f.ownTurn ? { ot: 1 } : {}), // has its own place in a fight, also with a rider or as a follower
       ...(f.easy ? { eg: 1 } : {}), // difficult ground (ground.js) is nothing to it
+      ...(foundry3dCore.lively(t) ? {} : { nb: 1 }), // doesn't breathe or walk as a whole
       ride: f.ride || null, // its seats, and who is on them (riders.js)
       on: f.riders || null,
       hl: f.hauler || null,
@@ -1054,6 +1055,7 @@ async function enemyPlace({ sceneId, list, types }) {
   for (const [i, t] of created.entries()) {
     const h = list[i].h;
     if (h && (Number(t.actor?.getFlag("foundry3d", "height")) || 50) !== h) await t.actor?.update({ "flags.foundry3d.height": h });
+    if (typeof list[i].lively === "boolean") await foundry3dCore.setLively(t, list[i].lively);
   }
   return created.map((t) => t.id);
 }
@@ -2401,6 +2403,19 @@ async function setTick({ sceneId, ids, key, on }) {
   await scene.updateEmbeddedDocuments("Token", ids.filter((id) => scene.tokens.get(id)).map((id) => ({ _id: id, [`flags.foundry3d.${key}`]: on })));
 }
 
+// Whether creatures breathe and walk as a whole (core.js lively): those, or all of their kinds, new ones too.
+async function setLively({ sceneId, ids, kind, on }) {
+  const scene = game.scenes.get(sceneId), tokens = ids.map((id) => scene.tokens.get(id)).filter(Boolean);
+  if (!kind) {
+    for (const t of tokens) await foundry3dCore.setLively(t, on);
+    return;
+  }
+  const actors = [...new Set(tokens.map((t) => t.actorId))].filter((id) => game.actors.get(id));
+  for (const id of actors) await game.actors.get(id).update({ "flags.foundry3d.lively": on });
+  const own = scene.tokens.filter((t) => actors.includes(t.actorId) && typeof t.flags?.foundry3d?.lively === "boolean");
+  if (own.length) await scene.updateEmbeddedDocuments("Token", own.map((t) => ({ _id: t.id, "flags.foundry3d.lively": null })));
+}
+
 // What kind of vehicle a creature is (riders.js clean; null = none), who is on it, and who pulls it.
 async function setRide({ sceneId, list }) {
   const scene = game.scenes.get(sceneId);
@@ -2481,6 +2496,7 @@ async function disableCanvas() {
 }
 
 module.exports = {
+  setLively,
   setRide,
   loads,
   freeHands,

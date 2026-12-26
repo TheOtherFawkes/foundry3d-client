@@ -54,6 +54,20 @@ const RING_WIDTHS := [1.0, 50.0]  # cm
 # The settings each tab's "Reset this tab" puts back, in tab order.
 const TAB_KEYS := [["quality", "download", "fullscreen", "fov"], ["vol_master", "vol_music", "vol_ambient", "vol_effects"],
 	["mouse_sens", "invert_y", "gm_pan_speed", "gm_orbit_speed", "gm_invert_orbit"], ["ui_scale", "reach_ring", "reach_ring_width", "reach_ring_color", "show_fx_icons", "show_gm_weather", "show_gm_grid", "show_gm_names"], []]
+# Every window a player can open, as the Game menu lists them: [id, name, its key's action, tooltip].
+# A new window needs its line here, and what opens it in main.gd _toggle_window.
+const WINDOWS := [
+	["sheet", "Character", "sheet", "Your character: hit points, items, abilities and story."],
+	["look", "Look", "look", "How your character looks."],
+	["roll_log", "Chat and dice", "roll_log", "Write, whisper, roll dice, and read every roll so far."],
+	["handouts", "Handouts", "handouts", "What the GM has shown you."],
+	["animate", "Animations", "animate", "Wave, bow, sit, dance ..."],
+	["macros", "Macros", "macros", "Your own buttons: write and change them."],
+	["cargo", "Cargo", "cargo", "What the cart or animal beside you carries, and who pulls it."],
+	["characters", "Characters", "", "All your characters, and making a new one."],
+	["help", "Keys", "help", "The keys for playing."],
+	["hud", "Edit HUD", "", "Move, resize and hide the pieces of your screen, and how many hotkeys you have."],
+]
 const GAMEPLAY := 4              # that tab
 const NEW_CHARACTER := [["ask", "Ask me each time"], ["allow", "Always allowed: the old one dies"], ["keep", "Always allowed: the old one is kept"], ["forbid", "Not allowed"]]
 
@@ -79,16 +93,14 @@ var _reset_armed := 0          # Controls: "Reset this tab" was clicked once; a 
 var _settings_panel: PanelContainer
 var _menu_panel: PanelContainer  # the Game menu
 var _menu_main: VBoxContainer  # its buttons
-var _characters_button: Button
 var _menu_confirm: VBoxContainer  # "Leave the game?"
-var _keys_button: Button
-var _return_button: Button
+var _menu_scroll: ScrollContainer
+var _menu_rows := []           # {button, key: Label, action}: the key beside each name follows Settings > Controls
 var _from_menu := false        # Settings was opened from the Game menu: closing goes back there
-var menu_keys: Callable        # set by main: shows the F1 Help overlay
 var menu_return_gm: Callable   # set by main: back to the GM view (Play as)
 var menu_leave: Callable       # set by main: leaves the game
-var menu_hud: Callable         # set by main: opens the HUD editor
-var menu_characters: Callable  # set by main: opens the Characters window
+var menu_open: Callable        # set by main: opens one of WINDOWS, by its id
+var menu_can: Callable         # set by main: "" = it can be opened now, else why not
 var send: Callable             # set by main: to the rules bot
 var is_gm: Callable            # set by main: true for the GM, in a world
 var _new_character: OptionButton
@@ -566,7 +578,7 @@ func _on_cancel() -> void:
 		close()
 	elif _menu_confirm.visible:
 		_menu_confirm.visible = false
-		_menu_main.visible = true
+		_menu_scroll.visible = true
 	else:
 		close_menu()
 
@@ -577,13 +589,23 @@ func open_menu() -> void:
 	_solid()
 	_from_menu = false
 	_settings_panel.visible = false
-	_menu_main.visible = true
+	_menu_scroll.visible = true
 	_menu_confirm.visible = false
-	_keys_button.text = "Keys (%s)" % InputActions.key_text("help")
-	_return_button.text = "Return to GM (%s)" % InputActions.key_text("return_gm")
-	_characters_button.visible = not menu_can_return.is_valid() or not bool(menu_can_return.call())  # the GM switches with Play as
-	_return_button.visible = menu_can_return.is_valid() and bool(menu_can_return.call())
+	var as_gm: bool = menu_can_return.is_valid() and bool(menu_can_return.call())
+	for row in _menu_rows:
+		var b: Button = row["button"]
+		var keys := InputActions.key_text(row["action"]) if row["action"] != "" else ""
+		(row["key"] as Label).text = "" if keys == "(none)" else keys
+		if row["id"] == "characters":
+			b.visible = not as_gm  # the GM switches with Play as
+		elif row["id"] == "return_gm":
+			b.visible = as_gm
+		elif row["tip"] != "":
+			var why := str(menu_can.call(row["id"])) if menu_can.is_valid() else ""
+			b.disabled = why != ""
+			b.tooltip_text = row["tip"] + ("\n" + why if why != "" else "")
 	_menu_panel.visible = true
+	_fit_menu()
 	_root.visible = true
 	InputActions.modal_open = true
 
@@ -620,30 +642,26 @@ func _build_menu() -> void:
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.add_theme_font_size_override("font_size", 20)
 	box.add_child(title)
+	_menu_scroll = ScrollContainer.new()  # (a low screen, or a large interface)
+	_menu_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	box.add_child(_menu_scroll)
 	_menu_main = VBoxContainer.new()
-	_menu_main.add_theme_constant_override("separation", 8)
-	box.add_child(_menu_main)
-	_menu_button(_menu_main, "Resume", close_menu).tooltip_text = "Back to the game (%s)." % InputActions.key_text("cancel")
-	_menu_button(_menu_main, "Settings", _open_settings_from_menu).tooltip_text = "Graphics, controls and interface, saved on this computer."
-	_keys_button = _menu_button(_menu_main, "Keys", func():
-		close_menu()
-		if menu_keys.is_valid():
-			menu_keys.call())
-	_keys_button.tooltip_text = "The keys for playing."
-	_characters_button = _menu_button(_menu_main, "Characters", func():
-		close_menu()
-		menu_characters.call())
-	_characters_button.tooltip_text = "All your characters, and making a new one."
-	_menu_button(_menu_main, "Edit HUD", func():
-		close_menu()
-		menu_hud.call()).tooltip_text = "Move, resize and hide the pieces of your screen, and how many hotkeys you have."
-	_return_button = _menu_button(_menu_main, "Return to GM", func():
+	_menu_main.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_menu_main.add_theme_constant_override("separation", 6)
+	_menu_scroll.add_child(_menu_main)
+	get_viewport().size_changed.connect(_fit_menu)
+	_menu_row("resume", "Resume", "cancel", close_menu).tooltip_text = "Back to the game."
+	for w in WINDOWS:
+		_menu_row(w[0], w[1], w[2], func():
+			close_menu()
+			menu_open.call(w[0]), w[3])
+	_menu_row("settings", "Settings", "", _open_settings_from_menu).tooltip_text = "Graphics, controls and interface, saved on this computer."
+	_menu_row("return_gm", "Return to GM", "return_gm", func():
 		close_menu()
 		if menu_return_gm.is_valid():
-			menu_return_gm.call())
-	_return_button.tooltip_text = "Stop playing this character and go back to the GM view."
-	_menu_button(_menu_main, "Leave game", func():
-		_menu_main.visible = false
+			menu_return_gm.call()).tooltip_text = "Stop playing this character and go back to the GM view."
+	_menu_row("leave", "Leave game", "", func():
+		_menu_scroll.visible = false
 		_menu_confirm.visible = true).tooltip_text = "Log out and go back to the start screen (asks first)."
 	_menu_confirm = VBoxContainer.new()
 	_menu_confirm.add_theme_constant_override("separation", 8)
@@ -659,7 +677,35 @@ func _build_menu() -> void:
 			menu_leave.call())
 	_menu_button(_menu_confirm, "Stay", func():
 		_menu_confirm.visible = false
-		_menu_main.visible = true)
+		_menu_scroll.visible = true)
+
+
+# As high as its rows, or as the screen lets it be.
+func _fit_menu() -> void:
+	if _menu_panel == null or not _menu_panel.visible:
+		return
+	var rows := _menu_main.get_combined_minimum_size()
+	_menu_scroll.custom_minimum_size = Vector2.ZERO
+	var frame := _menu_panel.get_combined_minimum_size().y - _menu_scroll.get_combined_minimum_size().y
+	_menu_scroll.custom_minimum_size = Vector2(rows.x + 12.0, minf(rows.y, _root.get_viewport_rect().size.y - frame - 16.0))
+	_menu_panel.reset_size()
+
+
+# A row of the Game menu: the name on the left, its key on the right. tip: only for WINDOWS.
+func _menu_row(id: String, text: String, action: String, cb: Callable, tip := "") -> Button:
+	var b := _menu_button(_menu_main, text, cb)
+	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	b.custom_minimum_size.x = 300.0
+	var key := Label.new()
+	key.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	key.offset_right = -10.0
+	key.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	key.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	key.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	key.modulate.a = 0.6
+	b.add_child(key)
+	_menu_rows.append({"id": id, "button": b, "key": key, "action": action, "tip": tip})
+	return b
 
 
 func _menu_button(parent: Control, text: String, cb: Callable) -> Button:

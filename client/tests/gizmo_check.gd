@@ -1,0 +1,355 @@
+extends Node
+# The Select tool's gizmo, with real mouse drags: nothing flies away, axes along the shape,
+# turning around the middle, and nothing changes by picking alone. On a screen of its own:
+#   xvfb-run -a godot --rendering-method gl_compatibility --path client res://tests/gizmo_check.tscn
+#   --axes  which objects of the Library get turned axes (shape_axes.gd), headless too
+#   SHOTS=<folder>  pictures
+
+const Models := preload("res://models.gd")
+const Props := preload("res://props.gd")
+const ShapeAxes := preload("res://shape_axes.gd")
+const MOVE := 2
+const TURN := 1
+
+var m
+var dm
+var v
+var g
+var bad := 0
+var table := -1
+var chest := -1
+var chair := -1
+
+
+func _ready() -> void:
+	_shapes()
+	if "--axes" in OS.get_cmdline_user_args():
+		_survey()
+		get_tree().quit()
+		return
+	m = load("res://main.tscn").instantiate()
+	add_child(m)
+	get_window().size = Vector2i(1280, 720)
+	await _wait(20)
+	_msg({"type": "joined", "role": "dm", "name": "GM"})
+	_msg({"type": "system", "can": [], "initiative": "party"})
+	await _wait(20)
+	dm = m.dm
+	v = dm.view
+	g = dm.gizmo
+	dm._set_tool("select")
+	table = v.add_prop("table", 0, 0, 0.4, 1.0)
+	chest = v.add_prop("chest", 0.1, 0.1, 0.9, 0.4)
+	v.set_prop_h(chest, 0.55)
+	v.attach_prop(chest, table)
+	chair = v.add_prop("chair", 2, 0, 0.3, 1.0)
+	v.set_prop_tilt(chair, 0.6, 0.5)
+	dm.panels.open_all(false)
+	var asked := OS.get_environment("SHOTS")
+	if asked != "":
+		await _shots(asked)
+	RenderingServer.render_loop_enabled = false  # (only what the game works out counts)
+	await _look([table], true, 1.0)
+	var start: String = JSON.stringify(v.to_data())
+	await _picking()
+	await _up_and_down()
+	await _squares()
+	await _turning()
+	await _several()
+	_is("undo gave back everything, to the last number", JSON.stringify(v.to_data()) == start)
+	print("All good." if bad == 0 else "%d WRONG" % bad)
+	get_tree().quit(mini(bad, 1))
+
+
+# ---------------- Axes of shapes ----------------
+
+func _shapes() -> void:
+	# A sheet of paper that lies crooked in its file, and beside its middle.
+	var how := Basis.from_euler(Vector3(0.5, 0.3, -0.4))
+	var paper := _box(Vector3(0.6, 0.004, 0.9), Transform3D(how, Vector3(2, 1, -3)))
+	var f := ShapeAxes.of(paper, "paper")
+	_is("paper: its axes lie along it", _same_lines(f.basis, how))
+	_is("paper: its middle", f.origin.distance_to(Vector3(2, 1, -3)) < 0.01)
+	_is("paper: Y is still the one that points up", f.basis.y.y > 0.7 and f.basis.determinant() > 0.99)
+	paper.free()
+	# A crate that is 6 degrees crooked: its sides tell.
+	var crate := _box(Vector3(1, 0.8, 1.2), Transform3D(Basis(Vector3.UP, 0.1), Vector3.ZERO))
+	_is("a slightly crooked crate", _same_lines(ShapeAxes.of(crate, "crate").basis, Basis(Vector3.UP, 0.1)))
+	crate.free()
+	# A flat sword that lies askew in its plane, without straight sides.
+	var sword := _box(Vector3(0.12, 0.01, 1.2), Transform3D(Basis(Vector3.UP, 0.6), Vector3.ZERO))
+	((sword.get_child(0) as MeshInstance3D).mesh) = _oval(0.06, 0.01, 0.6)
+	_is("a sword lying askew", _same_lines(ShapeAxes.of(sword, "sword").basis, Basis(Vector3.UP, 0.6)))
+	sword.free()
+	# Stretched, a leaning thing leans less.
+	var plank := _box(Vector3(0.2, 0.05, 3), Transform3D(Basis(Vector3.RIGHT, 0.5), Vector3(0, 1, 0)))
+	var tall := ShapeAxes.of(plank, "plank", 2.0)
+	var length := (Basis(Vector3.RIGHT, 0.5).z * Vector3(1, 2, 1)).normalized()
+	_is("stretched: its long side", range(3).any(func(i): return absf(tall.basis[i].dot(length)) > 0.99))
+	_is("stretched: its middle", tall.origin.distance_to(Vector3(0, 2, 0)) < 0.05)
+	plank.free()
+	var ball := Node3D.new()
+	var mi := MeshInstance3D.new()
+	mi.mesh = SphereMesh.new()
+	ball.add_child(mi)
+	_is("a ball keeps its own axes", ShapeAxes.of(ball, "ball").basis.is_equal_approx(Basis()))
+	ball.free()
+
+
+func _box(size: Vector3, at: Transform3D) -> Node3D:
+	var n := Node3D.new()
+	var mi := MeshInstance3D.new()
+	mi.mesh = BoxMesh.new()
+	(mi.mesh as BoxMesh).size = size
+	mi.transform = at
+	n.add_child(mi)
+	return n
+
+
+func _oval(x: float, y: float, z: float) -> Mesh:
+	var ball := SphereMesh.new()
+	var arrays := ball.get_mesh_arrays()
+	var pts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	for i in pts.size():
+		pts[i] *= Vector3(x, y, z) * 2.0
+	arrays[Mesh.ARRAY_VERTEX] = pts
+	var out := ArrayMesh.new()
+	out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return out
+
+
+func _same_lines(a: Basis, b: Basis) -> bool:
+	for i in 3:
+		if absf(a[i].dot(b.x)) < 0.999 and absf(a[i].dot(b.y)) < 0.999 and absf(a[i].dot(b.z)) < 0.999:
+			return false
+	return true
+
+
+func _survey() -> void:
+	var kinds: Array = Props.KINDS.keys() + Models.list().map(func(x): return x["kind"])
+	for k: String in kinds:
+		var n: Node3D = Models.instance(k) if Models.is_kind(k) else Props.build(k, {}, func(_s, _l): return null)
+		var q := ShapeAxes.of(n, k).basis.get_rotation_quaternion()
+		if q.get_angle() > 0.01:
+			print("turned %.1f° about %s: %s" % [rad_to_deg(q.get_angle()), q.get_axis().snappedf(0.1), k])
+		n.free()
+
+
+# ---------------- The gizmo ----------------
+
+func _picking() -> void:
+	var was := JSON.stringify(v.to_data())
+	for own in [true, false]:
+		for ids in [[table], [chest], [chair], [table, chair]]:
+			await _look(ids, own, 1.0)
+			var at := _arrow(1)
+			await _move(at)
+			await _button(true, at)
+			_is("the arrow is grabbed: %s, %s axes" % [ids.map(func(id): return v.props[id]["kind"]), "own" if own else "world"], g.editing and g._edit.mode == MOVE)
+			await _move(at + Vector2(1, 1))
+			await _move(at)
+			await _button(false, at)
+	_is("picking and holding change nothing", JSON.stringify(v.to_data()) == was)
+
+
+# Up and down from every side: about as far as the mouse says, never far away.
+func _up_and_down() -> void:
+	for own in [true, false]:
+		for pitch in [1.55, 1.28, 0.8]:
+			for off in [Vector3.ZERO, Vector3(0, 0, -3), Vector3(4, 0, 1)]:
+				for id in [table, chest, chair]:
+					await _look([id], own, pitch, off)
+					var name := "%s, %s axes, %.2f from above, view at %s" % [v.props[id]["kind"], "own" if own else "world", pitch, off]
+					var axis: Vector3 = g.transform.basis.y.normalized()
+					var at := _arrow(1)
+					if not Rect2(270, 60, 1000, 600).has_point(at):
+						continue
+					var hang := _on_parent()
+					for way in [-1, 1]:
+						var from: Vector3 = _node(id).global_position
+						var last := from
+						var step := 0.0
+						await _move(at)
+						await _button(true, at)
+						if g._edit.plane != 2:
+							await _button(false, at)
+							continue
+						for i in range(1, 16):
+							await _move(at + Vector2(0, way * i * 10))
+							var p: Vector3 = _node(id).global_position
+							step = maxf(step, p.distance_to(last))
+							last = p
+						await _button(false, at)
+						_is("no jump: %s (%.2f m)" % [name, step], step <= 1.3)
+						_is("not far away: %s (%.2f m)" % [name, last.distance_to(from)], last.distance_to(from) < 6.0)
+						_is("along the arrow: %s" % name, (last - from).cross(axis).length() < 0.02)
+						_is("the chest keeps its place on the table: %s" % name, id == chest or _on_parent().is_equal_approx(hang))
+						await dm.undo_step(false)
+						await _look([id], own, pitch, off)
+
+
+# The squares: one that is seen almost from its edge too.
+func _squares() -> void:
+	for pitch in [1.5, 1.28, 0.5]:
+		for i in 3:
+			await _look([chair], false, pitch)
+			var b: Basis = g.transform.basis
+			var at: Vector2 = dm.camera.unproject_position(g.transform.origin + (b[(i + 1) % 3] + b[(i + 2) % 3]) * g._gizmo_scale * 0.4)
+			await _move(at)
+			await _button(true, at)
+			if not (g.editing and g._edit.mode == MOVE and g._edit.plane == 4 + i):
+				await _button(false, at)
+				continue
+			var last: Vector3 = _node(chair).global_position
+			var from := last
+			var step := 0.0
+			for k in range(1, 26):
+				await _move(at + Vector2(0, -k * 10))
+				step = maxf(step, _node(chair).global_position.distance_to(last))
+				last = _node(chair).global_position
+			await _button(false, at)
+			_is("square %d, %.2f from above: no jump (%.2f m)" % [i, pitch, step], step < 3.0)
+			_is("and stays on it", absf((last - from)[i]) < 0.02)
+			await dm.undo_step(false)
+
+
+# Its own axes: one ring turns it about one of its own lines, around its middle.
+func _turning() -> void:
+	for id in [chair, chest, table]:
+		for i in 3:
+			await _look([id], true, 0.9)
+			var at := _ring(i)
+			if at == Vector2.INF:
+				continue
+			var mid: Vector3 = g.transform.origin
+			var axis: Vector3 = g.transform.basis[i].normalized()
+			var was := _node(id).global_basis.orthonormalized()
+			await _move(at)
+			await _button(true, at)
+			var way: Vector2 = (_on_ring(i, ring_at + 0.05) - at).normalized()  # along the ring
+			for k in range(1, 9):
+				await _move(at + way * k * 10)
+			await _button(false, at)
+			var turn := (_node(id).global_basis.orthonormalized() * was.inverse()).orthonormalized().get_rotation_quaternion()
+			var name := "%s, ring %d" % [v.props[id]["kind"], i]
+			_is("%s turns it (%.0f°)" % [name, rad_to_deg(turn.get_angle())], turn.get_angle() > 0.2)
+			_is("%s: about that line only" % name, absf(turn.get_axis().dot(axis)) > 0.999)
+			await _wait(2)
+			_is("%s: around its middle" % name, g.transform.origin.distance_to(mid) < 0.02)
+			await dm.undo_step(false)
+	await _look([chair], true, 0.9)
+	_is("own axes are the object's", g.transform.basis.y.normalized().dot(_node(chair).global_basis.y.normalized()) > 0.999)
+	g.set_local(false)
+	await _wait(2)
+	_is("T: the world's axes", g.transform.basis.is_equal_approx(Basis()))
+	g.set_local(true)
+
+
+func _several() -> void:
+	await _look([table, chair], true, 0.9)
+	var a := _node(table).global_position
+	var b := _node(chair).global_position
+	var mid: Vector3 = g.transform.origin
+	var at := _arrow(0)
+	await _move(at)
+	await _button(true, at)
+	await _move(at + Vector2(40, 0))
+	await _move(at + Vector2(80, 0))
+	await _button(false, at)
+	var by := _node(chair).global_position - b
+	_is("two move together", by.length() > 0.2 and Vector2(by.x, by.z).distance_to(Vector2(_node(table).global_position.x - a.x, _node(table).global_position.z - a.z)) < 0.01)
+	await _wait(2)
+	_is("the gizmo goes along", Vector2(g.transform.origin.x - mid.x, g.transform.origin.z - mid.z).distance_to(Vector2(by.x, by.z)) < 0.05)
+	await dm.undo_step(false)
+
+
+func _shots(folder: String) -> void:
+	for id in [table, chair]:
+		for own in [true, false]:
+			await _look([id], own, 0.8)
+			await _wait(10)
+			get_viewport().get_texture().get_image().save_png("%s/%s-%s.png" % [folder, v.props[id]["kind"], "own" if own else "world"])
+
+
+# ---------------- Hands ----------------
+
+func _node(id: int) -> Node3D:
+	return v.props[id]["node"]
+
+
+func _on_parent() -> Transform3D:
+	return _node(table).global_transform.affine_inverse() * _node(chest).global_transform
+
+
+func _look(ids: Array, own: bool, pitch: float, off := Vector3.ZERO) -> void:
+	g.own_axes = own
+	dm.cam_pitch = pitch
+	dm.cam_yaw = 0.0
+	dm.zoom = 6.0
+	dm.focus = Vector3(v.props[ids[0]]["x"], 0, v.props[ids[0]]["z"]) + off
+	dm._update_camera()
+	dm.builder.sel = ids.map(func(id): return {"t": "prop", "i": id})
+	await _wait(3)
+
+
+func _arrow(i: int) -> Vector2:
+	return dm.camera.unproject_position(g.transform.origin + g.transform.basis[i].normalized() * g._gizmo_scale * (g.GIZMO_ARROW_OFFSET + 0.17))
+
+
+var ring_at := 0.0
+
+
+func _on_ring(i: int, a: float) -> Vector2:
+	var b: Basis = g.transform.basis.orthonormalized()
+	return dm.camera.unproject_position(g.transform.origin + (b[(i + 1) % 3] * cos(a) + b[(i + 2) % 3] * sin(a)) * g._gizmo_scale * g.GIZMO_CIRCLE_SIZE)
+
+
+# A place on ring i where a click takes that ring.
+func _ring(i: int) -> Vector2:
+	for k in 48:
+		var a := k * TAU / 48.0
+		var p := _on_ring(i, a)
+		var hit: bool = g._transform_gizmo_select(p)
+		if hit and g._edit.mode == TURN and g._edit.plane == 1 + i:
+			g._edit.mode = 0
+			ring_at = a
+			return p
+	g._edit.mode = 0
+	return Vector2.INF
+
+
+func _is(what: String, ok: bool) -> void:
+	print(("ok     " if ok else "WRONG  ") + what)
+	if not ok:
+		bad += 1
+
+
+func _wait(n: int) -> void:
+	for i in n:
+		await get_tree().process_frame
+
+
+func _msg(d: Dictionary) -> void:
+	d["to"] = "all"
+	d["from"] = "bot"
+	m._on_module_message(d)
+
+
+func _move(p: Vector2) -> void:
+	Input.warp_mouse(p)
+	var e := InputEventMouseMotion.new()
+	e.position = p
+	e.global_position = p
+	e.button_mask = MOUSE_BUTTON_MASK_LEFT if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) else 0
+	Input.parse_input_event(e)
+	await _wait(1)
+
+
+func _button(down: bool, p: Vector2) -> void:
+	var e := InputEventMouseButton.new()
+	e.button_index = MOUSE_BUTTON_LEFT
+	e.pressed = down
+	e.position = p
+	e.global_position = p
+	Input.parse_input_event(e)
+	await _wait(2)

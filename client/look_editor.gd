@@ -328,6 +328,12 @@ func open(current: Dictionary, picture := "", creature := false, of_kind := {}, 
 	panel.visible = true
 
 
+# Off (Selection > Breathes and walks): how it gets along counts for nothing.
+func set_lively(on: bool) -> void:
+	walk_list.disabled = not on
+	walk_list.tooltip_text = "How it moves when it has no walk of its own." if on else "It glides: Breathes and walks is off for it (the GM's Selection window)."
+
+
 func close() -> void:
 	panel.visible = false
 	eye_picker.close()

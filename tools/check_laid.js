@@ -157,6 +157,15 @@ Actor.prototype.toObject = function () { return clone({ _id: this.id, name: this
   await mode(true, "select");
   await click([34, 3.2, 36]);
   check((await picked()).length === 1, "an old one inside the hill lies on it now: the GM can pick it");
+  // It can look like any object of the Library, in that one's own size; anything else becomes a chest.
+  const barrel = "asset:bundled/clutter/fantasy-props-megakit/Barrel.gltf";
+  await old(barrel, 40);
+  await old("../secret", 42);
+  await until(count(3), "laid with another look", 5);
+  check(await gm.see("m.dm.content.loot.map(func(l): return l['look'])").then((l) => l[1] === barrel && l[2] === "chest"), "... it keeps an object's name, and nothing else");
+  await until(() => gm.see(`m.view.props.values().any(func(o): return o['kind'] == '${barrel}' and o['size'] == 1.0 and o.has('laid'))`), "... the GM sees that object", 5);
+  await gm.ask({ do: "m._send({'type': 'loot-remove', 'scene': 'hall', 'ids': m.dm.content.loot.slice(1).map(func(l): return l['id'])})" });
+  await until(count(1), "... removed", 5);
   if (process.env.LOG) { // every look from close by
     let x = 34.6;
     for (const l of ["crate", "barrel", "table", "rock", "coffin", "altar"]) await old(l, (x += 0.7));

@@ -270,6 +270,7 @@ Selection | Button | Random look | Play, picked creature; Play, picked two creat
 Selection | Button | Reaction | Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
 Selection | Button | Rough (cave) | Scene, picked two walls; Scene, picked two wall sections
 Selection | Button | Set for all | Play, picked two creatures
+Selection | Button | Set for its kind | Play, picked two creatures
 Selection | Button | Set parent... | Scene, picked object
 Selection | Button | Shop... | Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
 Selection | Button | Start | Scene, picked wall section; Scene, picked two wall sections
@@ -281,6 +282,7 @@ Selection | Button | Ungroup | Scene, picked object; Scene, picked two objects; 
 Selection | Button | Village kit | Scene, picked two walls; Scene, picked two wall sections
 Selection | CheckBox | Always visible | Scene, picked two objects
 Selection | CheckBox | Back the same way | Play, a creature that patrols, stopped
+Selection | CheckBox | Breathes and walks | Play, picked two creatures
 Selection | CheckBox | Goes through walls | Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
 Selection | CheckBox | Name shown to players | Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
 Selection | CheckBox | Only from those it can see | Play, a creature that wanders and runs away
@@ -324,6 +326,7 @@ Tool settings | Button | Grass: click to take it out. | Scene, tool Smooth edges
 Tool settings | Button | Hide all | Scene, tool Difficult ground
 Tool settings | Button | Hills | Scene, tool Pictures
 Tool settings | Button | Its looks... | Play, tool Creature
+Tool settings | Button | Looks like | Play, tool Item
 Tool settings | Button | Mountains | Scene, tool Pictures
 Tool settings | Button | Move with the mouse | Scene, a scene added, put down
 Tool settings | Button | New floors | Scene, tool Room; Scene, tool Stairs; Scene, tool Floor
@@ -387,7 +390,6 @@ Tool settings | OptionButton | Follows | Scene, tool Light; Scene, tool Sound; S
 Tool settings | OptionButton | Give to | Play, tool Item
 Tool settings | OptionButton | Ground | Scene, tool Objects with Scatter
 Tool settings | OptionButton | Kind | Scene, tool Stairs; Scene, tool Light; Scene, tool Light with Darkness; Scene, tool Light with Smoke or fog
-Tool settings | OptionButton | Looks like | Play, tool Item
 Tool settings | OptionButton | Mask | Scene, tool Floor; Scene, tool Surfaces; Scene, tool Smooth edges; Scene, tool Smooth edges with a mask
 Tool settings | OptionButton | Model | Play, tool Creature
 Tool settings | OptionButton | Mount | Scene, tool Objects; Scene, tool Objects with Scatter
@@ -502,6 +504,7 @@ World | Button | Reset all triggers | Play, World with triggers
 World | Button | Reset this trigger | Play, World with triggers
 World | Button | Shoulder | World of a travel scene
 World | Button | Show all names | Play, window World; Play, World with other weather; Play, World with triggers
+World | Button | Sky | (often)
 World | Button | Travel clutter: one more clutter list, or the object that is | World of a travel scene
 World | CheckBox | Clouds | World with a sky; World with a fixed hour; World with the world clock; World with rain; World of a travel scene
 World | CheckBox | Fog in this scene | (often)
@@ -516,7 +519,6 @@ World | HSlider | Base light | World with lighting; Chat and dice with roll tabl
 World | HSlider | Hour | World with a fixed hour
 World | LineEdit | World clock | Play, window World; World with the world clock; Play, World with other weather; Play, World with triggers
 World | OptionButton | Paused: the time stands still until you change it. | Play, window World; World with the world clock; Play, World with other weather; Play, World with triggers
-World | OptionButton | Sky | (often)
 World | OptionButton | Time of day | (often)
 World | OptionButton | Triggers | Play, World with triggers
 World | OptionButton | Weather | (often)

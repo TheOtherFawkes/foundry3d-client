@@ -55,6 +55,7 @@ Moving characters as the GM (Play mode, Select): drag a player's character, a cr
 - **Hauled / Self-propelled:** a hauled one only moves when somebody pulls it. Any character or creature can pull any hauled one, whatever its size. **Rideable** is a separate tick.
 - **Pull:** E beside it, E again to let go. It stays where it is let go, with everything in it. A character needs both hands: what they hold is put away, and they let go when they draw something or attack. Untick "Takes both hands" to change that for one vehicle.
 - **Let an animal pull:** "Pulled by" in the settings; then your hands are free.
+- **Breathing and walking:** a model without animations of its own breathes and steps along as a whole. Carts and other vehicles don't: they stand still and glide. Pick one or several and tick or untick **Breathes and walks** in Selection (GM); **Set for its kind** does the same for all creatures of that kind, placed already or new.
 - **What it carries:** I beside it. Put things on it and take them off; they move between the Foundry actors.
 - **Objects you placed in Scene mode:** pick one and tick **Vehicle or mount** in Selection. It keeps its look, place and name, can now move, and gets the same settings (seats, speed, hauled and so on). Undo makes it an object again.
 - **How you sit:** press V while riding, then the tab **Seat**: height, forward or back, right or left, turn. Save keeps it for that animal or vehicle, also next time.
@@ -155,7 +156,7 @@ What works today: log in as a Gamemaster user (marked "(DM)") to get the bird's-
 - Drag and drop walls, ceilings and floors. Edges snap.
 - Click two edges, one after the other, to snap them together without dragging.
 - After placing anything: rotate, scale, offset position, mirror, and the other standard adjustments.
-- **Move anything:** pick it with Select and pull the coloured arrows; the ring turns it. Walls, rooms, stairs, doors and effects too. Doors slide along their wall and go along when the wall moves.
+- **Move anything:** pick it with Select and pull the coloured arrows; the rings turn it around its middle. On an object they lie along its length, width and height, however it is turned; T switches to the map's directions. Walls, rooms, stairs, doors and effects too. Doors slide along their wall and go along when the wall moves.
 - **Grid:** the see-through grid shows the height you are building at. PgUp / PgDn go one storey up or down; the Grid switch on the bottom line hides it.
 - **Roofs are hidden or in the way?** Roofs is on the bottom line and in the View menu; Show roofs is also in the Roof tool.
 - **A room on top of a room:** PgUp, then draw it. The storeys meet. Older scenes can have a gap of half a metre: pick the upper room and pull it down.
@@ -250,7 +251,7 @@ In the Generator pick the preset "Carved cave", or Kind: Cave with Caves: Carved
 - **Draw distance** is for players: things begin to fade a little before the middle and are gone at that many metres. The GM's view never fades. Any number can be typed.
 - **The horizon** is pictures far away. They shift a little as one walks and can't be reached. They don't show with the Dark sky.
 - **One object from far away** (a tower, a volcano): pick it and tick Always visible in Selection. "Fog on it (%)" then gives it a fixed amount of fog, the same from near and far: 0 = none, 100 = only its outline. Several picked objects can be set at once.
-- **Own sky:** Library > From my computer, then pick it in the Sky list ("My picture: ..."). A panorama twice as wide as high looks right; other pictures are stretched.
+- **Own sky:** Library > From my computer, then World > Sky opens all skies as pictures, yours among them. A panorama twice as wide as high looks right; other pictures are stretched.
 - A new scene has the open sky; a dungeon or cave from the Generator has none until you pick one.
 - **Fog in this scene** (World window): the air is clear up to "Distance fog starts at (m)", 30 unless you change it, and thickens from there. It also hides the sky and the horizon, the more the thicker it is and the nearer it starts. The drifting mist is separate: Mist density 0 turns it off.
 - Far things look like flat shapes in the colour of the horizon instead of dissolving into the sky: that is graphics quality Low.
@@ -299,6 +300,10 @@ A trigger is a zone the DM places in the scene. When a specific entity, or one o
 
 A `ONCE` trigger that has gone off stays used up, even when the same scene is shown again. **Reset this trigger** or **Reset all triggers** (Trigger zone tool's settings; in Play mode the World window) lets it go off again. Reset all also undoes what scripts did in the scene, but nothing about the players: their place, hit points and items stay.
 
+## The player's Game menu
+
+Esc (with no window open and no target) opens the Game menu: Character, Look, Chat and dice, Handouts, Animations, Macros, Cargo, Characters, Keys, Edit HUD, Settings and Leave game, each with its key beside it, as it is set in Settings > Controls. A click opens it. Grey ones can't open right now; hold the mouse over one to read why.
+
 ## Character sheets
 
 - **C opens the Character window.** The figure is on the left (drag turns it, the wheel comes closer); on the right are the tabs Character, Items, Abilities, Story and Look. What stands on the first three comes from the game system's module.
@@ -321,6 +326,7 @@ A `ONCE` trigger that has gone off stays used up, even when the same scene is sh
 - More can be added from the linked sites, which the module downloads and imports directly, or by placing texture files in the module's texture folder by hand.
 - The texture and object lists are organised with tags. An item can have several, tags can sit inside tags, and ticking tags combines them. Tags come from keywords (matched as whole words with the file and pack name) and from what the GM gives or takes off by hand.
 - **Browse...** (in the Library and in every small list of textures or objects) opens the list with large pictures, to look through. Search, tags and packs are on the left. Click a picture to see it large, tick Repeated to see a texture as on a wall, drag an object to turn it; the arrow keys go to the next, Esc goes back. "Use this" picks it; until then nothing changes, and nothing in the scene does before you use the tool.
+- **Choosing one for something:** the texture of a picked object, wall, room, floor or stairs, the picture of a sticker, the Sky, what a laid item looks like, the Generator's textures and the masks are buttons that open the same large pictures at once. "Use this" or a double click on the large picture takes it; the button beside it (Original look, Plain, ...) takes the texture off. For the Generator's + and the masks, Ctrl or Shift + click chooses several.
 - **Paint:** pick a texture in the Library, then with the Surfaces tool click a wall, floor, roof or object: what you click gets it. Scale, rotation and tint are in Tool settings; "One click paints" sets how far a click reaches. Right click copies the texture under the mouse. "No texture" takes one off.
 - "Paint it" in the Selection window puts the texture on what Select picked; the buttons under it paint one side of a picked wall section.
 - **Wall type** (Room and Walls tools): Plain, Rough (cave) with Roughness and Lump size, or Village kit with its own choices. To change walls you already have, pick them with Select and choose another type in Selection: that turns village walls into cave walls.

@@ -25,7 +25,8 @@ there. "Target" notes below say where a job moves a part.
   with rebinding, Interface; saved in `user://settings.cfg`), opened from
   the launch screen, the GM top bar and the Game menu; its tab Gameplay (GM, in a
   world) is kept in Foundry by `rules-bot/new_characters.js`; and the Game menu
-  (Esc) for the player and the GM in Play as. `client/sounds.gd` makes the
+  (Esc) for the player and the GM in Play as, with every player window and its key
+  (WINDOWS; check: `tools/check_game_menu.js`). `client/sounds.gd` makes the
   Music, Ambience ("Ambient") and Effects audio buses its volumes set, and loads sound files.
 - `client/terrain_sheet.gd`: draws the ground of the ground storey in chunks: the terrain,
   what is laid on it and the world's own ground out to the horizon. `client/terrain.gd`
@@ -106,6 +107,7 @@ there. "Target" notes below say where a job moves a part.
 - `client/pathfind.gd`: the ways creatures walk (Godot's navigation). Orders are given
   in `dm_mode.gd` (`_order_move`, `_order_attack`), scripts ask through `main.gd` `_answer_route`.
 - `client/scene_sky.gd`: the sky, the players' draw distance and the landscape on the horizon.
+- `client/dm_gizmo.gd`: the arrows, squares and rings on what Select has picked; `client/shape_axes.gd`: along which lines an object's lie, and its middle
 - `client/dm_builder.gd`: the structure tools and their settings, what Selection
   shows for several picked walls or wall sections and the one-side paint buttons, the World window
   (sky, time of day with the world clock of `client/dm_clock.gd`, draw distance and horizon, weather, fog), and the Select tool's selection set (copy, paste,
@@ -161,7 +163,7 @@ there. "Target" notes below say where a job moves a part.
   out the ring (`main.gd _lay_move_ring`); `rules-bot/ground.js` counts them.
 - Turns of a fight: `rules-bot/turns.js` (what somebody has in a turn), `rules-bot/acts.js` (Act now, the order),
   `bot.js` (`actNow`, `nextTurn`, `countSteps`, `walked`). The Combat window's Act now, order, Movement left and
-  Ignores difficult ground: `dm_mode.gd`; the tick Own turn in fights: `client/dm_ride.gd`. Check:
+  Ignores difficult ground: `dm_mode.gd`; the tick Own turn in fights: `client/dm_ride.gd`. Breathes and walks: also `dm_ride.gd`, decided in `rules-bot/core.js lively`. Check:
   `node tools/check_turns.js`.
 - Vehicles: `client/riding.gd` (`main.riding`: riding, pulling, the hints for E and I), `client/vehicle_box.gd` (their
   settings, the same in Selection through `client/dm_ride.gd` and on the character sheet through `client/pets.gd`),
@@ -187,7 +189,9 @@ there. "Target" notes below say where a job moves a part.
   `client/default_tags.gd`: the starting tag tree.
   "Browse..." in any of these lists opens `client/asset_viewer.gd`: the same list with
   large pictures, one alone, a texture repeated. `client/asset_pictures.gd` makes the
-  pictures, only of what is in view. Checked by `client/tests/viewer_check.tscn`.
+  pictures, only of what is in view. Whatever holds one texture, picture, sky or object is a
+  button that opens it straight away (`dm_mode.gd browse`; in Selection: `client/texture_field.gd`),
+  as do the Generator and the masks. Checked by `client/tests/viewer_check.tscn`.
 - `client/tests/menu_check.gd`, run by `tools/check_menus.sh`: checks every GM
   control against `client/tests/menu_list.txt` and the rules in `docs/ui-rules.md`.
 - `client/tests/storey_check.tscn`: Shift+PgUp / PgDn, dragging out a light's reach, Recently used, recent servers.
