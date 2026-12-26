@@ -113,6 +113,8 @@ var is_gm: Callable            # set by main: true for the GM, in a world
 var _new_character: OptionButton
 var _no_rerolls: CheckBox
 var _reach: SpinBox            # how far players place items, in metres
+var _throw_far := {}           # light, medium, heavy -> SpinBox, in metres
+var _throw_strong: CheckBox
 var _again_box: VBoxContainer  # who may roll once more
 var _switches: GridContainer   # the ticks of the game system's own rules
 var menu_can_return: Callable  # set by main: true while the GM plays a character
@@ -488,6 +490,29 @@ func _build_gameplay() -> void:
 	_reach.tooltip_text = tip
 	_reach.value_changed.connect(func(v: float): send.call({"type": "gameplay-set", "set": {"reach": v / Models.SQUARE}}))
 	g.add_child(_reach)
+	tip = "How far things can be thrown, by how heavy they are, in a straight line. Without a weight in Foundry an item counts as medium.\nYou can say how heavy an item counts in Play mode: the Item tool's settings, or Selection of one that lies in the scene."
+	_row_label(g, "Throwing distance", tip)
+	var flow := HFlowContainer.new()
+	g.add_child(flow)
+	for k in ["light", "medium", "heavy"]:
+		var l := Label.new()
+		l.text = k.capitalize()
+		flow.add_child(l)
+		var s := SpinBox.new()
+		s.step = 0.05
+		s.custom_arrow_step = 1.5
+		s.allow_greater = true
+		s.suffix = "m"
+		s.tooltip_text = tip
+		s.value_changed.connect(func(v: float): send.call({"type": "gameplay-set", "set": {"throwFar": {k: v / Models.SQUARE}}}))
+		flow.add_child(s)
+		_throw_far[k] = s
+	tip = "On: the thrower's Strength and the item's own weight decide how far it goes, based on the medium distance.\nOff: only the distances above count, for everybody."
+	_row_label(g, "Strength and weight decide throws", tip)
+	_throw_strong = CheckBox.new()
+	_throw_strong.tooltip_text = tip
+	_throw_strong.toggled.connect(func(on: bool): send.call({"type": "gameplay-set", "set": {"throwStrong": on}}))
+	g.add_child(_throw_strong)
 	_switches = GridContainer.new()  # those of the game system
 	_switches.columns = 2
 	_switches.add_theme_constant_override("h_separation", 12)
@@ -505,6 +530,11 @@ func set_gameplay(msg: Dictionary) -> void:
 	_no_rerolls.set_pressed_no_signal(none)
 	if not _reach.get_line_edit().has_focus():
 		_reach.set_value_no_signal(float(msg.get("reach", 5.0)) * Models.SQUARE)
+	var far: Dictionary = msg["throwFar"] if msg.get("throwFar") is Dictionary else {}
+	for k in _throw_far:
+		if far.has(k) and not _throw_far[k].get_line_edit().has_focus():
+			_throw_far[k].set_value_no_signal(float(far[k]) * Models.SQUARE)
+	_throw_strong.set_pressed_no_signal(bool(far.get("strong", false)))
 	for old in [_switches, _again_box]:
 		for c in old.get_children():
 			old.remove_child(c)

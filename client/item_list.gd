@@ -259,6 +259,9 @@ func _show_detail() -> void:
 	if search.visible:  # (not a feat)
 		var place: Button = sheet._action_button(_buttons, "Place", {"kind": "place", "itemId": picked}, "Place " + str(i.get("name", "")))
 		place.tooltip_text = "Put it down in the scene: on the floor, on a wall, on a table. It is still yours, and you can take it back.\nDrag it onto a hotkey slot to put it on a key."
+		if sheet.can_throw:
+			var throw: Button = sheet._action_button(_buttons, "Throw", {"kind": "throw", "itemId": picked}, "Throw " + str(i.get("name", "")))
+			throw.tooltip_text = "Throw it somewhere, at somebody, or to somebody. The dice say how close it lands.\nDrag it onto a hotkey slot to put it on a key."
 	var change := Button.new()
 	change.text = "Edit..."
 	change.focus_mode = Control.FOCUS_NONE

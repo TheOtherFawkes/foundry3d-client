@@ -13,6 +13,7 @@ var row: VBoxContainer       # its part of the Selection window
 var lit_tick: CheckBox       # ... does it burn here
 var owner_label: Label       # ... the character who put it there
 var look_box                 # ... what the picked item looks like and how it moves (item_look_box.gd)
+var weight_box               # ... how far it can be thrown (item_weight_box.gd)
 var light_box                # ... the light of the picked item, in anybody's hand (item_light_box.gd)
 
 var _from = null             # where the mouse went down on one, or null
@@ -50,6 +51,9 @@ func build(box: VBoxContainer) -> void:
 	look_box.browse = func(what, title, now, done): dm.browse(what, title, now, done)
 	look_box.changed.connect(_set_look)
 	row.add_child(look_box)
+	weight_box = preload("res://item_weight_box.gd").new()
+	weight_box.send = func(m: Dictionary): dm.send.call(m)
+	row.add_child(weight_box)
 	owner_label = Label.new()
 	row.add_child(owner_label)
 	lit_tick = CheckBox.new()
@@ -384,6 +388,7 @@ func _process(_delta: float) -> void:
 		if not l.is_empty() and Time.get_ticks_msec() - _look_ms > 2000:  # (the answer to a change is on its way)
 			look_box.set_look(str(l.get("look", "chest")), str(l.get("act", "")))
 		light_box.show_item({"laid": picked[0], "scene": dm.loaded_scene} if picked.size() == 1 else {})
+		weight_box.show_item({"laid": picked[0], "scene": dm.loaded_scene} if picked.size() == 1 else {})
 	var lines := PackedVector3Array()
 	if dm.active:
 		for i in picked:

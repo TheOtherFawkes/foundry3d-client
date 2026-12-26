@@ -17,6 +17,7 @@ const Journal = require("./journal.js");
 const Story = require("./story.js");
 const Trade = require("./trade.js");
 const Placing = require("./placing.js");
+const Throwing = require("./throwing.js");
 const Clock = require("./clock.js");
 const Campaign = require("./campaign.js");
 const Fill = require("./fill.js");
@@ -268,6 +269,7 @@ async function install() {
   await tab.evaluate(Story.install);
   await tab.evaluate(Trade.install);
   await tab.evaluate(Placing.install);
+  await tab.evaluate(Throwing.install);
   await tab.evaluate(Fill.install, Array.isArray(gameSystem.data.encounters?.levels) ? gameSystem.data.encounters.levels : Fill.LEVELS);
   await tab.evaluate(Clock.install);
   // A trade, or things taken from a body, cut off halfway: everybody has their things back, before anybody looks.
@@ -610,7 +612,7 @@ function hush(on) {
 // Things that happen in a scene: each says which one, so a client looking at
 // another scene leaves it out (client/main.gd SCENE_ONLY).
 const SCENE_EVENTS = new Set(["path", "enemy-path", "teleport", "attack-result", "hp-changed", "waiting", "door-state", "door-states",
-  "sticker-state", "sticker-states", "weather", "use-spots", "loot", "loot-at", "world-props", "world-prop", "prop-move", "prop-moves",
+  "sticker-state", "sticker-states", "weather", "use-spots", "loot", "loot-at", "thrown", "world-props", "world-prop", "prop-move", "prop-moves",
   "trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say", "sound-level", "scene-level"]);
 
 // Send a message to the clients through Foundry. `to` is a user id, or "all".
@@ -2217,7 +2219,7 @@ const inLootLine = (work) => {
   lootLine = run.catch(() => {});
   return run;
 };
-const placed = Placing.placing({
+const laying = {
   foundry, send, reach: () => newChars.reach(), metres: Systems.METRES, lies, list: lootOf, changed: lootChanged,
   nextId: () => String(nextLootId++),
   gm: (from) => dms.has(from),
@@ -2250,6 +2252,49 @@ const placed = Placing.placing({
     else for (const [gm, d] of dms) if (d.view === scene) send({ to: gm, ...msg });
   },
   forget(k) { for (const [id, g] of lootGone) if (g.l.k === k) lootGone.delete(id); },
+};
+const placed = Placing.placing(laying);
+
+// Things that are thrown (throwing.js).
+const throws = Throwing.throwing({
+  ...laying, placed, far: () => newChars.throwFar(), can: () => gameSystem.can.includes("throwing"),
+  target: (scene, who) => targetRef(scene, { targetUserId: who?.userId, targetId: who?.id }),
+  async start(from, { scene, b, itemId, target, on, light, hurt, thrown }) {
+    const attacker = refOf(from, b.s), one = turnOneOf(from);
+    const unpay = await pay(one, { scene, ref: attacker, what: hurt ? "attack" : "use", itemId: "" });
+    try {
+      await dropsIt(scene, attacker, itemId);
+      const vision = (ref) => foundry(F.tokenVision, { sceneId: syncSceneId, tokenId: ref.tokenId }).catch(() => null);
+      await flows.begin({ kind: "throwing", args: { itemId, on }, scene, by: from, refs: { attacker, ...(target ? { target } : {}) },
+        light: target ? lightInfo(light, b.s.vision, await vision(target), stateNow(scene).lighting) : null,
+        extra: { unpay, turnId: turnIn(scene)?.turnId || null, thrown } });
+    } catch (e) {
+      unpay?.();
+      throw e;
+    }
+    if (unpay) await tellPaid(one, scene);
+  },
+  async strike(flow, target, args, light) {
+    const { attacker } = flow.refs, vision = (ref) => (ref.userId ? sessions.get(ref.userId)?.vision : foundry(F.tokenVision, { sceneId: syncSceneId, tokenId: ref.tokenId }).catch(() => null));
+    await flows.begin({ kind: "struck", args, scene: flow.scene, by: flow.by, refs: { attacker, target }, face: await facing(flow.scene, attacker, target),
+      light: lightInfo(light, await vision(attacker), await vision(target), stateNow(flow.scene).lighting), extra: { turnId: flow.extra.turnId } });
+  },
+  async land(scene, q) {
+    return (await askClient(stateNow(scene), { type: "place-get", land: q }, 3000))?.land || null;
+  },
+  whose(ref, by) {
+    const s = ref.userId ? sessions.get(ref.userId) : null;
+    if (ref.userId && !s) throw new Error("They have left.");
+    return { s: s || { character: { name: ref.name } }, ref: ref.userId ? actorRef(s) : { sceneId: ref.sceneId, tokenId: ref.tokenId, enemy: true }, key: ref.userId || "", by };
+  },
+  turnOf: (scene, ref) => (ref.userId ? turnOfRef(scene, ref) : null),
+  // As tradeSide, but nobody is asked: it was thrown to them.
+  side(scene, ref) {
+    const user = [...possessed].find(([, p]) => (ref.userId ? p.ownerId === ref.userId : p.enemy && p.tokenId === ref.tokenId))?.[0] || (ref.userId && isHere(ref.userId) ? ref.userId : "");
+    const at = ref.userId ? actorRef(sessions.get(ref.userId)) : { sceneId: ref.sceneId, tokenId: ref.tokenId };
+    return { user, key: ref.userId || "", ref: at, name: ref.name, tag: ref.userId || ref.tokenId, tokenId: ref.userId ? "" : ref.tokenId, scene };
+  },
+  traded: tradeDone,
 });
 
 // Every scene's items, read from Foundry once.
@@ -3150,6 +3195,20 @@ function tradeWith(from, who) {
   if (!own && !dms.size) throw new Error(`Nobody is playing ${s.character.name} right now, and there is no GM here to answer for them.`);
   return { user: "", gm: !own, key, ref: actorRef(s), name: s.character.name, tag: key, tokenId: "", scene: s.scene };
 }
+// Something has changed hands: sheets, and what Reset turn takes back.
+async function tradeDone(sides, result) {
+  for (const [i, side] of sides.entries()) {
+    const s = side.key && sessions.get(side.key);
+    if (s) s.importSnap = null; // undoing an import would bring back what was given away
+    const turn = turnIn(side.scene);
+    if (side.key && turn?.player?.userId === side.key) turn.player.traded.push({ sides, result, i });
+    if (side.key) await sendSheets(side.key);
+    else if (!side.gm && side.user) {
+      const sheet = await foundry(F.sheetData, side.ref).catch(() => null);
+      if (sheet) send({ to: side.user, type: "sheet", sheet });
+    }
+  }
+}
 const trades = Trade.trades({
   send, foundry, max: MAX_MESSAGE, side: tradeSide, find: tradeWith, gms: () => [...dms.keys()],
   // Still there, and nobody plays it.
@@ -3167,19 +3226,7 @@ const trades = Trade.trades({
     if (user) queues.set(user, run.catch(() => {}));
     return run;
   },
-  async done(sides, result) {
-    for (const [i, side] of sides.entries()) {
-      const s = side.key && sessions.get(side.key);
-      if (s) s.importSnap = null; // undoing an import would bring back what was given away
-      const turn = turnIn(side.scene);
-      if (side.key && turn?.player?.userId === side.key) turn.player.traded.push({ sides, result, i });
-      if (side.key) await sendSheets(side.key);
-      else if (!side.gm && side.user) {
-        const sheet = await foundry(F.sheetData, side.ref).catch(() => null);
-        if (sheet) send({ to: side.user, type: "sheet", sheet });
-      }
-    }
-  },
+  done: tradeDone,
 });
 // A turn that is reset: its trades go back. One that can't (they used it up, or passed it on) stays as it is.
 async function tradesBack(p) {
@@ -3802,6 +3849,7 @@ function replacedBy(from) {
 }
 const newChars = NewCharacters({
   usualReach: Placing.REACH,
+  usualThrow: Throwing.FAR,
   foundry,
   send,
   gms: () => [...dms.keys()],
@@ -5416,6 +5464,26 @@ async function handle(from, msg) {
           if (s) send(lootMessage(from, s, await lootOf(s)));
           throw e;
         }
+        break;
+      }
+      case "throw-ask": {
+        await throws.ask(from, msg);
+        break;
+      }
+      case "item-throw": {
+        await throws.go(from, msg);
+        break;
+      }
+      case "item-weight-get":
+      case "item-weight-set": {
+        // The GM: how heavy an item of this name counts when it is thrown. size "" = by its weight.
+        requireDm(from);
+        const scene = msg.item?.laid ? sceneOf(msg.item) : "";
+        const l = scene ? (await lootOf(scene)).find((i) => i.id === String(msg.item.laid)) : null, ref = cleanRef(l ? l.ref : msg.item?.ref);
+        if ((!ref && !l?.doc) || !gameSystem.can.includes("throwing")) break;
+        const change = msg.type === "item-weight-set";
+        const r = await throws.size({ ref, doc: l?.doc, ...(change ? { set: Throwing.SIZES.includes(msg.size) ? msg.size : null } : {}) });
+        for (const to of change ? dms.keys() : [from]) send({ to, type: "item-weight", item: msg.item, ...r });
         break;
       }
       case "loot-lit": {
@@ -7287,6 +7355,7 @@ async function onFlowStep(flow, r) {
     });
     return attackId;
   };
+  if (r.thrown) await throws.land(flow, r.thrown).catch((e) => send({ to: flow.by, type: "error", message: pageError(e) }));
   if (r.result) {
     const attackId = log([{ target, damage: r.result.hpBefore - r.result.hp }], target.name);
     noteBlow(target, r.result.hp, attacker);

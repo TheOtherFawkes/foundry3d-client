@@ -48,6 +48,7 @@ var _item_now: Label
 var _player: OptionButton
 var _player_ids: Array = []
 var _count: SpinBox
+var weight_box                 # how far it can be thrown (item_weight_box.gd)
 var light_box                  # the light of the picked item (item_light_box.gd)
 var look_box                   # what a laid item looks like (item_look_box.gd)
 var place_surface: Callable    # opens that window (dm_mode.gd): kind ->
@@ -221,6 +222,9 @@ func build_item_tool(box: VBoxContainer) -> void:
 	light_box = LightBox.new()
 	light_box.send = func(m: Dictionary): send.call(m)
 	box.add_child(light_box)
+	weight_box = preload("res://item_weight_box.gd").new()
+	weight_box.send = func(m: Dictionary): send.call(m)
+	box.add_child(weight_box)
 	_count = SpinBox.new()
 	_count.min_value = 1
 	_count.allow_greater = true
@@ -381,6 +385,7 @@ func _show_picks() -> void:
 		_item_now.text = "Pick an item in the Library." if it.is_empty() else "Item: " + str(it["name"])
 		look_box.show_item({} if it.is_empty() else {"ref": {"src": it["src"], "id": it["id"]}})
 		light_box.show_item({} if it.is_empty() else {"ref": {"src": it["src"], "id": it["id"]}})
+		weight_box.show_item({} if it.is_empty() else {"ref": {"src": it["src"], "id": it["id"]}})
 
 
 # What enemy-place needs for the picked creature (dm_mode adds where), or {}.

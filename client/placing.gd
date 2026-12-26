@@ -219,7 +219,7 @@ func _spot() -> Dictionary:
 		var surface: String = view.resting.status(on) if on >= 0 else Resting.surface_of(n)
 		var how := view.resting.of(kind, surface)
 		if n.y > 0.5 and on < 0 and how.is_empty():
-			return _on_floor(hit["position"])
+			return on_floor(kind, hit["position"], turn + _facing())
 		if how.is_empty():
 			how = view.resting.upright_on(kind, n) if absf(n.y) <= 0.5 else Resting.usual(kind, surface)
 		var at := view.resting.lie_on(kind, how, hit["position"], n, turn + (_facing() if n.y > 0.5 else 0.0), size)
@@ -230,15 +230,15 @@ func _spot() -> Dictionary:
 		var p := from + dir * d
 		var y: float = view.floor_under(Vector2(p.x, p.z), p.y)
 		if far(me, Vector3(p.x, y, p.z)) <= reach():
-			return _on_floor(Vector3(p.x, y, p.z))
+			return on_floor(kind, Vector3(p.x, y, p.z), turn + _facing())
 		d -= 0.25
 	return {}
 
 
-func _on_floor(p: Vector3) -> Dictionary:
-	var kind := _kind()
+# How something of this kind lies on the floor at p, turned that way.
+func on_floor(kind: String, p: Vector3, way: float) -> Dictionary:
 	var how: Array = main.view.resting.of(kind, "floor")
-	var r := [0.0, wrapf(turn + _facing(), -PI, PI), 0.0]
+	var r := [0.0, wrapf(way, -PI, PI), 0.0]
 	if not how.is_empty():
 		var e: Vector3 = (Basis(Vector3.UP, r[1]) * (how[0] as Basis)).get_euler()
 		r = [e.x, e.y, e.z]

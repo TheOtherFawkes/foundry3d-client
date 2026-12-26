@@ -4415,7 +4415,9 @@ var item_moves = null          # item_moves.gd: laid items with an animation
 var held := {}                 # laid items (id -> true) that are being moved on this screen: they stay as they are
 
 
+var flying := {}               # laid id -> true: thrown, and not there yet (throwing.gd)
 func set_loot(list: Array) -> void:
+	list = list.filter(func(v): return not (v is Dictionary and flying.has(str(v.get("id", "")))))
 	var was := {}
 	for id in props.keys():
 		if props[id].get("world", "") == "loot":

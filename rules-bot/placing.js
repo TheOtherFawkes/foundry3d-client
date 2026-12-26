@@ -176,6 +176,12 @@ function placing(on) {
 
   return {
     far, reach,
+    // What one of their items is called and looks like.
+    async seen(ref, itemId) {
+      const i = await page("info", { ref, itemId });
+      if (!i) throw new Error("You no longer have that.");
+      return { name: i.name, count: i.count, ...seen(i), lt: squares(i.light) };
+    },
     // P or a Place button: what the game shows at the crosshair until they click.
     async ask(from, msg) {
       const b = on.body(from);
@@ -187,22 +193,29 @@ function placing(on) {
       const b = on.body(from), scene = b.s.scene;
       if (msg.scene !== scene) return; // (they are in another one by now)
       if (!on.may(from)) throw new Error("Wait for your turn.");
-      const l = { id: on.nextId(), k: "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), by: b.by, who: b.s.character.name, ...spot(msg), ...on.lies(msg) };
-      near(from, b, l);
+      const to = { ...spot(msg), ...on.lies(msg) };
+      near(from, b, to);
+      if (!msg.itemId) throw new Error("You no longer have that.");
+      await this.drop({ b, itemId: String(msg.itemId), all: msg.all === true, scene, spot: to, lit: msg.lit !== false, turn: on.turn(from) });
+      await on.done(from, b);
+    },
+    // Off this character (b = as on.body) and into the scene, put down or thrown (throwing.js). turn: whose Reset turn takes it
+    // back, or null. before: called with its entry before anybody sees it.
+    async drop({ b, itemId, all, scene, spot: to, lit, turn, before }) {
+      const l = { id: on.nextId(), k: "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), by: b.by, who: b.s.character.name, ...to };
       await on.one(async () => {
-        const i = await page("info", { ref: b.ref, itemId: String(msg.itemId || "") });
-        if (!i || !msg.itemId) throw new Error("You no longer have that.");
+        const i = await page("info", { ref: b.ref, itemId });
+        if (!i) throw new Error("You no longer have that.");
         l.look = usualLook(i.name, i.light);
-        if (i.light) l.lit = msg.lit === false ? 0 : 1;
-        const { entry, light } = await page("place", { ref: b.ref, itemId: i.id, all: msg.all === true, fileName: scene, l });
+        if (i.light) l.lit = lit ? 1 : 0;
+        const { entry, light } = await page("place", { ref: b.ref, itemId: i.id, all, fileName: scene, l });
         put(entry, light);
         entry.as = i.set;
         (await list(scene)).push(entry);
-        const turn = on.turn(from);
         if (turn) (turn.placed ||= []).push({ k: l.k, scene });
       });
+      before?.(l);
       await on.changed(scene);
-      await on.done(from, b);
     },
     // live: on the way, about five times a second; the last one comes without it.
     async move(from, msg) {

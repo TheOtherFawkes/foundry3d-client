@@ -923,6 +923,9 @@ func on_message(msg: Dictionary) -> void:
 		"item-light":
 			content.light_box.on_message(msg)
 			laid.light_box.on_message(msg)
+		"item-weight":
+			content.weight_box.on_message(msg)
+			laid.weight_box.on_message(msg)
 		"loot-laid":
 			laid.laid(msg)
 		"char-options", "npc-created":

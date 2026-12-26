@@ -171,6 +171,7 @@ var possess_owner := ""        # that character's key in `others`, "" for an ene
 var graves                     # the gravestones of dead characters (graves.gd)
 var graves_in: Array = []      # ... as far as the message has come
 var riding                     # vehicles and who is on them (riding.gd)
+var throwing                   # throwing them (throwing.gd)
 var placing                    # our own items: putting them down, moving them (placing.gd)
 var place_reach := 5.0         # squares, as the rules bot last said
 var in_reach                   # what E uses, and the wheel that goes through it (in_reach.gd)
@@ -215,14 +216,14 @@ const ACTORS_WAIT := 3.0           # seconds to wait for the new scene's creatur
 const LOAD_HOLD := ["handout-shown", "loot", "world-props", "world-prop", "prop-move", "prop-moves", "teleport", "turn-reset", "trigger-say", "away-notice", "door-state", "door-states", "sticker-state", "sticker-states", "scene-patch", "route-get", "place-get", "weather", "travel", "loot-at"]
 # These happen in one scene: left out while this screen shows another one (_other_scene).
 # Sent for the character we are in: they don't count for the next one after a switch.
-const FOR_BODY := ["move", "use", "door-use", "loot-take", "place-ask", "item-place", "item-move", "loot-lit", "body-look", "body-take", "my-act", "trade-ask", "trade-offer", "trade-agree", "shop-look", "shop-deal", "haul-set", "ride-set", "seat-set", "cargo-look", "cargo-move", "attack", "roll", "sheet-get", "item-read", "story-get", "sheet-action", "torch", "look-set",
+const FOR_BODY := ["move", "use", "door-use", "loot-take", "place-ask", "item-place", "item-move", "throw-ask", "item-throw", "loot-lit", "body-look", "body-take", "my-act", "trade-ask", "trade-offer", "trade-agree", "shop-look", "shop-deal", "haul-set", "ride-set", "seat-set", "cargo-look", "cargo-move", "attack", "roll", "sheet-get", "item-read", "story-get", "sheet-action", "torch", "look-set",
 	"macro-list", "macro-save", "macro-check", "macro-run", "macro-aimed", "button-get", "button-save", "stats-get", "stats-set", "turn-end", "turn-reset", "turn-speed", "import-apply", "import-undo"]
 const BODY_REACH := 1.6            # how near to a body to search it
 const SHOP_REACH := 2.0            # and to somebody who sells
 const BODY_AIM := 0.45             # and how straight at it, beside something else to use
 # What counts on the creation screen; the rest comes when we enter the world.
 const MAKING_ONLY := ["system", "making", "joined", "char-options", "char-owned", "char-rolled", "char-rules", "error", "load-scene", "asset-ready", "started"]
-const SCENE_ONLY := ["turn-state", "turn-moved", "ground", "attack-result", "hp-changed", "waiting", "scene-patch", "path", "enemy-path", "teleport", "door-state", "door-states", "sticker-state", "sticker-states", "route-get", "place-get", "weather", "travel", "ping", "area",
+const SCENE_ONLY := ["turn-state", "turn-moved", "ground", "attack-result", "thrown", "hp-changed", "waiting", "scene-patch", "path", "enemy-path", "teleport", "door-state", "door-states", "sticker-state", "sticker-states", "route-get", "place-get", "weather", "travel", "ping", "area",
 	"use-spots", "world-props", "world-prop", "prop-move", "prop-moves",
 	"act", "trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say", "sound-level", "scene-level"]
 var load_state := ""               # "" = nothing loads, "run", "pause" (before a new try), "failed" (asks)
@@ -920,6 +921,9 @@ func _build_ui() -> void:
 	placing.main = self
 	add_child(placing)
 	placing.build_bar(hud)
+	throwing = preload("res://throwing.gd").new()
+	throwing.main = self
+	add_child(throwing)
 	in_reach = preload("res://in_reach.gd").new()
 	in_reach.main = self
 	add_child(in_reach)
@@ -1905,7 +1909,7 @@ func _other_scene(msg: Dictionary) -> bool:
 func _send(data: Dictionary) -> void:
 	if not rejoin.is_empty() and str(data.get("type", "")) != "join":
 		return  # nobody hears us
-	if str(data.get("type", "")) in ["door-use", "move", "use", "loot-take", "item-place", "item-move"]:
+	if str(data.get("type", "")) in ["door-use", "move", "use", "loot-take", "item-place", "item-move", "item-throw"]:
 		data["scene"] = _scene_here()
 	if joined and _playing() and str(data.get("type", "")) in FOR_BODY and not (str(data["type"]) in ["trade-offer", "trade-agree"] and trade_window.trade.has("as")):
 		data["as"] = possess_id if possessing else ""
@@ -2117,6 +2121,7 @@ func _on_module_message(msg: Dictionary) -> void:
 			dm.set_initiative(str(msg.get("initiative", "party")))
 			roll_log.hidden_default = bool(msg.get("hideRolls", false))
 			dm.sync_roll_buttons()
+			sheet.can_throw = rule_names.has("throwing")
 			sheet.set_importable(rule_names.has("import"))
 			use_kinds = msg["useKinds"] if msg.get("useKinds") is Array else ["use"]
 			sheet.use_kinds = use_kinds
@@ -2242,7 +2247,7 @@ func _on_module_message(msg: Dictionary) -> void:
 				sheet.edit.on_message(msg)
 				if bool(msg.get("changed", false)):
 					dm.stats_changed()
-		"turn-rules", "enemy-types", "enemy-sheet", "enemy-ranges", "orders-done", "content-list", "content-created", "content-result", "item-light", "item-look", "loot-laid", "fill-info", "fill-list", "fill-placed", "shop-stock",\
+		"turn-rules", "enemy-types", "enemy-sheet", "enemy-ranges", "orders-done", "content-list", "content-created", "content-result", "item-light", "item-look", "item-weight", "loot-laid", "fill-info", "fill-list", "fill-placed", "shop-stock",\
 				"texture-list", "asset-saved", "asset-failed", "music-list", "music-changed", "music-added", "music-made", "sound-files":
 			if str(msg.get("kind", "")) in ["picture", "handout", "splash"]:
 				if msg["type"] == "asset-failed":
@@ -2483,6 +2488,10 @@ func _on_module_message(msg: Dictionary) -> void:
 									l[k] = e[k]
 			if mine or (gms and not _playing()):
 				view.shift_loot(at)
+		"throw-ready":
+			throwing.on_ready(msg)
+		"thrown":
+			throwing.on_thrown(msg)
 		"place-ready":
 			placing.on_ready(msg)
 		"world-props":
@@ -4340,6 +4349,8 @@ func _answer_place(msg: Dictionary) -> void:
 			"light": msg["them"].map(func(w):
 				var them = _place_of(w) if w is Dictionary else null
 				return light_pair(me, them) if them != null else null)})
+	elif msg.get("land") is Dictionary:
+		_send({"type": "place", "req": msg.get("req"), "land": throwing.land(msg["land"])})
 	elif msg.get("spots") is Array:
 		# Where the rules bot wants to put somebody: `from` = beside whom (their walls count), else the
 		# floor there, y = about how high.
@@ -4462,7 +4473,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_look_to_sheet(sheet.tab)
 			get_viewport().set_input_as_handled()
 		return
-	if placing.input(event) or area.input(event) or pointer.input(event):
+	if throwing.input(event) or placing.input(event) or area.input(event) or pointer.input(event):
 		get_viewport().set_input_as_handled()
 		return
 	if event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN] \
@@ -4869,7 +4880,7 @@ func _update_use_hint() -> void:
 			text += ("     " if text != "" else "") + InputActions.key_text("set_off") + ": set off along the road"
 		if text == "":
 			text = graves.text_near(token.position)
-	hud.set_hint(placing.hint() if placing.busy() else area.hint() if area.active() else pointer.hint() if pointer.measuring else text)
+	hud.set_hint(throwing.hint() if throwing.busy() else placing.hint() if placing.busy() else area.hint() if area.active() else pointer.hint() if pointer.measuring else text)
 
 
 # The character under the mouse as a target key ("p:<user id>" or "e:<enemy id>"), or "".
@@ -5701,11 +5712,15 @@ func _update_gm_ring() -> void:
 # rules bot as sheet actions.
 func _run_action(action: Dictionary) -> void:
 	area.stop()
+	throwing.stop()
 	if str(action.get("kind", "")) == "animate":
 		_act_mine(str(action.get("id", "")))
 		return
 	if str(action.get("kind", "")) == "torch":
 		_toggle_torch()
+		return
+	if str(action.get("kind", "")) == "throw":
+		throwing.ask(str(action.get("itemId", "")))
 		return
 	if str(action.get("kind", "")) == "place":
 		placing.ask(str(action.get("itemId", "")))

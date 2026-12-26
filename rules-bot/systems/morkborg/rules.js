@@ -107,6 +107,14 @@ module.exports = (data) => {
       critOn: Number(sys.critOn ?? 20), fumbleOn: Number(sys.fumbleOn ?? 1), hand: handOf(item) };
   }
 
+  // Something thrown as a weapon (data/throw.json): a real weapon does its own damage, all else (and what only shoots)
+  // that of an improvised one. thrown: it is aimed as throw.json says.
+  function thrownOf(actor, item) {
+    const d = data.throw || {}, own = item?.type === "weapon" && !item.system?.usesAmmo ? weaponOf(actor, item.id) : null;
+    return { id: "", critOn: Number(d.critOn ?? 20), fumbleOn: Number(d.fumbleOn ?? 1), ...(own ? { critOn: own.critOn, fumbleOn: own.fumbleOn } : {}),
+      name: item?.name || "", ranged: true, thrown: true, die: own?.die || d.improvised || "" };
+  }
+
   // The system's own chat card for one roll, with its dice. log: what the dice log says
   // besides them (README.md, "The dice log").
   async function post(actor, cardTitle, rollTitle, roll, lines, { log = {}, ...more } = {}) {
@@ -269,12 +277,12 @@ module.exports = (data) => {
   function hitTest(x) {
     const { s, attacker } = x;
     const mods = [];
-    const ability = s.w.ranged ? "presence" : "strength";
+    const ability = s.w.thrown ? data.throw.ability : s.w.ranged ? "presence" : "strength";
     if (!s.w.ranged && attacker.isEncumbered?.()) mods.push([t("MB.Encumbered"), 2]);
-    byAbility(mods, x.target, "agility", x.names.target);
+    if (x.target) byAbility(mods, x.target, "agility", x.names.target); // (none: thrown at a spot)
     byStatus(mods, attacker, "attack", 1);
-    if (!isCharacter(x.target)) byStatus(mods, x.target, "defend", -1, x.names.target); // (a character dodges for itself)
-    return test(x, attacker, "hit", ability, data.rules.attackDR, mods, s.light.attack);
+    if (x.target && !isCharacter(x.target)) byStatus(mods, x.target, "defend", -1, x.names.target); // (a character dodges for itself)
+    return test(x, attacker, "hit", ability, s.w.thrown ? data.throw.dr : data.rules.attackDR, mods, s.light.attack);
   }
   function dodgeTest(x) {
     const { target } = x;
@@ -441,6 +449,63 @@ module.exports = (data) => {
       const { s } = x;
       return finish(x, { hit: false, damage: 0, crit: s.dodge.die === 20, fumble: false, total: s.dodge.total, dr: dodgeTest(x).dr,
         outcome: t(s.dodge.die === 20 ? "MB.DefendCritText" : "MB.Dodge") });
+    },
+
+    // Throwing something: this only says how well it was aimed ("thrown"). Where it comes down, and whom it hits there,
+    // is the game's; "struck" goes on from there.
+    async throwAsk(x, c) {
+      const { s } = x;
+      if (c === "omen:easier") {
+        await spend(x, "attacker", "easier");
+        s.easier.hit = (s.easier.hit || 0) + 1;
+      } else if (c === "roll") return "throwRoll";
+      const omens = uses.easier?.when?.includes("after") ? [] : omenChoices(x.attacker, "before", [["easier", ""]]);
+      if (!omens.length) return "throwRoll";
+      return ask(x, "attacker", data.throw.words.title, `${s.w.name}${s.on ? ` to ${s.on}` : ""}: ${hitTest(x).text}.`, [{ id: "roll", label: "Roll" }, ...omens]);
+    },
+    async throwRoll(x) {
+      const { s, attacker } = x, words = data.throw.words, h = hitTest(x);
+      const roll = await evaluate(h.formula, attacker.getRollData());
+      const die = roll.terms[0].results[0].result;
+      s.hit = { total: roll.total, die };
+      s.crit = die >= s.w.critOn;
+      s.missFumble = die <= s.w.fumbleOn;
+      s.rolled = true;
+      const ok = s.hitOk = !s.missFumble && (s.crit || roll.total >= h.dr);
+      await post(attacker, `${words.title}: ${s.w.name}`, `${h.title} ${t("MB.Vs")} ${t("MB.DR")} ${h.dr}`, roll, [ok ? words.hit : s.missFumble ? words.fumble : words.miss],
+        { drModifiers: h.cards, log: { what: `${words.title}: ${s.w.name}`, ...(s.on ? { vs: s.on } : {}), dr: h.dr, good: ok } });
+      return ok ? "thrown" : "throwMissAsk";
+    },
+    async throwMissAsk(x, c) {
+      const { s, attacker } = x, words = data.throw.words;
+      if (c === "omen:reroll") {
+        await spend(x, "attacker", "reroll");
+        return "throwRoll";
+      }
+      if (c === "omen:easier") {
+        await spend(x, "attacker", "easier");
+        s.easier.hit = (s.easier.hit || 0) + 1;
+        if (!s.missFumble && s.hit.total >= hitTest(x).dr) {
+          s.hitOk = true;
+          x.say("attacker", `${s.hit.total} against DR ${hitTest(x).dr}. ${words.hit}`, true);
+          return "thrown";
+        }
+      } else if (c === "omen:calm") {
+        await spend(x, "attacker", "calm");
+        s.missFumble = false;
+      } else if (c === "keep") return "thrown";
+      const dr = hitTest(x).dr;
+      const omens = omenChoices(attacker, "after", [
+        ["reroll", "Throw again"],
+        ...(s.missFumble ? [["calm", "An ordinary miss instead of a fumble"]] : [["easier", drHint(s.hit.total, dr, "on the spot")]]),
+      ]);
+      if (!omens.length) return "thrown";
+      return ask(x, "attacker", s.missFumble ? words.fumble : words.miss, x.hidden ? "" : `You rolled ${s.hit.total} against DR ${dr}.`, [{ id: "keep", label: "Leave it" }, ...omens]);
+    },
+    async thrown(x) {
+      const { s } = x;
+      x.out.thrown = { ok: !!s.hitOk, crit: !!s.hitOk && !!s.crit, fumble: !!s.missFumble, hit: s.hit, w: s.w };
+      return "end";
     },
 
     // The damage is the attacker's roll. It is only asked for when they could spend an Omen on it.
@@ -864,6 +929,26 @@ module.exports = (data) => {
       }
       const far = mustReach(w.name, weaponRange(attacker, w), sight);
       return { kind: "attack", at: hasHitRoll(target) ? "hitAsk" : "dodgeAsk", w, light: light || {}, far, easier: {}, soak: 0 };
+    },
+
+    // ---------- Throwing (README, "Throwing"): data/throw.json ----------
+    throwable({ actor, item }) {
+      const d = data.throw, raw = item.system?.carryWeight, w = raw === null || raw === undefined || raw === "" ? NaN : Number(raw);
+      const score = Number(actor?.system?.abilities?.strength?.value) || 0;
+      return { size: Number.isFinite(w) ? ["light", "medium", "heavy"].find((k) => w <= d.weights[k]) || "none" : "", load: Number.isFinite(w) ? Math.max(w, d.weights.light) / d.weights.medium : 0,
+        strong: Math.max(0, (d.strengthPlus + score) / d.strengthPlus) };
+    },
+    // on: whom it is meant for, in words; target: a creature it is to hurt.
+    throwing({ attacker, itemId, light, on }) {
+      mustBeAble(attacker);
+      const item = attacker.items.get(itemId);
+      if (!item) throw new Error("You no longer have that.");
+      return { kind: "throwing", at: "throwAsk", w: thrownOf(attacker, item), on: on || "", light: light || {}, easier: {} };
+    },
+    // It came down on somebody. hit, crit: the throw that was aimed at this creature. The item is no longer the attacker's.
+    struck({ target, w, hit, crit, light }) {
+      if (!w.die) throw new Error(data.throw.words.noDamage);
+      return { kind: "attack", at: hasHitRoll(target) ? "damageAsk" : "dodgeAsk", w, ...(hit ? { hit } : {}), crit: !!crit, light: light || {}, easier: {}, soak: 0, shot: true, area: true };
     },
 
     // What Foundry's status effects do (README, "Status effects"): data/effects.json.

@@ -1,0 +1,10 @@
+{
+  "ability": "presence",
+  "dr": 12,
+  "critOn": 20,
+  "fumbleOn": 1,
+  "improvised": "1d4",
+  "weights": { "light": 0.5, "medium": 1, "heavy": 2 },
+  "strengthPlus": 8,
+  "words": { "title": "Throw", "miss": "It lands somewhere else", "fumble": "Fumble: it goes far off", "hit": "Right on the spot", "noDamage": "It does no damage: data/throw.json has no die for improvised weapons." }
+}

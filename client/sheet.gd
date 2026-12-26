@@ -29,6 +29,7 @@ var panels                     # set by main: the UI panel manager (ui_panels.gd
 var open_characters: Callable  # set by main: the Characters window
 var edit_button: Callable      # set by main: opens what a button does (macro_editor.gd): its key and name
 var reset_button: Callable     # set by main: puts a button (its key) back to the usual
+var can_throw := false         # the game system has rules for throwing (set by main)
 var use_kinds: Array = ["use"] # set by main: the kinds of buttons that use something on somebody
 var own_edit := false          # `edit` shows the player's own character
 var menu: PopupMenu            # of a right click on a button
@@ -558,7 +559,7 @@ func is_changed(action: Dictionary) -> bool:
 
 # A right click changes what the button does. One that was changed is yellow, and has its new name.
 func _can_change(b: Button, action: Dictionary, label: String) -> void:
-	if str(action.get("kind", "")) in ["torch", "place"]:
+	if str(action.get("kind", "")) in ["torch", "place", "throw"]:
 		return
 	var all = data.get("buttons")
 	var e = all.get(key_of(action, use_kinds)) if all is Dictionary else null

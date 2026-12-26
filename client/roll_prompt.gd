@@ -9,6 +9,7 @@ extends CanvasLayer
 
 const InputActions := preload("res://input_actions.gd")
 const KEYS := ["prompt_1", "prompt_2", "prompt_3", "prompt_4", "prompt_5", "prompt_6"]
+const HERE := -2000000000      # the number of this screen's own question
 const FEED_SECONDS := 9.0
 const FEED_LINES := 4
 const RollLog := preload("res://roll_log.gd")
@@ -151,6 +152,18 @@ func on_message(msg: Dictionary) -> void:
 			_show_waiting()
 
 
+# A question that this game asks itself: then(choice id). Before any other.
+func ask_here(question: Dictionary, then: Callable) -> void:
+	drop_here()
+	prompts.push_front(question.merged({"id": HERE, "step": 1, "then": then}))
+	_show()
+
+
+func drop_here() -> void:
+	prompts = prompts.filter(func(p): return not p.has("then"))
+	_show()
+
+
 # An answer the rules bot couldn't carry out: it may be tried again.
 func on_error() -> void:
 	answered.clear()
@@ -198,7 +211,13 @@ func _show() -> void:
 
 func _pick(id: int, step: int, choice: String) -> void:
 	answered["%d %d" % [id, step]] = true
-	send.call({"type": "prompt-answer", "id": id, "step": step, "choice": choice})
+	var own := prompts.filter(func(p): return int(p.get("id", 0)) == id and p.has("then"))
+	if own.is_empty():
+		send.call({"type": "prompt-answer", "id": id, "step": step, "choice": choice})
+	else:  # a question of this screen's own (ask_here)
+		prompts.erase(own[0])
+		answered.clear()
+		own[0]["then"].call(choice)
 	_show()
 
 
