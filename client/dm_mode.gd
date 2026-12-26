@@ -6294,6 +6294,7 @@ func _on_duplicate() -> void:
 					copy["h"] = int(en["height"])
 				if en.get("hand_height", false):
 					copy.merge({"h": int(en["height"]), "tall": true}, true)
+				copy["lively"] = en["node"].lively
 				if behave.known.get(selected_id, {}).get("own") is Dictionary:
 					copy["behave"] = behave.known[selected_id]["own"]
 				_send_here({"type": "enemy-place", "enemies": [copy]})

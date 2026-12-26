@@ -1265,3 +1265,10 @@ Build order (set 2026-12-12; one step per build):
 - Too narrow or too tightly curved tunnels come apart in the walkable map: least half width 0.75, bends limited in `_fits`. `carved_ways.gd KNEE` stays.
 - Where two parts of a cave's floor meet, `pathfind.gd` lays links every half square and leaves out those that lead through an object (`_stands_in`); an object there blocks both parts.
 - Checks: `tests/carved_check.tscn` (slopes, both ways through every tunnel, rock between passages; `SHOTS=<folder>` with `xvfb-run` for pictures), `tests/ways_check.tscn -- --kind=carved`.
+
+### Breathing and walking can be switched off (owner report, built 2026-12-26, awaiting the owner's test)
+
+- **Owner's words:** "The dynamic "breathing" animation is terrific for the unanimated models, but there's no way to disable it. Now I have carts that walk and breathe too."
+- Selection > Breathes and walks, only for those that move by `whole_moves.gd`; Set for its kind = all of the same actor, new ones too. `rules-bot/core.js lively` decides: token flag `foundry3d.lively`, else the kind's actor flag, else on, but off for vehicles that are pulled or look like an object. Only what differs from the kind is kept on the token.
+- Off = no breathing, no steps or hops, whatever "Gets along" says; attacks, falling over and Animate still show. Positions carry `nb: 1`. Messages (GM): `lively-set {ids, on, kind?}`; `enemy-place` entries may carry `lively`.
+- Check: `node tools/check_vehicles.js`.

@@ -54,6 +54,7 @@ var stand_last := 0
 var stand_left := 0.0          # and how far it still has to go
 var pivot: Node3D              # holds the model: moves that take all of it turn and shift this
 var moves := Moves.new()       # those moves (whole_moves.gd)
+var lively := true             # false: it doesn't breathe, hop or sway along by them (a cart)
 var whole := false             # it has no walk of its own: it gets along as a whole
 var forced := false            # its look says: never its own animations
 var loop_clip := ""            # a looping animation of its own (talking, dancing) while it stands ...
@@ -457,10 +458,15 @@ func _clip(id: String) -> String:
 	return _clips[id]
 
 
+# It breathes and walks by whole_moves.gd, having no animations of its own.
+func by_moves() -> bool:
+	return whole or model is Flat
+
+
 func _process(delta: float) -> void:
 	if model == null:
 		return
-	moves.step(delta, smoothed_speed, whole or model is Flat)
+	moves.step(delta, smoothed_speed, lively and by_moves())
 	if model is Flat:
 		acting = moves.busy()  # (it reads the pose itself)
 	elif view_mode != 1:

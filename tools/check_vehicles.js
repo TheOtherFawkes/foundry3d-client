@@ -190,8 +190,48 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   check(apart(await horseOn(mike), [5, 3]) < 0.1 && apart(await horseOn(ann), [5, 3]) < 0.1, "... it stands where she left it");
 
   // ---------- A cart that goes by itself, in a fight, into the next scene ----------
+  // How often in a while its whole model is not simply standing there (it breathes, steps, hops).
+  const sways = async (g, id, times = 12) => {
+    let n = 0;
+    for (let i = 0; i < times; i++) { if (!(await g.see(`m.enemies["${id}"]["node"].pivot.transform.is_equal_approx(Transform3D.IDENTITY)`))) n++; await wait(90); }
+    return n;
+  };
+  check((await sways(ann, cart)) > 8, "an object as a creature breathes");
   bot.message({ from: "gm", to: "bot", type: "ride-set", scene: "hall", ids: [cart], change: { n: 3 } }, "gm");
   await until(() => mike.see(`not m.riding.info(m.enemies["${cart}"]).is_empty()`), "a cart (an object) with three seats");
+  await wait(300);
+  check((await sways(ann, cart)) === 0 && (await sways(gm, cart)) === 0, "... which as a vehicle stands still, for everybody");
+  const rows = `m.dm.creature_box.get_children().filter(func(c): return "lively" in c)[0]`;
+  const pickIt = async (id) => { await gm.ask({ do: `m.dm._set_selection(["${id}"])` }); await wait(300); };
+  const own = (id) => sync.tokens.get(id).flags.foundry3d.lively, kindOf = (id) => game.actors.get(sync.tokens.get(id).actorId);
+  await pickIt(horse);
+  check(!(await gm.see(rows + ".lively_row.visible")), "one with animations of its own has no such switch");
+  await pickIt(cart);
+  check((await gm.see(rows + ".lively_row.visible")) && !(await gm.see(rows + ".lively.button_pressed")), "Selection: Breathes and walks is off for the cart");
+  await gm.shot("6 breathes and walks");
+  await gm.ask({ do: rows + ".lively.button_pressed = true" });
+  await until(() => ann.see(`m.enemies["${cart}"]["node"].lively`), "... switched on");
+  check((await sways(ann, cart)) > 8 && own(cart) === true, "... it breathes again");
+  await gm.ask({ do: rows + ".lively.button_pressed = false" });
+  await until(() => ann.see(`not m.enemies["${cart}"]["node"].lively`), "... and off");
+  check(own(cart) === null, "... which is what its kind has: nothing of its own is kept");
+  await gm.ask({ do: rows + ".lively.button_pressed = true" });
+  await until(() => own(cart) === true, "on again");
+  await gm.ask({ do: rows + ".lively_row.get_child(1).pressed.emit()" });
+  await until(() => kindOf(cart).flags?.foundry3d?.lively === true && own(cart) === null, "Set for its kind: the whole kind breathes, none has its own value");
+  await wait(500);
+  check(await ann.see(`m.enemies["${cart}"]["node"].lively`), "... this one too");
+  await gm.ask({ do: rows + ".lively.button_pressed = false" });
+  await until(() => own(cart) === false, "only this one off");
+  await wait(500);
+  const before = [...sync.tokens].length;
+  await gm.ask({ do: "m.dm._on_duplicate()" });
+  await until(() => [...sync.tokens].length === before + 1, "Duplicate");
+  const copy = [...sync.tokens].at(-1);
+  await until(() => copy.flags.foundry3d.lively === false, "... the copy stands still as well");
+  await sync.deleteEmbeddedDocuments("Token", [copy.id]).catch(() => {}); // (it throws without a map, as Foundry does)
+  await wait(1200);
+  await pickIt(cart);
   // Mike gets on with the character he then leaves, so nobody drives.
   spot.p1 = stands.slice(0, 2);
   await walk("p1", 4.2, 0.4); await face(mike, 5, 0);
@@ -202,6 +242,8 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await until(() => mike.see("m.possessing"), "he plays his second character");
   await until(async () => (await riders(cart)) === '[["p:p1"],""]', "... nobody drives now");
   bot.message({ from: "gm", to: "bot", type: "enemy-orders", scene: "hall", orders: [{ id: cart, from: [5, 0, 0], path: [[10, 4, 0]] }] }, "gm");
+  await until(async () => apart(await horseOn(ann, cart), [5, 0]) > 0.3, "it sets off");
+  check((await sways(ann, cart, 6)) === 0 && apart(await horseOn(ann, cart), [10, 4]) > 0.3, "... and glides on its way");
   await until(async () => apart(await horseOn(ann, cart), [10, 4]) < 0.2 && apart(await other("p1", ann), [10, 4]) < 0.8, "the GM sends the cart: the first one goes along on it");
   await mike.ask({ do: `m._go_into(m.party.entries.filter(func(e): return e.actorId == "${mikeActor.id}")[0])` });
   await until(() => mike.see("not m.possessing and m.riding.driving()"), "back in the first: he drives");

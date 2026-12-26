@@ -161,7 +161,7 @@ there. "Target" notes below say where a job moves a part.
   out the ring (`main.gd _lay_move_ring`); `rules-bot/ground.js` counts them.
 - Turns of a fight: `rules-bot/turns.js` (what somebody has in a turn), `rules-bot/acts.js` (Act now, the order),
   `bot.js` (`actNow`, `nextTurn`, `countSteps`, `walked`). The Combat window's Act now, order, Movement left and
-  Ignores difficult ground: `dm_mode.gd`; the tick Own turn in fights: `client/dm_ride.gd`. Check:
+  Ignores difficult ground: `dm_mode.gd`; the tick Own turn in fights: `client/dm_ride.gd`. Breathes and walks: also `dm_ride.gd`, decided in `rules-bot/core.js lively`. Check:
   `node tools/check_turns.js`.
 - Vehicles: `client/riding.gd` (`main.riding`: riding, pulling, the hints for E and I), `client/vehicle_box.gd` (their
   settings, the same in Selection through `client/dm_ride.gd` and on the character sheet through `client/pets.gd`),
