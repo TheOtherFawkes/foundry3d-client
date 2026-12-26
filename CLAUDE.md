@@ -330,7 +330,7 @@ Folders: `client/` (Godot project), `rules-bot/` (Node + Playwright), `foundry-m
 
 ### Launch screen (owner ask, built 2026-12-13, awaiting the owner's test)
 
-- First screen: Join as GM / Join as Player, then the URL. Players see only non-Gamemaster users. GM: `main.gd` `_show_gm_login` picks the bot user (remembered, else name containing "bot") and the owner's GM user from Foundry's Gamemaster users; names + passwords per server in `user://launch.cfg`; auto-joins once both are saved.
+- First screen: Join as GM / Join as Player, then the URL. Players see only non-Gamemaster users. GM: `main.gd` `_show_gm_login` picks the bot user (remembered, else name containing "bot") and the owner's GM user from Foundry's Gamemaster users; names + passwords per server in `user://launch.cfg`. Nothing joins before the button (see "Bot and GM join apart").
 - `client/bot_runner.gd` starts the bot: finds `rules-bot/` (next to the exe, one up, or beside `client/` in the editor) and Node (`node/` folder next to the exe or in rules-bot, else PATH); first run does `npm install` + `playwright install chromium`; runs `node bot.js` via `OS.execute_with_pipe` (non-blocking), logs to `user://rules-bot.log`, treats "Logged into world" as ready, then logs the GM in. Bot user already active = skip the launch.
 - `bot.js`: `FOUNDRY3D_URL/BOT_USER/BOT_PASSWORD` env vars override config.json (now optional); `FOUNDRY3D_CHILD` makes it exit when its stdin pipe closes (game closed or crashed).
 - Builds ship `rules-bot/` with platform `node_modules` (`npm ci --os=win32|linux --cpu=x64`) and portable Node 26 LTS in `node/` (`node/node.exe` on Windows, `node/bin/node` on Linux) next to the exe, so the GM installs nothing. Chromium: `playwright install chromium` runs (non-fatal) before every bot start; downloads once per computer.
@@ -685,6 +685,14 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - Fights go on too, see "Fights go on after the bot is started anew".
 - GM: File > Leave game...
 - Check: `node tools/check_reconnect.js` (`ONLY=quiet` = only the false alarm).
+
+### Bot and GM join apart (owner ask, built 2026-12-26, awaiting the owner's test)
+
+- **Owner's words:** joining "should not automatically begin ... until the GM clicks the button"; "a 3-way toggle to only have the bot join, join without the bot, or do both. It should default to both."
+- `main.gd gm_who` ("both", "bot", "gm"), always "both" when the window opens. The button asks Foundry anew who is logged in (`_gm_join`), as the window may have been open for long.
+- The GM without a rules bot (`_enter_alone`) is in the GM view as after a lost one: `join` is asked again and again, and what was made is stored once one is there. `dm_mode.gd names_known`: until the list of scenes has come, a save waits, or it could replace a scene of the same name unasked.
+- File > Launch bot starts it from inside the game. A bot started here ends with the game.
+- Check: `node tools/check_gm_join.js`.
 
 ### Creatures on the floor, not under it (owner report, built 2026-12-25, awaiting the owner's test)
 

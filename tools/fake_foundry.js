@@ -277,17 +277,22 @@ class FakeFoundry {
     return new Promise((r) => { this.asked.set(n, r); s.ws.send("42" + JSON.stringify(["run", { n, code }])); setTimeout(() => r(undefined), 3000); });
   }
 }
-// The whole rules bot with its browser, a program of its own, in the world of F. RULES_BOT=<folder>: another version of it.
-function startBot(F, again = "") { // again: the folder of an earlier one, with all it kept
+// A folder with all of the rules bot, its scene "hall" shown. RULES_BOT=<folder>: another version of it.
+function botFolder() {
   const { tmp, root } = require("./stand_in");
-  const { spawn } = require("child_process");
-  const from = process.env.RULES_BOT || path.join(root, "rules-bot"), to = again || fs.mkdtempSync(path.join(tmp, "rules-bot-"));
-  for (const e of again ? [] : fs.readdirSync(from)) {
+  const from = process.env.RULES_BOT || path.join(root, "rules-bot"), to = fs.mkdtempSync(path.join(tmp, "rules-bot-"));
+  for (const e of fs.readdirSync(from)) {
     if (/^(node_modules|\.|scenes$|import$|config\.json|current-scene|fights|library-)/.test(e)) continue;
     fs.cpSync(path.join(from, e), path.join(to, e), { recursive: true });
   }
-  if (!again) fs.symlinkSync(fs.realpathSync(path.join(root, "rules-bot/node_modules")), path.join(to, "node_modules"), "junction");
-  if (!again) fs.writeFileSync(path.join(to, "current-scene.json"), JSON.stringify({ name: "hall", path: "worlds/w/foundry3d-scenes/hall.json", version: "1", worldId: "w" }));
+  fs.symlinkSync(fs.realpathSync(path.join(root, "rules-bot/node_modules")), path.join(to, "node_modules"), "junction");
+  fs.writeFileSync(path.join(to, "current-scene.json"), JSON.stringify({ name: "hall", path: "worlds/w/foundry3d-scenes/hall.json", version: "1", worldId: "w" }));
+  return to;
+}
+// The whole rules bot with its browser, a program of its own, in the world of F.
+function startBot(F, again = "") { // again: the folder of an earlier one, with all it kept
+  const { spawn } = require("child_process");
+  const to = again || botFolder();
   const bot = { log: "", dir: to };
   bot.p = spawn(process.execPath, ["bot.js"], { cwd: to, env: { ...process.env, FOUNDRY3D_URL: F.url, FOUNDRY3D_BOT_USER: "Bot", FOUNDRY3D_BOT_PASSWORD: "", FOUNDRY3D_LIBRARY: "" } });
   for (const s of [bot.p.stdout, bot.p.stderr]) s.on("data", (b) => { bot.log += b; if (process.env.LOG) process.stderr.write("BOT " + b); });
@@ -297,4 +302,4 @@ function startBot(F, again = "") { // again: the folder of an earlier one, with 
   return bot;
 }
 
-module.exports = { FakeFoundry, startBot };
+module.exports = { FakeFoundry, startBot, botFolder };

@@ -135,6 +135,11 @@ static func heading(l: Label, size := 17) -> Label:
 	return l
 
 
+# The picked one of a few buttons beside each other.
+static func chosen() -> StyleBoxFlat:
+	return _plate(Color("7a5524"), BRIGHT)
+
+
 # The button that goes on.
 static func main_button(b: Button, width := 200.0, size := 22) -> Button:
 	b.custom_minimum_size.x = width
