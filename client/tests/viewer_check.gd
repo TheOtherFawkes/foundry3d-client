@@ -181,14 +181,14 @@ func _fields() -> void:
 	mask._add_all(["stone", "bricks", "stone"])
 	_ok(mask.chosen.has("stone") and mask.chosen.has("bricks"), "a mask")
 	# What laid items look like.
-	dm.content.browse.call("object", "Laid items look like", "chest", func(k): dm.content._look_kind = k)
+	dm.content.browse.call("object", "Laid items look like", "chest", func(k): dm.content.look_box._pick(k, ""))
 	v = dm._browsers["object"]._viewer
 	await _wait(3)
 	_ok(v._at >= 0 and v._keys[v._at] == "o:chest" and not v._none.visible, "laid items: the chest is marked")
 	var i: int = v._keys.find(v._keys.filter(func(k): return k.begins_with("o:asset:"))[0])
 	v._show_alone(i)
 	v._use_it()
-	var kind: String = dm.content._look_kind
+	var kind: String = dm.content.look_box.look
 	_ok(kind.begins_with("asset:"), "... any object: " + kind)
 	dm.view.set_loot([{"id": "1", "name": "Coin", "x": 1.0, "z": 1.0, "y": 0.0, "look": kind}, {"id": "2", "name": "Coin", "x": 3.0, "z": 1.0, "y": 0.0, "look": "chest"}])
 	_ok(dm.view.props[dm.view.laid["1"]]["kind"] == kind and dm.view.props[dm.view.laid["1"]]["size"] == 1.0, "... lies there in its own size")

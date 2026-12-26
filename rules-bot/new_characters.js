@@ -6,6 +6,7 @@
 //   let a player roll once more.
 // Nothing happens to the old character before the new one is finished (bot.js enterNew).
 // The rules module's own switches (rule "switches", such as counting ammo) stand in the same place and go through here.
+// How far players reach to place and move their items stands there too (placing.js).
 // The settings are kept on the bot's Foundry user (flag foundry3d.gameplay), a re-roll the GM allowed on the
 // player's (flag foundry3d.reroll).
 
@@ -43,7 +44,7 @@ const isAlive = ({ actorId }) => !!game.actors.get(actorId) && !foundry3dCore.is
 
 const MODES = ["ask", "allow", "keep", "forbid"];
 
-// d = what this needs of bot.js: foundry(fn, arg), send(message), gms() (user ids), usualRerolls() (the game
+// d = what this needs of bot.js: foundry(fn, arg), send(message), gms() (user ids), usualReach, usualRerolls() (the game
 // system's own default), playing(user) ({ actorId, name } of the character a new one would take the place of,
 // or null), who(user) (their name), here(user), busy() (user ids that may be told at any time).
 module.exports = (d) => {
@@ -54,6 +55,8 @@ module.exports = (d) => {
 
   const mode = () => (MODES.includes(set.newCharacter) ? set.newCharacter : "ask");
   const rerolls = () => (typeof set.rerolls === "boolean" ? set.rerolls : d.usualRerolls());
+  // How far players reach when they place and move items, in squares; undefined: the usual.
+  const reach = () => (Number.isFinite(set.reach) ? set.reach : undefined);
   const mayAgain = (user) => rerolls() || !!players.find((p) => p.id === user)?.on;
 
   async function change(arg) {
@@ -77,7 +80,7 @@ module.exports = (d) => {
     const { old, ...r } = await rules(user);
     d.send({ to: user, type: "char-rules", rules: r, text });
   }
-  const tellGm = (to) => d.send({ to, type: "gameplay", newCharacter: mode(), rerolls: rerolls(), players, switches });
+  const tellGm = (to) => d.send({ to, type: "gameplay", newCharacter: mode(), rerolls: rerolls(), reach: reach() ?? d.usualReach, players, switches });
   const close = (id) => {
     asks.delete(id);
     for (const gm of d.gms()) d.send({ to: gm, type: "prompt-done", id, step: 1 });
@@ -85,7 +88,7 @@ module.exports = (d) => {
 
   return {
     load: () => change({}),
-    rules, tell, mayAgain, rerolls,
+    rules, tell, mayAgain, rerolls, reach,
     // Throws when they may not make one now. Returns whom it replaces: { old (null = nobody alive), keep }.
     async need(user) {
       const r = await rules(user);
@@ -133,8 +136,8 @@ module.exports = (d) => {
     },
     // A GM changes the settings (set, null = the usual), lets a player roll again, or just looks.
     async gm(gm, { set: to, player, on, switches: own }) {
-      const clean = to && { ...(MODES.includes(to.newCharacter) ? { newCharacter: to.newCharacter } : {}), ...(typeof to.rerolls === "boolean" ? { rerolls: to.rerolls } : {}) };
-      const now = () => JSON.stringify([mode(), rerolls(), players, switches]);
+      const clean = to && { ...(MODES.includes(to.newCharacter) ? { newCharacter: to.newCharacter } : {}), ...(typeof to.rerolls === "boolean" ? { rerolls: to.rerolls } : {}), ...(Number.isFinite(to.reach) && to.reach >= 0 ? { reach: to.reach } : {}) };
+      const now = () => JSON.stringify([mode(), rerolls(), reach(), players, switches]);
       const before = now();
       await change({ set: to === null ? null : clean, player: String(player || ""), on, switches: own });
       if (clean?.newCharacter === "forbid") permits.clear();

@@ -2242,7 +2242,7 @@ func _on_module_message(msg: Dictionary) -> void:
 				sheet.edit.on_message(msg)
 				if bool(msg.get("changed", false)):
 					dm.stats_changed()
-		"turn-rules", "enemy-types", "enemy-sheet", "enemy-ranges", "orders-done", "content-list", "content-created", "content-result", "item-light", "loot-laid", "fill-info", "fill-list", "fill-placed", "shop-stock",\
+		"turn-rules", "enemy-types", "enemy-sheet", "enemy-ranges", "orders-done", "content-list", "content-created", "content-result", "item-light", "item-look", "loot-laid", "fill-info", "fill-list", "fill-placed", "shop-stock",\
 				"texture-list", "asset-saved", "asset-failed", "music-list", "music-changed", "music-added", "music-made", "sound-files":
 			if str(msg.get("kind", "")) in ["picture", "handout", "splash"]:
 				if msg["type"] == "asset-failed":
@@ -2441,6 +2441,7 @@ func _on_module_message(msg: Dictionary) -> void:
 							and (v[2] is float or v[2] is int) and int(v[2]) >= 0 and int(v[2]) < names.size():
 						use_spots.get_or_add("%d,%d" % [int(v[0]), int(v[1])], []).append([str(names[int(v[2])]), float(v[3]) if v.size() > 3 else null])
 		"loot":
+			place_reach = float(msg.get("reach", place_reach))
 			var laid := []
 			for l in msg.get("items", []) if msg.get("items") is Array else []:
 				var e := _laid_entry(l)
@@ -4802,6 +4803,11 @@ static func _laid_entry(l) -> Dictionary:
 	for k in ["h", "s", "lit"]:
 		if num.call(k):
 			out[k] = float(l[k])
+	for k in ["own", "money"]:
+		if l.has(k):
+			out[k] = 1
+	if l.get("act") is String:
+		out["act"] = l["act"]
 	if l.get("r") is Array and l["r"].size() == 3 and l["r"].all(func(n): return n is float or n is int):
 		out["r"] = l["r"]
 	var lt = l.get("lt")

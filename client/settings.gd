@@ -46,6 +46,7 @@ const InputActions := preload("res://input_actions.gd")
 const Textures := preload("res://textures.gd")
 const Sounds := preload("res://sounds.gd")
 const Volumes := preload("res://volumes.gd")
+const Models := preload("res://models.gd")
 const DebugLog := preload("res://debug_log.gd")
 const FILE := "user://settings.cfg"
 const SEND_LOGS := "Send error logs to the GM"
@@ -111,6 +112,7 @@ var send: Callable             # set by main: to the rules bot
 var is_gm: Callable            # set by main: true for the GM, in a world
 var _new_character: OptionButton
 var _no_rerolls: CheckBox
+var _reach: SpinBox            # how far players place items, in metres
 var _again_box: VBoxContainer  # who may roll once more
 var _switches: GridContainer   # the ticks of the game system's own rules
 var menu_can_return: Callable  # set by main: true while the GM plays a character
@@ -476,6 +478,16 @@ func _build_gameplay() -> void:
 	_no_rerolls.tooltip_text = tip
 	_no_rerolls.toggled.connect(func(on: bool): send.call({"type": "gameplay-set", "set": {"rerolls": not on}}))
 	g.add_child(_no_rerolls)
+	tip = "How far players can put down and move their items, in a straight line from their character.\nThe GM can place items anywhere."
+	_row_label(g, "Reach for placing items", tip)
+	_reach = SpinBox.new()
+	_reach.step = 0.05
+	_reach.custom_arrow_step = 0.5
+	_reach.allow_greater = true
+	_reach.suffix = "m"
+	_reach.tooltip_text = tip
+	_reach.value_changed.connect(func(v: float): send.call({"type": "gameplay-set", "set": {"reach": v / Models.SQUARE}}))
+	g.add_child(_reach)
 	_switches = GridContainer.new()  # those of the game system
 	_switches.columns = 2
 	_switches.add_theme_constant_override("h_separation", 12)
@@ -491,6 +503,8 @@ func set_gameplay(msg: Dictionary) -> void:
 			_new_character.select(i)
 	var none := not bool(msg.get("rerolls", true))
 	_no_rerolls.set_pressed_no_signal(none)
+	if not _reach.get_line_edit().has_focus():
+		_reach.set_value_no_signal(float(msg.get("reach", 5.0)) * Models.SQUARE)
 	for old in [_switches, _again_box]:
 		for c in old.get_children():
 			old.remove_child(c)

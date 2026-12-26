@@ -922,6 +922,9 @@ func on_message(msg: Dictionary) -> void:
 		"content-list", "content-created", "content-result":
 			if content != null:
 				content.on_message(msg)
+		"item-look":
+			content.look_box.on_message(msg)
+			laid.look_box.on_message(msg)
 		"item-light":
 			content.light_box.on_message(msg)
 			laid.light_box.on_message(msg)
