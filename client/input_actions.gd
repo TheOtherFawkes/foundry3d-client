@@ -150,7 +150,8 @@ const MOUSE := {
 		"Right click the ground: move there   Right click a player: attack"],
 	"player": ["Mouse: look around   Middle click: ping",
 		"Click an enemy: make it your target (aim with the centre mark), then use the sheet or hotbar",
-		"Shift+click: more targets   Click on nothing: clear the target"],
+		"Shift+click: more targets   Click on nothing: clear the target",
+		"Wheel: the next thing in reach, when there are several"],
 }
 
 static var _done := false

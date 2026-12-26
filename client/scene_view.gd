@@ -3990,16 +3990,27 @@ func _door_mat() -> Material:
 
 # The door (index) nearest to p within reach that can be opened, or -1.
 func usable_door_near(p: Vector2, reach := 1.6, y := 0.0) -> int:
-	var best := -1
-	var best_d := reach
+	var all := usable_doors_near(p, reach, y)
+	return all[0] if not all.is_empty() else -1
+
+
+# ... all of them, the nearest first.
+func usable_doors_near(p: Vector2, reach := 1.6, y := 0.0) -> Array:
+	var list: Array = []
 	for i in doors.size():
 		if door_info[i]["k"] == "gap" or absf(float(door_info[i]["y"]) - y) > 1.0:
 			continue
 		var d: float = (doors[i] as Vector2).distance_to(p)
-		if d < best_d:
-			best_d = d
-			best = i
-	return best
+		if d < reach:
+			list.append([d, i])
+	list.sort()
+	return list.map(func(e): return e[1])
+
+
+# What turns when that door opens, or null.
+func door_leaf(key: String) -> Node3D:
+	var hinge = _door_nodes.get(key)
+	return hinge if is_instance_valid(hinge) else null
 
 
 # A wall box from t0 to t1 along a->dir, y0 to y1 high, one material per face

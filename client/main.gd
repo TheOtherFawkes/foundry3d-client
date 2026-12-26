@@ -168,6 +168,7 @@ var possess_owner := ""        # that character's key in `others`, "" for an ene
 var graves                     # the gravestones of dead characters (graves.gd)
 var graves_in: Array = []      # ... as far as the message has come
 var riding                     # vehicles and who is on them (riding.gd)
+var in_reach                   # what E uses, and the wheel that goes through it (in_reach.gd)
 var followers                  # telling one's followers where to go and whom to attack (follower_orders.gd)
 var party                      # the player's own characters as portraits (party_bar.gd)
 var gm_scene_copy = null       # Play as: the GM's working copy of the scene, restored on return
@@ -855,6 +856,9 @@ func _build_ui() -> void:
 	riding = preload("res://riding.gd").new()
 	riding.main = self
 	add_child(riding)
+	in_reach = preload("res://in_reach.gd").new()
+	in_reach.main = self
+	add_child(in_reach)
 	followers = preload("res://follower_orders.gd").new()
 	followers.main = self
 	add_child(followers)
@@ -4227,6 +4231,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	if area.input(event) or pointer.input(event):
 		get_viewport().set_input_as_handled()
 		return
+	if event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN] \
+			and in_reach.step(1 if event.button_index == MOUSE_BUTTON_WHEEL_DOWN else -1):
+		get_viewport().set_input_as_handled()
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if roll_prompt.handle_event(event):
 			get_viewport().set_input_as_handled()
@@ -4431,7 +4439,7 @@ func _find_character(n: String) -> Node3D:
 	return null
 
 
-# E: open or close the nearest door (the rules bot says if it's locked).
+# E: closes the window E opened, else uses what is in reach (in_reach.gd).
 func _use_nearby() -> void:
 	if loot_window.is_open():
 		loot_window.close()
@@ -4444,53 +4452,49 @@ func _use_nearby() -> void:
 		return
 	if trade_window.is_open():
 		return
-	var p := Vector2(token.position.x, token.position.z)
-	var di := view.usable_door_near(p, 1.6, token.position.y)
-	if riding.rides(riding.my_key()) and (di < 0 or view.door_open.has(view.door_key(di))):
-		riding.use()  # (a shut door in its way opens first)
-		return
-	var body := _body_near(di >= 0 or _loot_near() >= 0 or _use_spot_here() != "")
-	if body != "":
-		loot_window.look(target_of(body))
-	elif di >= 0:
-		_send({"type": "door-use", "key": view.door_key(di)})
-	elif _loot_near() >= 0:
-		var l: Dictionary = loot[_loot_near()]
-		_send({"type": "loot-take", "id": str(l.get("id", "")), "y": view.laid_y(l)})
-	elif _use_spot_here() != "" and Time.get_ticks_msec() - _last_use_ms > 700:
+	in_reach.use()
+
+
+func _use_place() -> void:
+	if Time.get_ticks_msec() - _last_use_ms > 700:
 		_last_use_ms = Time.get_ticks_msec()
 		_send({"type": "use"})
-	elif _shop_near() != "":
-		shop_window.enter(_shop_near())
-	elif riding.use():
-		pass
-	elif _trade_near() != "":
-		trade_window.ask(target_of(_trade_near()))
 
 
 # The creature within reach that we look at and that sells what it carries, by its id, or "".
 func _shop_near() -> String:
+	var all := _shops_near()
+	return all[0] if not all.is_empty() else ""
+
+
+# ... all of them, the one we look at straightest first.
+func _shops_near() -> Array:
 	if death.active():
-		return ""
-	var best := ""
-	var best_off := BODY_AIM * 1.5
+		return []
+	var list: Array = []
 	for id in enemies:
 		var en: Dictionary = enemies[id]
 		if en["dead"] or int(en["entry"].get("sh", 0)) != 1 or (possessing and id == possess_id):
 			continue
 		var to: Vector3 = (en["node"] as Node3D).position - token.position
 		var off := absf(angle_difference(token.rotation.y, atan2(-to.x, -to.z)))
-		if Vector2(to.x, to.z).length() <= SHOP_REACH and absf(to.y) <= 1.0 and off <= best_off and not view.blocks_line(token.position, token.position + to):
-			best = str(id)
-			best_off = off
-	return best
+		if Vector2(to.x, to.z).length() <= SHOP_REACH and absf(to.y) <= 1.0 and off <= BODY_AIM * 1.5 and not view.blocks_line(token.position, token.position + to):
+			list.append([off, str(id)])
+	list.sort()
+	return list.map(func(e): return e[1])
 
 
 # Who within reach that we look at trades with us, as a target key, or "": a player's character, played or not,
 # or a creature that is neutral or friendly (somebody has to answer for it: whoever plays it, or the GM).
 func _trade_near() -> String:
+	var all := _trades_near()
+	return all[0] if not all.is_empty() else ""
+
+
+# ... all of them, the one we look at straightest first.
+func _trades_near() -> Array:
 	if death.active():
-		return ""
+		return []
 	var folk := {}
 	for id in others:
 		if str(others[id].get("down", "")) == "" and not (possessing and id == possess_owner):
@@ -4498,25 +4502,29 @@ func _trade_near() -> String:
 	for id in enemies:
 		if not enemies[id]["dead"] and int(enemies[id]["entry"].get("tr", 0)) == 1 and not (possessing and id == possess_id):
 			folk["e:" + str(id)] = enemies[id]["node"]
-	var best := ""
-	var best_off := BODY_AIM
+	var list: Array = []
 	for key in folk:
 		var to: Vector3 = (folk[key] as Node3D).position - token.position
 		var off := absf(angle_difference(token.rotation.y, atan2(-to.x, -to.z)))
-		if Vector2(to.x, to.z).length() > BODY_REACH or absf(to.y) > 1.0 or off > best_off or view.blocks_line(token.position, token.position + to):
+		if Vector2(to.x, to.z).length() > BODY_REACH or absf(to.y) > 1.0 or off > BODY_AIM or view.blocks_line(token.position, token.position + to):
 			continue
-		best = key
-		best_off = off
-	return best
+		list.append([off, key])
+	list.sort()
+	return list.map(func(e): return e[1])
 
 
 # The dead one within reach that E searches, as a target key, or "". Bodies stay for good, so they
 # don't stand in the way: with something else to use here, it is only one we look at (aimed).
 func _body_near(aimed: bool) -> String:
+	var all := _bodies_near(aimed)
+	return all[0] if not all.is_empty() else ""
+
+
+# ... all of them, the nearest first.
+func _bodies_near(aimed: bool) -> Array:
 	if death.active():
-		return ""
-	var best := ""
-	var best_d := BODY_REACH
+		return []
+	var found: Array = []
 	for list in [enemies, others]:
 		for id in list:
 			var o: Dictionary = list[id]
@@ -4527,31 +4535,36 @@ func _body_near(aimed: bool) -> String:
 				continue
 			var to: Vector3 = (o["node"] as Node3D).position - token.position
 			var d := Vector2(to.x, to.z).length()
-			if d >= best_d or absf(to.y) > 1.0:
+			if d >= BODY_REACH or absf(to.y) > 1.0:
 				continue
 			if aimed and d > 0.3 and absf(angle_difference(token.rotation.y, atan2(-to.x, -to.z))) > BODY_AIM:
 				continue
 			if view.blocks_line(token.position, token.position + to):
 				continue
-			best = ("e:" if list == enemies else "p:") + str(id)
-			best_d = d
-	return best
+			found.append([d, ("e:" if list == enemies else "p:") + str(id)])
+	found.sort()
+	return found.map(func(e): return e[1])
 
 
 # The laid item (index in `loot`) within reach on our level, or -1.
 func _loot_near() -> int:
-	var best := -1
-	var best_d := 1.6
+	var all := _loots_near()
+	return all[0] if not all.is_empty() else -1
+
+
+# ... all of them, the nearest first.
+func _loots_near() -> Array:
+	var list: Array = []
 	var p := Vector2(token.position.x, token.position.z)
 	for i in loot.size():
 		var l = loot[i]
 		if not (l is Dictionary):
 			continue
 		var d := Vector2(float(l.get("x", 0.0)), float(l.get("z", 0.0))).distance_to(p)
-		if d < best_d and absf(view.laid_y(l) - token.position.y) <= 1.0:  # (the height last: it takes work)
-			best_d = d
-			best = i
-	return best
+		if d < 1.6 and absf(view.laid_y(l) - token.position.y) <= 1.0:  # (the height last: it takes work)
+			list.append([d, i])
+	list.sort()
+	return list.map(func(e): return e[1])
 
 
 # The hint of the USES trigger on the square the player stands on, or "".
@@ -4564,28 +4577,10 @@ func _use_spot_here() -> String:
 
 func _update_use_hint() -> void:
 	var text := ""
-	if joined and _playing() and hud.visible:
-		var di := view.usable_door_near(Vector2(token.position.x, token.position.z), 1.6, token.position.y)
-		if di >= 0:
-			var key := view.door_key(di)
-			# A shut hidden door looks like a wall: no hint gives it away.
-			if view.door_info[di]["k"] != "hidden" or view.door_open.has(key):
-				text = InputActions.key_text("use") + ": " + ("close" if view.door_open.has(key) else "open") + " the door"
-		var li := _loot_near() if text == "" else -1
-		if li >= 0:
-			var n := int(loot[li].get("count", 1))
-			text = InputActions.key_text("use") + ": take " + str(loot[li].get("name", "it")).left(40) + (" (x%d)" % n if n > 1 else "")
-		if text == "" and _use_spot_here() != "":
-			text = InputActions.key_text("use") + ": " + _use_spot_here()
-		if text == "" and not shop_window.is_open() and _shop_near() != "":
-			text = InputActions.key_text("use") + ": see what %s sells" % str(enemies[_shop_near()]["name"]).left(40)
-		var body := _body_near(text != "")
-		if body != "" and not loot_window.is_open():
-			text = InputActions.key_text("use") + ": search " + str(_target_entry(body).get("name", "")).left(40)
-		if riding.hint() != "" and (text == "" or (riding.rides(riding.my_key()) and (di < 0 or view.door_open.has(view.door_key(di))))):
-			text = InputActions.key_text("use") + ": " + riding.hint()
-		if text == "" and not trade_window.is_open() and _trade_near() != "":
-			text = InputActions.key_text("use") + ": trade with " + str(_target_entry(_trade_near()).get("name", "")).left(40)
+	if not (joined and _playing() and hud.visible):
+		in_reach.hint(false)
+	else:
+		text = in_reach.hint(not (loot_window.is_open() or shop_window.is_open() or cargo_window.is_open() or trade_window.is_open()))
 		if riding.cargo() != "" and not cargo_window.is_open() and text.length() < 90:
 			text += ("     " if text != "" else "") + InputActions.key_text("cargo") + ": what it carries"
 		var order: String = followers.hint(_mouse_aim())

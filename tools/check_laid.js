@@ -96,6 +96,21 @@ Actor.prototype.toObject = function () { return clone({ _id: this.id, name: this
     await take(p, `${name}: a player takes it with E`);
   }
 
+  // Two close together: the wheel says which one E takes.
+  const side = [2.5, 0, 2.2], one = await lay(spots["flat ground"]), two = await lay(side);
+  await mike.ask({ do: "m.token.position = Vector3(1.8, 0, 2)" });
+  await wait(1200);
+  check(/take Rope.*1 of 2/.test(await mike.see("m.hud.hint_label.text")), "two in reach: " + (await mike.see("m.hud.hint_label.text")));
+  await mike.ask({ mouse: { at: [[640, 360]], button: "wheel" } });
+  await wait(300);
+  check(/2 of 2/.test(await mike.see("m.hud.hint_label.text")), "the wheel goes to the other");
+  await mike.ask({ key: "E" });
+  await until(async () => (await laid()).map((l) => l.id).join() === one.id, "E takes that one", 5);
+  await mike.ask({ key: "E" });
+  await until(count(0), "... then the one that is left", 5);
+  await mike.ask({ do: "m.token.position = Vector3(-6, 0, 5)" }); // (out of the way of the GM's clicks)
+  await wait(1200);
+
   // The GM: Select picks one, a drag moves it, Delete takes it away, Ctrl+Z brings it back, in both modes.
   const picked = () => gm.see("m.dm.laid.picked");
   const click = async (p) => { await gm.ask({ mouse: { at: [await at(p)] } }); await wait(200); };

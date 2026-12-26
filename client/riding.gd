@@ -400,10 +400,15 @@ func seat(en: Dictionary, i: int) -> Vector3:
 # The nearest vehicle beside us that we look at and can use this way: "ride" (a free seat), "pull"
 # (nobody pulls it) or "look" (what it carries), or "".
 func near(way := "ride") -> String:
+	var all := all_near(way)
+	return all[0] if not all.is_empty() else ""
+
+
+# ... all of them, the nearest first.
+func all_near(way: String) -> Array:
 	if not mine().is_empty() or main.death.active():
-		return ""
-	var best := ""
-	var best_d := REACH
+		return []
+	var list: Array = []
 	var p: Vector3 = main.token.position
 	for id in main.enemies:
 		var en: Dictionary = main.enemies[id]
@@ -415,13 +420,13 @@ func near(way := "ride") -> String:
 		var to := node.position - p
 		var box := node.body_box().size * node.scale
 		var d := Vector2(to.x, to.z).length() - (box.x + box.z) / 4.0
-		if d >= best_d or absf(to.y) > 1.2 or main.view.blocks_line(p, node.position):
+		if d >= REACH or absf(to.y) > 1.2 or main.view.blocks_line(p, node.position):
 			continue
 		if d > 0.0 and absf(angle_difference(main.token.rotation.y, atan2(-to.x, -to.z))) > 0.9:
 			continue
-		best = id
-		best_d = d
-	return best
+		list.append([d, id])
+	list.sort()
+	return list.map(func(e): return e[1])
 
 
 # Whose things we can get at here: the one we look at, else what we are on or pull.
@@ -434,19 +439,30 @@ func cargo() -> String:
 
 # What E does with vehicles here: [what (off, drop, pull or ride), its id], or [].
 func _does() -> Array:
+	var all := all_does()
+	return all[0] if not all.is_empty() else []
+
+
+# ... all that is possible here, the usual one first.
+func all_does() -> Array:
 	if not mine().is_empty():
-		return ["off", mine()["id"]]
+		return [["off", mine()["id"]]]
+	var list: Array = []
 	if pulls(my_key()) != "":
-		return ["drop", pulls(my_key())]
+		list.append(["drop", pulls(my_key())])
 	for way in ["pull", "ride"]:
-		if near(way) != "":
-			return [way, near(way)]
-	return []
+		if way == "ride" or list.is_empty():
+			for id in all_near(way):
+				list.append([way, id])
+	return list
 
 
 # ... in words, for the hint; "" = nothing. With the key for what it carries.
 func hint() -> String:
-	var does := _does()
+	return words(_does())
+
+
+func words(does: Array) -> String:
 	if does.is_empty():
 		return ""
 	var en: Dictionary = main.enemies[does[1]]
@@ -454,10 +470,9 @@ func hint() -> String:
 	return {"off": "get off", "drop": "let go of " + called, "pull": "pull " + called, "ride": ("ride " if info(en).get("k", []).is_empty() else "get on ") + called}[does[0]] + (" (carries too much: %s)" % load_text(does[1]) if too_much(does[1]) else "")
 
 
-func use() -> bool:
+func use(does := _does()) -> bool:
 	if Time.get_ticks_msec() - sent_ms < 400:
 		return true
-	var does := _does()
 	if does.is_empty():
 		return false
 	main._send_path(true)

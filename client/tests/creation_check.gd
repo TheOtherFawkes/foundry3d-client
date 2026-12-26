@@ -142,7 +142,7 @@ func _event(at: Vector2, on, down: bool, o: Dictionary) -> void:
 		get_viewport().warp_mouse(at)  # what is dragged looks there
 	var e: InputEventMouse = InputEventMouseMotion.new() if on == null else InputEventMouseButton.new()
 	if on != null:
-		e.button_index = {"right": MOUSE_BUTTON_RIGHT, "middle": MOUSE_BUTTON_MIDDLE}.get(o.get("button"), MOUSE_BUTTON_LEFT)
+		e.button_index = {"right": MOUSE_BUTTON_RIGHT, "middle": MOUSE_BUTTON_MIDDLE, "wheel": MOUSE_BUTTON_WHEEL_DOWN}.get(o.get("button"), MOUSE_BUTTON_LEFT)
 		e.pressed = on
 	else:
 		e.relative = at - mouse_at

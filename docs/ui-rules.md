@@ -319,6 +319,7 @@ window managers take Alt. While Alt is held in Scene mode the game holds the poi
 | Alt (hold) / Tab | Free cursor while held / toggle (Tab is a Settings option) |
 | Left click | Attack at crosshair |
 | E | Use / take |
+| Wheel | The next thing in reach, when there are several |
 | 1-0 | Hotkey slots (more slots get their keys in Settings > Controls) |
 | C / V / M | Character window / its tab Look / Macros |
 | T / N | Chat and dice / Handouts |

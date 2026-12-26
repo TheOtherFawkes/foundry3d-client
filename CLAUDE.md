@@ -1351,3 +1351,10 @@ Build order (set 2026-12-12; one step per build):
 - The gizmo is there for laid items in both modes; their steps are messages (`dm_laid.gd put_objects`), and the middle of an item (18 pixels) stays for dragging it over the floor.
 - Checks: `tests/resting_check.tscn` (`xvfb-run`), `tools/check_laid.js`.
 - **Middle drag** (owner: "should rotate around the surface/object selected, not the true ground"): `dm_mode.gd _orbit_point`, `_turn_around`; that point stays where it is on the screen.
+
+### The wheel goes through what is in reach (owner ask, built 2026-12-26, awaiting the owner's test)
+
+- **Owner's words:** "We need a mouse-wheel tool to cycle between the different things currently targetable."
+- `client/in_reach.gd things()` is the one list of what E can use, for the key, the hint and the wheel, in the order E always had. Something new that E uses is an entry there, never an extra `if` elsewhere. The one meant shines, only while there are several.
+- A shut hidden door is never in the list; E still opens it when nothing else is there.
+- Check: `tests/in_reach_check.tscn` (`xvfb-run`), `tools/check_laid.js`.

@@ -90,6 +90,7 @@ Moving characters as the GM (Play mode, Select): drag a player's character, a cr
 - The Item tool (Play mode) lays an item on the floor or ground you click. With Select, in Scene or Play mode, click a laid item to pick it: drag it, or type its Position in Selection; Delete or **Take away** removes it, Ctrl+Z brings it back. Players take it with E. A picked item has the same arrows and rings as objects have in Scene mode, so it can stand on a shelf, hang on a wall or lie on its side; Rotation and Size are in Selection too. Dragging the item by its middle puts it back on the floor.
 - **How things lie: Place surface...** (Objects tool, Item tool, or Selection for something picked) opens a window with the object by itself. Choose Floor, Wall or Ceiling, then click the side of the object that goes there, or turn it with the rings; "Off the surface" keeps it at a distance. Save counts for every one placed from then on, in all scenes, and lays the picked one like that at once. If only one surface is set, it counts on the other two as well. What is put on an object lies as on the surface that object is on; **Counts as** in Selection makes a single object a floor, wall or ceiling of its own.
 - Beside a door or a laid item, look at the body to search it; otherwise E uses the door or the item.
+- **Several things in reach** (items lying close together, a door beside a chest, two bodies): turn the mouse wheel to go through them. The one E would use shines, and the text says what E does with it.
 
 ### Names and hit points of creatures
 
