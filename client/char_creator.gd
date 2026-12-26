@@ -177,7 +177,11 @@ func _ready() -> void:
 	_refresh()
 	_show_kind()
 	panel.visible = false
-	GameWindow.keep(panel, "player.characters", title, [owned_list, scroll, roll_scroll])  # (on a low screen the lists give way first)
+	var win := GameWindow.keep(panel, "player.characters", title, [roll_scroll, scroll, owned_list])  # (on a low screen the lists give way first)
+	preload("res://settle.gd").add(func():  # big enough for all of it, as long as the screen is
+		win.soft[roll_scroll].y = roll_text.get_combined_minimum_size().y
+		win.soft[scroll].y = ticks.get_combined_minimum_size().y
+		return [win.soft[roll_scroll], win.soft[scroll]])
 
 
 # The words and parts of the creation screen, or of the window in the game.
