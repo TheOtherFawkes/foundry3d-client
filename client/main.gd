@@ -54,7 +54,8 @@ const Settings := preload("res://settings.gd")
 const DebugLog := preload("res://debug_log.gd")
 const LAUNCH_FILE := "user://launch.cfg"  # last URL, GM/bot user names and passwords per server
 
-const MOVE_SPEED := 4.0        # grid squares per second
+const MOVE_SPEED := 4.0        # grid squares per second, running (Shift)
+const WALK := 0.5              # ... and how much of that walking is
 const TURN_SPEED := 2.2        # radians per second (left/right arrows)
 const MOUSE_SENS := 0.0025     # radians per pixel of mouse movement (mouse-look)
 const PITCH_LIMIT := 1.4       # how far up or down the player can look
@@ -2819,7 +2820,7 @@ func _process(delta: float) -> void:
 		token.rotation.y = wrapf(token.rotation.y + turn * TURN_SPEED * delta, -PI, PI)
 		var forward := Vector3(0, 0, -1).rotated(Vector3.UP, token.rotation.y)
 		var right := Vector3(1, 0, 0).rotated(Vector3.UP, token.rotation.y)
-		var motion: Vector3 = (forward * walk + right * strafe).limit_length(1.0) * riding.slowed(riding.speed() if riding.driving() else MOVE_SPEED * my_pace) * delta
+		var motion: Vector3 = (forward * walk + right * strafe).limit_length(1.0) * riding.slowed(riding.speed() if riding.driving() else MOVE_SPEED * my_pace * (1.0 if Input.is_action_pressed("run") else WALK)) * delta
 		if motion.length() > remaining:
 			motion = motion.normalized() * remaining
 		if motion != Vector3.ZERO:
@@ -4225,9 +4226,18 @@ func _global_keys(event: InputEvent) -> bool:
 	return false
 
 
+# Shift is held to run, not for another key or a click.
+func running() -> bool:
+	return joined and _playing() and Input.is_action_pressed("run") \
+			and ["move_forward", "move_back", "strafe_left", "strafe_right"].any(func(a): return Input.is_action_pressed(a))
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and InputActions.is_typing(self):
 		return  # typing: no hotkeys
+	var resets := event.is_action_pressed("reset_turn")  # (also while running: it has no other key)
+	if running():
+		event = InputActions.without(event, "run")
 	if _global_keys(event):
 		get_viewport().set_input_as_handled()
 		return
@@ -4364,7 +4374,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_send({"type": "turn-end", "turnId": turn_id})
 			get_viewport().set_input_as_handled()
 			return
-		if event.is_action_pressed("reset_turn") and my_turn:
+		if resets and my_turn:
 			roll_label.text = "Resetting your turn ..."
 			_send_path(true)
 			turn_waiting = true

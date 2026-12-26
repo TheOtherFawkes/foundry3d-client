@@ -1376,3 +1376,11 @@ Build order (set 2026-12-12; one step per build):
 - GM: Selection > Gets better (all picked), Combat > Party gets better, the exact number in Stats and items, the start in Settings > Gameplay.
 - For any rules module: `gmRolls` with `party`, `creatureRolls` with `many`, numbers in `switches`, and `foundry3d.counts` = numbers that Reset turn puts back.
 - Check: `node tools/check_better.js` (`MB=<source of the Foundry system>` = with its real script).
+
+### Walk and run (owner ask, built 2026-12-26, awaiting the owner's test)
+
+- **Owner's words:** "The current speed is good for running, but it should be half as fast for walking. Standard, shift to run." Walking 2 squares a second, with Shift (action `run`, changeable) 4 (`main.gd` MOVE_SPEED, WALK).
+- While somebody runs, Shift means only that: `_unhandled_input` takes it off every key and click (`InputActions.without`), so 1 is still 1. Standing or walking, Shift + key is what it always was. Only Shift + Backspace (Reset turn) works in both. A new key with Shift needs nothing for this.
+- Below 3 squares a second models walk instead of jog (`avatar.gd STROLL_SPEED`).
+- Not changed: distances in fights, animals and vehicles that are driven (their own speed), drifting within the group on travel scenes, and creatures.
+- Check: `node tools/check_walk.js`.

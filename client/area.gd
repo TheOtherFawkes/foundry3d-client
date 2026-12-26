@@ -120,7 +120,7 @@ func input(event: InputEvent) -> bool:
 		main.roll_label.text = "Not used."
 		return true
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-		var no := click(Input.is_action_pressed("select_add") or event.shift_pressed)
+		var no := click(event.shift_pressed or (Input.is_action_pressed("select_add") and not main.running()))
 		if no != "":
 			main.roll_label.text = no
 		return true
