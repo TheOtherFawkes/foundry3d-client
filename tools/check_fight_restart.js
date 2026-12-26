@@ -92,7 +92,7 @@ process.on("exit", () => { bot?.p.kill(); for (const g of games) g.quit(); });
   await mike.ask({ do: "m._send({'type': 'move', 'x': 1.5, 'z': 1.0, 'path': [[1.5, 1.0, 0.0, 0.0]]}); m.token.position = Vector3(1.5, m.token.position.y, 1.0)" });
   await wait(1200);
   await gm.ask({ do: "m._send({'type': 'turn-next', 'scene': 'hall'})" });
-  await until(async () => /creature|Goblin/.test((await turn()).who), "the creature's turn");
+  await until(async () => /Creature|Goblin/.test((await turn()).who), "the creature's turn");
   await gm.ask({ do: `m._send({'type': 'enemy-orders', 'scene': 'hall', 'orders': [{'id': '${goblin}', 'from': [0.5, 0.5, 0.0], 'path': [], 'attack': 'p1', 'light': {'a': 2, 'b': 2, 'los': true, 'dist': 1.0}}]})` });
   await until(() => mike.see("m.roll_prompt.panel.visible"), "the player is asked to dodge");
   const question = await mike.see("m.roll_prompt.panel.find_children('*', 'Label', true, false).map(func(l): return l.text)");
