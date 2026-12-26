@@ -1046,11 +1046,19 @@ Build order (set 2026-12-12; one step per build):
 ### Gizmo for everything, build grid, storeys that meet (owner ask, built 2026-12-23, awaiting the owner's test)
 
 - **Gizmo:** on whatever Select picks. Objects, lights, sounds and stickers as before; the rest shares one stand-in (`dm_gizmo.gd`, "built"), written back through `dm_builder.gd _move_by`, which always starts from the snapshot (`_take_snapshot`). Doors and windows only slide along their wall; effects, floor squares and roofs move by whole squares and never overwrite one that doesn't move; what is built turns by 90°. Doors, windows and wall pieces go with their wall on its own level. A new thing Select can pick needs its lines in `_take_snapshot`, `_move_by` and `dm_gizmo.gd _allow`.
-- `addons/gizmo3d/gizmo3D.gd` is changed for this in one place (marked): a plane square shows only when both its axes are on.
+- `addons/gizmo3d/gizmo3D.gd` is changed for this (marked): a plane square shows only when both its axes are on, and see the next section.
 - **View switches** are in the View menu too, Show roofs also in the Roof tool: the owner wants these twice.
 - **Grid:** `client/build_grid.gd`, Scene mode, setting `show_gm_grid`.
 - **Storeys:** one step up = the wall height, no 0.5 m between (`step_level`, `_storey`); an existing floor within 0.55 m is taken instead, for older scenes. The Generator still leaves 0.5 m.
 - **Foundations** only under the lowest storey on terrain (`scene_view.gd _upstairs`); an upper one used to get one too, painted with the room's plain wall texture, which kit walls never show.
+
+### Gizmo: no jumps, axes along the shape (owner asks, built 2026-12-26, awaiting the owner's test)
+
+- **Owner's words:** raising or lowering an item "jumps WILDLY far away some times"; "The axis should be oriented with any given objects largest spacial dimensions. So a flat piece of paper should be able to rotate properly".
+- **The jump** had nothing to do with parents: the original asks where the mouse ray meets a plane through the axis, and looking down along an up-and-down arrow that is hundreds of metres away after a few pixels. `gizmo3D.gd _drag_along` stays exactly under the mouse until a pixel is worth twice what it is straight across the screen, then goes on evenly; `_drag_on` does the same for the squares. Never go back to a bare ray and plane.
+- **Axes:** `client/shape_axes.gd` = the tightest box around the drawn shape and its middle, cached per kind. Things without flat sides that aren't thin or long (trees, creatures) keep the axes they stand by, because their tightest box leans anyhow. `dm_gizmo.gd _frame` lays them on the stand-in; the object's saved place and turn aren't touched by picking it. Several picked = the world's axes.
+- Object axes are on at first (T switches). Both files know nothing of the builder, for the players' gizmo later.
+- Check: `tests/gizmo_check.tscn` (`xvfb-run`; `-- --axes` lists the Library's objects with turned axes).
 
 ### Smooth terrain editing (owner ask, built 2026-12-23, awaiting the owner's test)
 
