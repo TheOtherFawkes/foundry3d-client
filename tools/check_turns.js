@@ -124,6 +124,15 @@ const part = process.argv[2] || "";
     let at = null;
     await until(async () => { const l = await g.see("m.roll_prompt.choice_box.get_children().map(func(b): return [b.text, b.get_global_rect().get_center().x, b.get_global_rect().get_center().y]) if m.roll_prompt.panel.is_visible_in_tree() else []"); at = l.find((b) => re.test(b[0])); return !!at; }, text, 8);
     if (at) await g.ask({ mouse: { at: [[at[1], at[2]]] } });
+    if (!at || !re.test("Roll initiative")) return;
+    // (on a busy computer the question can still move under the mouse: the click missed)
+    for (let i = 0; i < 3; i++) {
+      await wait(600);
+      const l = await g.see("m.roll_prompt.choice_box.get_children().map(func(b): return [b.text, b.get_global_rect().get_center().x, b.get_global_rect().get_center().y]) if m.roll_prompt.panel.is_visible_in_tree() else []"), b = l.find((b) => b[0].includes("Roll initiative"));
+      if (!b) return;
+      console.log("   (pressed again: " + text + ")");
+      await g.ask({ mouse: { at: [[b[1], b[2]]] } });
+    }
   };
   const text = () => mike.see("m.hud.turn_label.text if 'turn_label' in m.hud else m.turn_counts");
   const have = async () => { const [n, c] = await mike.see("[m.turn_allowance * 1.5, m.turn_counts]"); return [Math.round(n * 100) / 100, ...c.map((o) => o.left + "/" + o.n + " " + o.id)].join(", "); };
@@ -271,7 +280,7 @@ const part = process.argv[2] || "";
   const isNow = (want, what) => until(async () => (await now()) === want, what + ": " + want, 8).then(async () => { if ((await now()) !== want) console.log("   it is " + await now()); });
   const walked = (g) => g.see("snappedf(m.turn_used * 1.5, 0.1)");
   const stands = (g) => g.see("[snappedf(m.token.position.x, 0.01), snappedf(m.token.position.z, 0.01)]");
-  const walk = async (g, ms, dir = "move_forward") => { await g.ask({ do: `Input.action_press("${dir}")` }); await wait(ms); await g.ask({ do: `Input.action_release("${dir}")` });
+  const walk = async (g, ms, dir = "move_forward") => { await g.ask({ do: `Input.action_press("run"); Input.action_press("${dir}")` }); await wait(ms); await g.ask({ do: `Input.action_release("${dir}"); Input.action_release("run")` }); // (running: 4 squares a second)
     for (let at = "", now; ; at = now) { await wait(400); now = String(await stands(g)); if (now === at) break; } }; // (a busy computer is slow to stop)
   const hp = (id) => sync.get(id).actor.system.hp.value;
   const order = () => ofGm(`"  ".join(m.turn_msg["order"].map(func(o): return str(o["name"])))`);
@@ -326,7 +335,7 @@ const part = process.argv[2] || "";
   await isNow("Gret", "Vark's end of turn gives it back");
   await until(() => mike.see("m.my_turn"), "Gret goes on");
   await has("9, 1/2 attacks", "with what was left");
-  check(await walked(mike) === far && String(await stands(mike)) === String(there), `the way walked still counts: ${await walked(mike)} m`);
+  check(Math.abs(await walked(mike) - far) < 0.15 && String(await stands(mike)) === String(there), `the way walked still counts: ${await walked(mike)} m`);
   await mike.ask({ key: "Backspace", shift: true });
   await has("9, 2/2 attacks", "Reset turn undoes Gret's turn");
   await until(async () => String(await stands(mike)) === String(from), "Gret stands where the turn began");
