@@ -57,9 +57,64 @@ func _ready() -> void:
 	await _turning()
 	await _several()
 	await _on_its_side()
+	await _middle_drag()
 	_is("undo gave back everything, to the last number", JSON.stringify(v.to_data()) == start)
 	print("All good." if bad == 0 else "%d WRONG" % bad)
 	get_tree().quit(mini(bad, 1))
+
+
+# ---------------- The camera around what is picked (dm_mode.gd _orbit_input) ----------------
+
+func _middle_drag() -> void:
+	var high: int = v.add_prop("crate", 6, -4, 0, 1.0)
+	v.set_prop_h(high, 3.0)
+	for ids in [[high], []]:
+		dm.builder.sel = ids.map(func(id): return {"t": "prop", "i": id})
+		dm.builder._show_marks()
+		dm.focus = Vector3(4, 0, -2)
+		dm.zoom = 12.0
+		dm.cam_yaw = 0.0
+		dm.cam_pitch = 0.9
+		dm._update_camera()
+		await _wait(4)
+		# With one picked the mouse is anywhere, else it is on the crate.
+		var at: Vector2 = Vector2(900, 600) if not ids.is_empty() else dm.camera.unproject_position(v.props[high]["node"].position + Vector3(0, 0.3, 0))
+		await _middle(at, at + Vector2(200, 60))
+		var p: Vector3 = dm.orbit_at
+		var name := "picked" if not ids.is_empty() else "clicked"
+		_is("%s: the camera turned (%.2f, %.2f)" % [name, dm.cam_yaw, dm.cam_pitch], absf(dm.cam_yaw) > 0.3 and absf(dm.cam_pitch - 0.9) > 0.05)
+		_is("%s: around the crate (%s)" % [name, p], p.distance_to(v.props[high]["node"].position + Vector3(0, 0.4, 0)) < 0.8)
+		dm.orbit_button = 0
+		dm.cam_yaw = 0.0
+		dm.cam_pitch = 0.9
+		dm.focus = Vector3(4, 0, -2)
+		dm._update_camera()
+		var was: Vector2 = dm.camera.unproject_position(p)
+		var far: float = dm.camera.position.distance_to(p)
+		dm._turn_around(p, 1.3, 0.4)
+		_is("%s: it stays where it is on the screen" % name, dm.camera.unproject_position(p).distance_to(was) < 0.5 and absf(dm.camera.position.distance_to(p) - far) < 0.001)
+	# Tilting down at something at the top of the screen never takes the camera under the ground.
+	var top: Vector2 = Vector2(640, 90)
+	await _middle(top, top + Vector2(0, -900))
+	_is("never under the ground (%.2f, tilt %.2f)" % [dm.camera.position.y, dm.cam_pitch], dm.camera.position.y > 0.0 and dm.cam_pitch < 0.6)
+	v.remove_prop(high)
+
+
+func _middle(from: Vector2, to: Vector2) -> void:
+	for i in 12:
+		var e: InputEvent
+		if i in [0, 11]:
+			e = InputEventMouseButton.new()
+			e.button_index = MOUSE_BUTTON_MIDDLE
+			e.pressed = i == 0
+		else:
+			e = InputEventMouseMotion.new()
+			e.relative = (to - from) / 10.0
+		e.button_mask = 4 if i < 11 else 0
+		e.position = from.lerp(to, clampf(i / 10.0, 0, 1))
+		e.global_position = e.position
+		Input.parse_input_event(e)
+		await _wait(2)
 
 
 # ---------------- Axes of shapes ----------------

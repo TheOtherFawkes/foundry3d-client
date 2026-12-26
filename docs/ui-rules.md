@@ -272,7 +272,7 @@ window managers take Alt. While Alt is held in Scene mode the game holds the poi
 | Tab | Scene / Play |
 | WASD / arrows, Shift | Pan, fast pan (ignored while Ctrl is held) |
 | Q / E | Rotate camera 45° |
-| Middle-drag | Orbit (right button never moves the camera, D3) |
+| Middle-drag | Orbit around what is picked, if it is on the screen, else around what was clicked, at its own height (right button never moves the camera, D3) |
 | Wheel | Zoom toward cursor |
 | F / Home | Frame selection / reset view |
 | B | Ping: everybody in the scene sees the spot under the mouse (players too; they also middle click) |

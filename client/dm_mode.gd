@@ -158,6 +158,7 @@ var preview_mat: StandardMaterial3D
 var ui: CanvasLayer
 var orbit_button := 0          # mouse button turning the camera (0 = none)
 var orbit_from := Vector2.ZERO # where that drag began
+var orbit_at := Vector3.ZERO   # what it turns around
 var orbit_moved := false       # false = still a click
 var cam_yaw := 0.0             # camera turn around the focus (0 = looking north)
 var cam_pitch := CAM_PITCH_DEFAULT  # camera height angle above the ground
@@ -4440,6 +4441,32 @@ func _update_camera() -> void:
 		camera.look_at(focus, Vector3.UP)
 
 
+# What a middle drag from there turns around: what is picked, if it is on the screen, else the
+# spot under the mouse, at its own height; over the sky or far out on the horizon the camera's focus.
+func _orbit_point(screen: Vector2) -> Vector3:
+	var at = null
+	if gizmo != null and gizmo.visible and not gizmo._items.is_empty():
+		at = gizmo.global_position
+	elif not edit_mode or builder.sel.is_empty():  # (creatures are picked in both modes)
+		var nodes: Array = selection.filter(func(i): return enemies.has(i)).map(func(i): return enemies[i]["node"]) \
+				+ picked_players.filter(func(i): return others.has(i)).map(func(i): return others[i]["node"])
+		if not nodes.is_empty():
+			at = _box_of(nodes).get_center() + Vector3(0, 0.5, 0)
+	if at != null and not camera.is_position_behind(at) and get_viewport().get_visible_rect().has_point(camera.unproject_position(at)):
+		return at
+	at = _seen_point(screen)
+	return at if at != null and (at - focus).length() < maxf(180.0, zoom * 6.0) else focus
+
+
+# The camera at another angle, with p staying where it is on the screen.
+func _turn_around(p: Vector3, yaw: float, pitch: float) -> void:
+	var was := Basis.from_euler(Vector3(-cam_pitch, cam_yaw, 0))
+	cam_yaw = wrapf(yaw, -PI, PI)
+	cam_pitch = clampf(pitch, CAM_PITCH_MIN, CAM_PITCH_MAX)
+	focus = p + Basis.from_euler(Vector3(-cam_pitch, cam_yaw, 0)) * was.inverse() * (focus - p)
+	_update_camera()
+
+
 # Middle drag turns and tilts the camera, in both modes. The right button never
 # moves the camera (docs/ui-rules.md rule 6, decision D3).
 # Returns true when it used the event.
@@ -4450,6 +4477,7 @@ func _orbit_input(event: InputEvent) -> bool:
 				return true
 			orbit_button = event.button_index
 			orbit_from = event.position
+			orbit_at = _orbit_point(event.position)
 			orbit_moved = false
 			return true
 		if event.button_index != orbit_button:
@@ -4466,9 +4494,14 @@ func _orbit_input(event: InputEvent) -> bool:
 		_stop_glide()
 		var speed := ORBIT_SPEED * float(_setting("gm_orbit_speed", 1.0))
 		var dy: float = -event.relative.y if bool(_setting("gm_invert_orbit", false)) else event.relative.y
-		cam_yaw = wrapf(cam_yaw - event.relative.x * speed, -PI, PI)
-		cam_pitch = clampf(cam_pitch + dy * speed, CAM_PITCH_MIN, CAM_PITCH_MAX)
-		_update_camera()
+		_turn_around(orbit_at, cam_yaw - event.relative.x * speed, cam_pitch)
+		var was := [focus, cam_pitch, camera.position.y]
+		_turn_around(orbit_at, cam_yaw, cam_pitch + dy * speed)
+		var c := camera.position
+		if c.y < was[2] and c.y < minf(view.terrain_y(Vector2(c.x, c.z)), orbit_at.y) + 0.1:  # not under the ground
+			focus = was[0]
+			cam_pitch = was[1]
+			_update_camera()
 		_update_preview(event.position)
 		return true
 	return false

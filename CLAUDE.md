@@ -1350,3 +1350,4 @@ Build order (set 2026-12-12; one step per build):
 - Laid items: `r` [tilt x, turn, tilt z], `h` (over the floor, only if not on it), `s`, `m`, each only if not as usual (`bot.js lies`). `loot-move` with `lies: true` replaces all of them. `set_loot` leaves unchanged items alone.
 - The gizmo is there for laid items in both modes; their steps are messages (`dm_laid.gd put_objects`), and the middle of an item (18 pixels) stays for dragging it over the floor.
 - Checks: `tests/resting_check.tscn` (`xvfb-run`), `tools/check_laid.js`.
+- **Middle drag** (owner: "should rotate around the surface/object selected, not the true ground"): `dm_mode.gd _orbit_point`, `_turn_around`; that point stays where it is on the screen.

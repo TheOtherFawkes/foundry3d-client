@@ -142,9 +142,9 @@ static var ACTIONS := [
 # Mouse buttons: shown in the help, not rebindable (as in Foundry).
 const MOUSE := {
 	"gm_scene": ["Left click / drag: use the tool (Select: the gizmo's arrows, squares and rings)   Right click: remove",
-		"Middle drag: turn and tilt the camera   Wheel: zoom toward the mouse",
+		"Middle drag: turn and tilt the camera around what is picked, else around what you clicked   Wheel: zoom toward the mouse",
 		"Shift+wheel: resize the object in hand (Objects)   Ctrl+wheel: turn 15° (the object in hand; Select: picked objects, lights, sounds)"],
-	"gm_play": ["Middle drag: turn and tilt the camera   Wheel: zoom toward the mouse",
+	"gm_play": ["Middle drag: turn and tilt the camera around what is picked, else around what you clicked   Wheel: zoom toward the mouse",
 		"Click an enemy: select   Drag on the ground: box select   Hold the left button still: ping",
 		"Click a player: pick (for Play as, Give to player)   Drag an enemy: put it somewhere",
 		"Right click the ground: move there   Right click a player: attack"],
