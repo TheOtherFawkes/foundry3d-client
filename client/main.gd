@@ -171,6 +171,8 @@ var possess_owner := ""        # that character's key in `others`, "" for an ene
 var graves                     # the gravestones of dead characters (graves.gd)
 var graves_in: Array = []      # ... as far as the message has come
 var riding                     # vehicles and who is on them (riding.gd)
+var placing                    # our own items: putting them down, moving them (placing.gd)
+var place_reach := 5.0         # squares, as the rules bot last said
 var in_reach                   # what E uses, and the wheel that goes through it (in_reach.gd)
 var followers                  # telling one's followers where to go and whom to attack (follower_orders.gd)
 var party                      # the player's own characters as portraits (party_bar.gd)
@@ -210,10 +212,10 @@ const LOAD_STALL := 15.0           # seconds without progress: that try failed
 const LOAD_GIVE_UP := 60.0         # the same for steps whose files get their own tries (asset_cache.gd)
 const ACTORS_WAIT := 3.0           # seconds to wait for the new scene's creatures
 # These need the finished scene: they wait and are handled when it is shown.
-const LOAD_HOLD := ["handout-shown", "loot", "world-props", "world-prop", "prop-move", "prop-moves", "teleport", "turn-reset", "trigger-say", "away-notice", "door-state", "door-states", "sticker-state", "sticker-states", "scene-patch", "route-get", "place-get", "weather", "travel"]
+const LOAD_HOLD := ["handout-shown", "loot", "world-props", "world-prop", "prop-move", "prop-moves", "teleport", "turn-reset", "trigger-say", "away-notice", "door-state", "door-states", "sticker-state", "sticker-states", "scene-patch", "route-get", "place-get", "weather", "travel", "loot-at"]
 # These happen in one scene: left out while this screen shows another one (_other_scene).
 # Sent for the character we are in: they don't count for the next one after a switch.
-const FOR_BODY := ["move", "use", "door-use", "loot-take", "body-look", "body-take", "my-act", "trade-ask", "trade-offer", "trade-agree", "shop-look", "shop-deal", "haul-set", "ride-set", "seat-set", "cargo-look", "cargo-move", "attack", "roll", "sheet-get", "item-read", "story-get", "sheet-action", "torch", "look-set",
+const FOR_BODY := ["move", "use", "door-use", "loot-take", "place-ask", "item-place", "item-move", "loot-lit", "body-look", "body-take", "my-act", "trade-ask", "trade-offer", "trade-agree", "shop-look", "shop-deal", "haul-set", "ride-set", "seat-set", "cargo-look", "cargo-move", "attack", "roll", "sheet-get", "item-read", "story-get", "sheet-action", "torch", "look-set",
 	"macro-list", "macro-save", "macro-check", "macro-run", "macro-aimed", "button-get", "button-save", "stats-get", "stats-set", "turn-end", "turn-reset", "turn-speed", "import-apply", "import-undo"]
 const BODY_REACH := 1.6            # how near to a body to search it
 const SHOP_REACH := 2.0            # and to somebody who sells
@@ -914,6 +916,10 @@ func _build_ui() -> void:
 	riding = preload("res://riding.gd").new()
 	riding.main = self
 	add_child(riding)
+	placing = preload("res://placing.gd").new()
+	placing.main = self
+	add_child(placing)
+	placing.build_bar(hud)
 	in_reach = preload("res://in_reach.gd").new()
 	in_reach.main = self
 	add_child(in_reach)
@@ -1899,7 +1905,7 @@ func _other_scene(msg: Dictionary) -> bool:
 func _send(data: Dictionary) -> void:
 	if not rejoin.is_empty() and str(data.get("type", "")) != "join":
 		return  # nobody hears us
-	if str(data.get("type", "")) in ["door-use", "move", "use", "loot-take"]:
+	if str(data.get("type", "")) in ["door-use", "move", "use", "loot-take", "item-place", "item-move"]:
 		data["scene"] = _scene_here()
 	if joined and _playing() and str(data.get("type", "")) in FOR_BODY and not (str(data["type"]) in ["trade-offer", "trade-agree"] and trade_window.trade.has("as")):
 		data["as"] = possess_id if possessing else ""
@@ -2436,22 +2442,10 @@ func _on_module_message(msg: Dictionary) -> void:
 						use_spots.get_or_add("%d,%d" % [int(v[0]), int(v[1])], []).append([str(names[int(v[2])]), float(v[3]) if v.size() > 3 else null])
 		"loot":
 			var laid := []
-			var items = msg.get("items", [])
-			if items is Array:
-				for l in items:
-					var num := func(k): return l.get(k) is float or l.get(k) is int
-					if l is Dictionary and num.call("x") and num.call("z") and (not l.has("y") or num.call("y")):
-						var c = l.get("count", 1)
-						laid.append({"id": str(l.get("id", "")), "name": str(l.get("name", "Item")),
-								"count": maxi(int(c), 1) if (c is int or c is float) else 1,
-								"x": float(l["x"]), "z": float(l["z"]), "y": float(l.get("y", 0.0)), "look": str(l.get("look", "chest"))})
-						for k in ["h", "s"]:
-							if num.call(k):
-								laid[-1][k] = float(l[k])
-						if l.get("r") is Array and l["r"].size() == 3 and l["r"].all(func(n): return n is float or n is int):
-							laid[-1]["r"] = l["r"]
-						if l.get("m") is String:
-							laid[-1]["m"] = l["m"]
+			for l in msg.get("items", []) if msg.get("items") is Array else []:
+				var e := _laid_entry(l)
+				if not e.is_empty():
+					laid.append(e)
 			var loot_here := not _other_scene(msg)
 			if loot_here:
 				loot = laid
@@ -2469,6 +2463,27 @@ func _on_module_message(msg: Dictionary) -> void:
 					view.set_loot(loot)
 				elif is_dm:
 					dm.sync_loot())
+		"loot-at":  # somebody is moving some of them
+			var mine: bool = _playing() and not _other_scene(msg)
+			var gms: bool = is_dm and dm.content != null and str(msg.get("scene", "")) == str(dm.loaded_scene)
+			var at := []
+			for l in msg.get("items", []) if msg.get("items") is Array else []:
+				var e := _laid_entry(l)
+				if not e.is_empty() and not view.held.has(e["id"]):
+					at.append(e)
+			for list: Array in ([loot] if mine else []) + ([dm.content.loot] if gms else []):
+				for e in at:
+					for l: Dictionary in list:
+						if l["id"] == e["id"]:
+							for k in ["r", "h", "s", "m"]:
+								l.erase(k)
+							for k in ["x", "y", "z", "r", "h", "s", "m"]:
+								if e.has(k):
+									l[k] = e[k]
+			if mine or (gms and not _playing()):
+				view.shift_loot(at)
+		"place-ready":
+			placing.on_ready(msg)
 		"world-props":
 			# The DM edits their own copy of a scene, so only players show these.
 			world_props = msg.get("props", []) if msg.get("props") is Array else []
@@ -4447,7 +4462,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_look_to_sheet(sheet.tab)
 			get_viewport().set_input_as_handled()
 		return
-	if area.input(event) or pointer.input(event):
+	if placing.input(event) or area.input(event) or pointer.input(event):
 		get_viewport().set_input_as_handled()
 		return
 	if event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN] \
@@ -4545,6 +4560,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if event.is_action_pressed("set_off") and _may_set_off():
 			_send({"type": "travel-set", "on": true, "scene": load_name})
+			get_viewport().set_input_as_handled()
+			return
+		if event.is_action_pressed("place", false, true):
+			area.stop()
+			placing.key()
 			get_viewport().set_input_as_handled()
 			return
 		if event.is_action_pressed("torch"):
@@ -4769,6 +4789,35 @@ func _bodies_near(aimed: bool) -> Array:
 	return found.map(func(e): return e[1])
 
 
+# An entry of the message "loot", {} = not one.
+static func _laid_entry(l) -> Dictionary:
+	if not l is Dictionary:
+		return {}
+	var num := func(k): return l.get(k) is float or l.get(k) is int
+	if not num.call("x") or not num.call("z") or (l.has("y") and not num.call("y")):
+		return {}
+	var c = l.get("count", 1)
+	var out := {"id": str(l.get("id", "")), "name": str(l.get("name", "Item")), "count": maxi(int(c), 1) if (c is int or c is float) else 1,
+			"x": float(l["x"]), "z": float(l["z"]), "y": float(l.get("y", 0.0)), "look": str(l.get("look", "chest"))}
+	for k in ["h", "s", "lit"]:
+		if num.call(k):
+			out[k] = float(l[k])
+	if l.get("r") is Array and l["r"].size() == 3 and l["r"].all(func(n): return n is float or n is int):
+		out["r"] = l["r"]
+	var lt = l.get("lt")
+	if lt is Array and lt.size() == 3 and (lt[0] is float or lt[0] is int) and (lt[1] is float or lt[1] is int):
+		out["lt"] = lt
+	for k in ["m", "by", "who"]:
+		if l.get(k) is String:
+			out[k] = l[k]
+	return out
+
+
+# Not while somebody else has the turn.
+func _may_act_now() -> bool:
+	return not (turn_active and not my_turn)
+
+
 # The laid item (index in `loot`) within reach on our level, or -1.
 func _loot_near() -> int:
 	var all := _loots_near()
@@ -4809,11 +4858,13 @@ func _update_use_hint() -> void:
 		var order: String = followers.hint(_mouse_aim())
 		if order != "" and text.length() < 90:
 			text += ("     " if text != "" else "") + order
+		if in_reach.own_seen and text.length() < 90:
+			text += ("     " if text != "" else "") + InputActions.key_text("place") + ": move it"
 		if _may_set_off() and text.length() < 90:
 			text += ("     " if text != "" else "") + InputActions.key_text("set_off") + ": set off along the road"
 		if text == "":
 			text = graves.text_near(token.position)
-	hud.set_hint(area.hint() if area.active() else pointer.hint() if pointer.measuring else text)
+	hud.set_hint(placing.hint() if placing.busy() else area.hint() if area.active() else pointer.hint() if pointer.measuring else text)
 
 
 # The character under the mouse as a target key ("p:<user id>" or "e:<enemy id>"), or "".
@@ -5651,6 +5702,9 @@ func _run_action(action: Dictionary) -> void:
 	if str(action.get("kind", "")) == "torch":
 		_toggle_torch()
 		return
+	if str(action.get("kind", "")) == "place":
+		placing.ask(str(action.get("itemId", "")))
+		return
 	if turn_active and not my_turn:
 		roll_label.text = "Wait for your turn."
 		sheet.set_status("Wait for your turn.")
@@ -5704,7 +5758,7 @@ func _hotbar_path(character: String) -> String:
 
 # Everything that can go on a hotkey slot: the sheet's buttons, the torch, our macros.
 func _slot_choices() -> Array:
-	var out: Array = sheet.actions + [{"label": "Torch", "action": {"kind": "torch"}}]
+	var out: Array = sheet.actions + [{"label": "Torch", "action": {"kind": "torch"}}, {"label": "Place torch", "action": {"kind": "place", "itemId": ""}}]
 	for m in macro_editor.macros:
 		out.append({"label": str(m["name"]), "action": {"kind": "macro", "id": str(m["id"])}})
 	out.append({"label": "Animations"})
@@ -5721,12 +5775,12 @@ func _dress_ui() -> void:
 	var on := making or joined and _playing()
 	var t: Theme = hud.skin.theme() if on else null
 	# (A theme doesn't pass through a CanvasLayer, so each of them gets it.)
-	for c in [hud, hud.hotbar.pop, acts_menu, settings._root, sheet.panel, char_creator.panel, loot_window.panel, trade_window.panel, shop_window.panel, cargo_window.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel, handouts.panel, lost_panel]:
+	for c in [hud, hud.hotbar.pop, acts_menu, settings._root, sheet.panel, char_creator.panel, loot_window.panel, trade_window.panel, shop_window.panel, cargo_window.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel, handouts.panel, lost_panel, placing.bar]:
 		c.theme = t
 	if not on and not joined:
 		settings._root.theme = Opening.theme()
 	sheet.panel.add_theme_stylebox_override("panel", hud.skin.box("window"))
-	for w in [char_creator.panel, loot_window.panel, trade_window.panel, shop_window.panel, cargo_window.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel, handouts.panel, lost_panel]:
+	for w in [char_creator.panel, loot_window.panel, trade_window.panel, shop_window.panel, cargo_window.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel, handouts.panel, lost_panel, placing.bar]:
 		if not w.has_meta("plain"):
 			w.set_meta("plain", w.get_theme_stylebox("panel"))
 		w.add_theme_stylebox_override("panel", hud.skin.box("window") if t != null else w.get_meta("plain"))
@@ -5788,7 +5842,7 @@ func _look_input(event: InputEvent) -> bool:
 func _update_mouse_capture() -> void:
 	var want: bool = joined and _playing() and look_mode and load_state == "" and not look_editor.is_open() and not sheet.is_open() and not _warning_open() \
 			and not roll_log.is_open() and not handouts.is_open() and not macro_editor.is_open() and not sheet_import.is_open() and not hud.editor.is_open() and not hud.hotbar.pop.visible and not acts_menu.visible \
-			and not char_creator.is_open() and not loot_window.is_open() and not trade_window.is_open() and not shop_window.is_open() and not cargo_window.is_open() and not dm.prompt_open() and not death.wants_mouse() \
+			and not char_creator.is_open() and not loot_window.is_open() and not trade_window.is_open() and not shop_window.is_open() and not cargo_window.is_open() and not dm.prompt_open() and not death.wants_mouse() and not placing.moving() \
 			and get_window().has_focus()
 	if InputActions.is_typing(self):
 		want = false

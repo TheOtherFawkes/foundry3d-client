@@ -16,6 +16,7 @@ const Chat = require("./chat.js");
 const Journal = require("./journal.js");
 const Story = require("./story.js");
 const Trade = require("./trade.js");
+const Placing = require("./placing.js");
 const Clock = require("./clock.js");
 const Campaign = require("./campaign.js");
 const Fill = require("./fill.js");
@@ -267,6 +268,7 @@ async function install() {
   await tab.evaluate(Journal.install);
   await tab.evaluate(Story.install);
   await tab.evaluate(Trade.install);
+  await tab.evaluate(Placing.install);
   await tab.evaluate(Fill.install, Array.isArray(gameSystem.data.encounters?.levels) ? gameSystem.data.encounters.levels : Fill.LEVELS);
   await tab.evaluate(Clock.install);
   // A trade, or things taken from a body, cut off halfway: everybody has their things back, before anybody looks.
@@ -630,7 +632,7 @@ function hush(on) {
 // Things that happen in a scene: each says which one, so a client looking at
 // another scene leaves it out (client/main.gd SCENE_ONLY).
 const SCENE_EVENTS = new Set(["path", "enemy-path", "teleport", "attack-result", "hp-changed", "waiting", "door-state", "door-states",
-  "sticker-state", "sticker-states", "weather", "use-spots", "loot", "world-props", "world-prop", "prop-move", "prop-moves",
+  "sticker-state", "sticker-states", "weather", "use-spots", "loot", "loot-at", "world-props", "world-prop", "prop-move", "prop-moves",
   "trigger-sound", "trigger-effect", "trigger-shoot", "trigger-hp", "trigger-say", "sound-level", "scene-level"]);
 
 // Send a message to the clients through Foundry. `to` is a user id, or "all".
@@ -1293,7 +1295,7 @@ function callIt(sc, was, to, path) {
   for (const list of parties.values()) list.forEach(tag);
   for (const turn of fights.values()) {
     tag(turn);
-    for (const one of [turn, ...turn.waiting]) (one.player?.lootTaken || []).forEach(tag);
+    for (const one of [turn, ...turn.waiting]) for (const k of ["lootTaken", "placed", "lootMoved"]) (one.player?.[k] || []).forEach(tag);
   }
   for (const d of dms.values()) {
     if (d.view === was) d.view = to;
@@ -2228,7 +2230,68 @@ function cleanText(t, max, multiline) {
 // shown: these lie in the players' scene (else in one that only a GM views).
 function lootMessage(to, scene, list) {
   return { to, type: "loot", scene, shown: isLive(scene),
-    items: list.map((l) => ({ id: l.id, name: l.name, count: l.count, x: l.x, z: l.z, y: l.y, look: l.look, ...lies(l) })) };
+    items: list.map((l) => ({ id: l.id, name: l.name, count: l.count, x: l.x, z: l.z, y: l.y, look: l.look, ...lies(l),
+      ...(l.doc && l.by && !nobodys(l.by) ? { by: l.by, who: l.who } : {}), ...(l.lt ? { lt: l.lt } : {}), ...(l.lit === undefined ? {} : { lit: l.lit }) })) };
+}
+
+// Items that players put down themselves (placing.js).
+// (a character that is dead, deleted or no player's any more: what it left lying is everybody's)
+const nobodys = (actorId) => ![...parties.values()].some((list) => list.some((c) => c.actorId === actorId && !c.dead));
+let lootLine = Promise.resolve(); // changes of the stored lists, one after the other
+const inLootLine = (work) => {
+  const run = lootLine.then(work);
+  lootLine = run.catch(() => {});
+  return run;
+};
+const placed = Placing.placing({
+  foundry, send, metres: Systems.METRES, lies, list: lootOf, changed: lootChanged, free: nobodys,
+  nextId: () => String(nextLootId++),
+  gm: (from) => dms.has(from),
+  body(from) {
+    const s = actingSession(from);
+    if (!s) throw new Error("Join first.");
+    return { s, ref: actorRef(s), key: s.enemy ? "" : s.ownerId || from, by: s.actorId };
+  },
+  may: mayAct,
+  turn(from) {
+    const s = actingSession(from), turn = s && !s.enemy && turnIn(s.scene);
+    return turn && turn.player && turn.player.userId === (s.ownerId || from) ? turn.player : null;
+  },
+  one(work) {
+    const run = bodyLock.then(() => inLootLine(work));
+    bodyLock = run.catch(() => {});
+    return run;
+  },
+  mine: (from, by) => actingSession(from)?.actorId === by || sessions.get(from)?.actorId === by || (parties.get(from) || []).some((c) => c.actorId === by),
+  async done(from, b) {
+    if (b.key) {
+      sessions.get(b.key).importSnap = null; // undoing an import would double it
+      return sendSheets(b.key);
+    }
+    const sheet = await foundry(F.sheetData, b.ref).catch(() => null);
+    if (sheet) send({ to: from, type: "sheet", sheet });
+  },
+  passing(scene, list) {
+    const msg = { type: "loot-at", scene, items: list.map((l) => ({ id: l.id, x: l.x, z: l.z, y: l.y, ...lies(l) })) };
+    if (isLive(scene)) send({ to: "all", ...msg });
+    else for (const [gm, d] of dms) if (d.view === scene) send({ to: gm, ...msg });
+  },
+  forget(k) { for (const [id, g] of lootGone) if (g.l.k === k) lootGone.delete(id); },
+});
+
+// A character died, came back to life or went to somebody else: whose their items are.
+let nobodysTold = "";
+async function tellNobodys() {
+  const by = [];
+  for (const [name, p] of lootLists) for (const l of await p.catch(() => [])) if (l.doc && l.by) by.push([name, l.by, nobodys(l.by)]);
+  const text = JSON.stringify(by);
+  if (text === nobodysTold) return;
+  nobodysTold = text;
+  for (const name of new Set(by.map((e) => e[0]))) {
+    const list = await lootOf(name);
+    if (isLive(name)) send(lootMessage("all", name, list));
+    else for (const [gm, d] of dms) if (d.view === name) send(lootMessage(gm, name, list));
+  }
 }
 
 // Every scene's items, read from Foundry once.
@@ -2250,7 +2313,7 @@ async function lootChanged(name) {
   } else {
     for (const [gm, d] of dms) if (d.view === name) send(lootMessage(gm, name, list));
   }
-  await foundry(F.saveLoot, { fileName: name, loot: list }).catch((e) => {
+  await inLootLine(() => foundry(F.saveLoot, { fileName: name, loot: list.map(({ lt, ...l }) => l) })).catch((e) => {
     console.warn("Could not save the scene's items: " + e.message);
     tellGms(`The items lying in '${name}' could not be saved in Foundry (${pageError(e)}): they are gone when the rules bot starts anew.`);
   });
@@ -2261,10 +2324,12 @@ async function readLoot(fileName) {
   const raw = await foundry(F.loadLoot, { fileName });
   for (const l of (Array.isArray(raw) ? raw : [])) {
     const ref = cleanRef(l && l.ref), money = l && typeof l.money === "string" ? l.money : ""; // money: where it goes on a character
-    if (!(ref || money) || !Number.isFinite(l.x) || !Number.isFinite(l.z)) continue;
-    list.push({ id: String(nextLootId++), ...(money ? { money } : { ref }), name: cleanText(l.name, 200) || "Item", count: Math.max(1, Math.round(Number(l.count) || 1)),
-      x: l.x, z: l.z, y: Number.isFinite(l.y) ? l.y : 0, look: laidLook(l.look), ...lies(l), ...(typeof l.join === "string" ? { join: l.join } : {}) });
+    if (!(ref || money || isRecord(l?.doc)) || !Number.isFinite(l.x) || !Number.isFinite(l.z)) continue;
+    list.push({ id: String(nextLootId++), ...(money ? { money } : ref ? { ref } : {}), name: cleanText(l.name, 200) || "Item", count: Math.max(1, Math.round(Number(l.count) || 1)),
+      x: l.x, z: l.z, y: Number.isFinite(l.y) ? l.y : 0, look: laidLook(l.look), ...lies(l), ...(typeof l.join === "string" ? { join: l.join } : {}),
+      ...(isRecord(l.doc) && typeof l.k === "string" ? { k: l.k, doc: l.doc, by: String(l.by || ""), who: cleanText(l.who, 200) } : {}), ...(l.lit === 0 || l.lit === 1 ? { lit: l.lit } : {}) });
   }
+  await placed.shine(list).catch((e) => console.warn("Could not read what light the items give: " + e.message));
   return list;
 }
 
@@ -2562,6 +2627,7 @@ async function refreshParties() {
     if (!mine) endPossession(u, p.character.name + " is no longer yours.");
   }
   for (const userId of [...sessions.keys()]) if (isHere(userId)) tellParty(userId);
+  await tellNobodys();
 }
 
 // The creature with this token, as behave.js knows it.
@@ -4257,7 +4323,7 @@ async function handle(from, msg) {
         const logic = T.cleanLogic(await foundry(F.loadLogic, { fileName })).logic;
         const of = async (name) => (name ? await foundry(Joins.tokens, { sceneId: syncSceneId, name }) : []);
         const creatures = (await of(fileName)).filter((t) => !t.flags.body && !t.flags.spawned).map(({ name, x, z }) => ({ name, x, z }));
-        const items = (await lootOf(fileName)).length;
+        const items = (await lootOf(fileName)).filter((l) => !l.doc).length;
         const taken = (await of(msg.into ? sceneFileName(msg.into) : "")).map((t) => t.name);
         send({ to: from, type: "scene-piece", name: fileName, scene, logic, creatures, items, taken });
         break;
@@ -4304,7 +4370,7 @@ async function handle(from, msg) {
         }, { sceneId: syncSceneId, source, name, kept });
         const items = source ? await lootOf(source) : [];
         const list = await lootOf(name);
-        list.splice(0, list.length, ...list.filter((l) => kept.includes(l.join)), ...items.map((l) => ({ ...l, id: String(nextLootId++) })));
+        list.splice(0, list.length, ...list.filter((l) => kept.includes(l.join)), ...items.filter((l) => !l.doc).map((l) => ({ ...l, id: String(nextLootId++) }))); // (what players put down is there only once)
         await lootChanged(name);
         await broadcastPositions();
         break;
@@ -4328,6 +4394,7 @@ async function handle(from, msg) {
           await foundry(Turns.rulesKept, { set: JSON.stringify(turnRules) });
         }
         states.delete(fileName);
+        await placed.giveBack(fileName); // (what players put down is theirs)
         (await lootOf(fileName)).length = 0;
         for (const [id, g] of lootGone) if (g.scene === fileName) lootGone.delete(id);
         await lootChanged(fileName);
@@ -4818,6 +4885,7 @@ async function handle(from, msg) {
             back.add(scene);
           }
           p.lootTaken = [];
+          for (const scene of await placed.back(p)) back.add(scene);
           for (const scene of back) await lootChanged(scene);
           for (const t of p.bodyTaken.splice(0)) await foundry(Bodies.putBack, { sceneId: syncSceneId, ...t });
           for (const f of flows.list()) {
@@ -5317,6 +5385,7 @@ async function handle(from, msg) {
           y: Math.round((Number(msg.y) || 0) * 100) / 100, // (below 0 in dug-out ground)
           look: laidLook(msg.look), ...lies(msg),
         });
+        await placed.shine(items.slice(-1)).catch(() => {});
         send({ to: from, type: "loot-laid", scene: sceneName, id }); // (so that the GM's game can undo it)
         await lootChanged(sceneName);
         break;
@@ -5334,7 +5403,31 @@ async function handle(from, msg) {
           Object.assign(l, { x: at[0], z: at[1], y: at[2] }, to.lies === true ? lies(to) : {});
           moved = true;
         }
-        if (moved) await lootChanged(sceneName);
+        if (moved && msg.live === true) placed.passing(sceneName, items.filter((l) => msg.items.some((to) => String(to?.id) === l.id))); // (on the way)
+        else if (moved) await placed.settle(sceneName);
+        break;
+      }
+      case "place-ask": {
+        await placed.ask(from, msg);
+        break;
+      }
+      case "item-place": {
+        await placed.place(from, msg);
+        break;
+      }
+      case "item-move": {
+        try {
+          await placed.move(from, msg);
+        } catch (e) {
+          const s = sceneSeen(from); // it lies where it was: their screen has moved it already
+          if (s) send(lootMessage(from, s, await lootOf(s)));
+          throw e;
+        }
+        break;
+      }
+      case "loot-lit": {
+        const sceneName = dms.has(from) ? sceneOf(msg) : actingSession(from)?.scene;
+        if (sceneName) await placed.light(from, msg, sceneName);
         break;
       }
       case "loot-back": {
@@ -5370,9 +5463,9 @@ async function handle(from, msg) {
         // A player presses E next to an item lying in the scene.
         const s = actingSession(from);
         if (!s) throw new Error("Join first.");
-        if (s.enemy) throw new Error("Enemies don't pick up items.");
         if (typeof msg.scene === "string" && msg.scene !== s.scene) break;
         const items = await lootOf(s.scene);
+        if (s.enemy && !items.find((l) => l.id === String(msg.id))?.doc) throw new Error("Enemies don't pick up items.");
         const i = items.findIndex((l) => l.id === String(msg.id));
         if (i < 0) {
           if (!(s.tookLoot || []).includes(String(msg.id))) send({ to: from, type: "away-notice", text: "Somebody else has taken it already." }); // (their own second press says nothing)
@@ -5380,6 +5473,12 @@ async function handle(from, msg) {
         }
         const l = items[i];
         const at = s.at || s.position;
+        if (l.doc) { // somebody put it down: the very same item goes back
+          if (!mayAct(from)) throw new Error("Wait for your turn.");
+          s.tookLoot = [...(s.tookLoot || []).slice(-20), l.id];
+          await placed.take(from, { s, ref: actorRef(s), key: s.enemy ? "" : s.ownerId || from, by: s.actorId }, l.id);
+          break;
+        }
         if (!at || Math.hypot(at.x - l.x, at.z - l.z) > 2.0 || Math.abs((at.y || 0) - Math.max(0, Number.isFinite(msg.y) ? msg.y : l.y)) > 1.5) { // (y: the floor it lies on, which only games know)
           send({ to: from, type: "away-notice", text: "You are too far away from it." });
           break;
@@ -7300,6 +7399,13 @@ async function heldLights(keys) {
 async function lightsChanged() {
   await heldLights([...sessions.keys()]);
   for (const key of sessions.keys()) await sendSheets(key);
+  for (const [name, p] of lootLists) { // and what lies in the scenes
+    const list = await p.catch(() => []);
+    if (!list.length) continue;
+    await placed.shine(list);
+    if (isLive(name)) send(lootMessage("all", name, list));
+    else for (const [gm, d] of dms) if (d.view === name) send(lootMessage(gm, name, list));
+  }
 }
 
 async function showLight(s, key, from, { light, name }) {
@@ -7668,7 +7774,7 @@ async function turnOfToken(turn, tokenId) {
     const enemyHp = {};
     for (const e of await shownEnemies(turn.scene)) enemyHp[e.id] = e.hp;
     return { dead, current: { kind: "player", userId, name: s.character.name }, enemy: null,
-      player: { userId, tokenId, start, snap, enemyHp, used: [], given: [], counts: [], moved: 0, base: 0, lootTaken: [], bodyTaken: [], traded: [],
+      player: { userId, tokenId, start, snap, enemyHp, used: [], given: [], counts: [], moved: 0, base: 0, lootTaken: [], placed: [], lootMoved: [], bodyTaken: [], traded: [],
         rides: riders.seatOf(stateNow(turn.scene), playerKey(userId)), hauls: pulledBy(stateNow(turn.scene), playerKey(userId)), rode: new Map() } }; // what they sit on; what they pull; what they got on or took up this turn -> where it stood
   }
   const e = (await shownEnemies(turn.scene)).find((en) => en.id === tokenId);

@@ -256,6 +256,9 @@ func _show_detail() -> void:
 	_empty(_buttons)
 	for part in sheet._blocks(i, "row") + sheet._blocks(i, "more"):
 		sheet._add_part(_buttons, part)
+	if search.visible:  # (not a feat)
+		var place: Button = sheet._action_button(_buttons, "Place", {"kind": "place", "itemId": picked}, "Place " + str(i.get("name", "")))
+		place.tooltip_text = "Put it down in the scene: on the floor, on a wall, on a table. It is still yours, and you can take it back.\nDrag it onto a hotkey slot to put it on a key."
 	var change := Button.new()
 	change.text = "Edit..."
 	change.focus_mode = Control.FOCUS_NONE

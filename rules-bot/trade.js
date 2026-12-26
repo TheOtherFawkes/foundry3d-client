@@ -42,9 +42,25 @@ function install() {
     };
   };
 
+  // One item in the list of those that lie in a scene (foundry.js saveLoot), found by its key k: l = its entry, null = none.
+  const setLaid = async (fileName, k, l) => {
+    let entry = game.journal.find((j) => j.getFlag("foundry3d", "logicFor") === fileName);
+    if (!entry && !l) return;
+    entry ||= await JournalEntry.create({ name: "3D triggers: " + fileName, ownership: { default: 0 }, flags: { foundry3d: { logicFor: fileName } } });
+    let list = [];
+    try { list = JSON.parse(entry.getFlag("foundry3d", "loot") || "[]"); } catch { /* damaged: none */ }
+    list = (Array.isArray(list) ? list : []).filter((o) => o?.k !== k);
+    await entry.update({ "flags.foundry3d.loot": JSON.stringify(l ? [...list, l] : list) });
+  };
+
   // Puts everything back as it is written down in log. Can be done twice.
+  // A part of it is what one character had, or { laid: [scene, key, entry or null] } (setLaid).
   const putBack = async (log) => {
     for (const s of log) {
+      if (s.laid) {
+        await setLaid(...s.laid);
+        continue;
+      }
       const actor = actorOf(s.ref);
       if (!actor) continue;
       const made = s.made.filter((id) => actor.items.get(id));
@@ -181,7 +197,7 @@ function install() {
     last = mine.catch(() => {});
     return mine;
   };
-  globalThis.f3dTrade = { things, move: inLine(move), repair: inLine(repair), safely: inLine(safely) };
+  globalThis.f3dTrade = { actorOf, goods, count, setLaid, things, move: inLine(move), repair: inLine(repair), safely: inLine(safely) };
 }
 
 const run = ({ what, arg }) => globalThis.f3dTrade[what](arg);

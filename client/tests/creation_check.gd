@@ -152,7 +152,10 @@ func _event(at: Vector2, on, down: bool, o: Dictionary) -> void:
 	e.shift_pressed = o.get("shift", false)
 	e.position = at
 	e.global_position = at
-	get_viewport().push_input(e, true)
+	if o.get("real", false):  # (the gizmo asks Input whether the button is still down)
+		Input.parse_input_event(e)
+	else:
+		get_viewport().push_input(e, true)
 
 
 # With the mouse, so it also has to be on the screen with nothing over it.

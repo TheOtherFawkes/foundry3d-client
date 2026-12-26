@@ -325,6 +325,7 @@ window managers take Alt. While Alt is held in Scene mode the game holds the poi
 | C / V / M | Character window / its tab Look / Macros |
 | T / N | Chat and dice / Handouts |
 | L | Take the torch in the hand / put it away |
+| P | Put your torch down where you look; on an item of your own there: move it (gizmo), again: done |
 | O | Travel scene: the party sets off (if the GM lets players) |
 | Q | Animations of your own character (wave, bow, sit ...) |
 | R, F, G, H, J, K | The choices of a roll that waits for an answer |

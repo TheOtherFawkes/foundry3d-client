@@ -118,6 +118,25 @@ static func place(pts: PackedVector3Array, how: Array, p: Vector3, n: Vector3, r
 			"m": "%s,%s,%s" % [snappedf(out.x, 0.001), snappedf(out.y, 0.001), snappedf(out.z, 0.001)]}
 
 
+# How a laid item goes on a surface, as the rules bot keeps it (bot.js lies): {x, y (the floor under it), z, h, r, m}.
+# how: of() or usual() or upright_on().
+func lie_on(kind: String, how: Array, p: Vector3, n: Vector3, rot := 0.0, size := 1.0) -> Dictionary:
+	var at := place(hull(kind), how, p, n, rot, size)
+	var o: Vector3 = at["pos"]
+	var e: Vector3 = (at["turn"] as Basis).get_euler()
+	var y: float = view.laid_y({"x": o.x, "z": o.z, "y": p.y})
+	return {"x": o.x, "y": y, "z": o.z, "h": o.y - y, "r": [e.x, e.y, e.z], "m": at["m"]}
+
+
+# On a wall that nobody set anything for: it hangs there upright, its back to the wall. The front of a model of
+# the Library is +Z, as is usual in glTF files; our own objects face -Z.
+func upright_on(kind: String, n: Vector3) -> Array:
+	var away := Vector3(n.x, 0, n.z).normalized()
+	if away == Vector3.ZERO:
+		return usual(kind, surface_of(n))
+	return [frame(n).inverse() * Basis.looking_at(-away if Models.is_kind(kind) else away), 0.0]
+
+
 # It stands there as every object does, only turned on the spot: the ground's bumps and slopes count as usual.
 static func upright(how: Array) -> bool:
 	return absf(float(how[1])) < 0.0005 and ((how[0] as Basis).y - Vector3.UP).length() < 0.001

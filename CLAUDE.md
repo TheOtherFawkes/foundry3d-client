@@ -1444,6 +1444,17 @@ Build order (set 2026-12-12; one step per build):
 - The camera can look up at something above it (`_turn_around`), never from under the floor.
 - Check: `tests/ceiling_check.tscn` (`xvfb-run`, `SHOTS=<folder>`).
 
+### Players place items (owner ask, built 2026-12-26, awaiting the owner's test)
+
+- **Owner's words:** players "don't currently have a way to place torches in the world to help sight and navigation"; "The players should be able to place those items in the world, pick them up, move them, etc. using the same gizmo"; reach "should be somewhat generous".
+- What a player puts down is an entry of the same list as the GM's laid items (`bot.js lootOf`), with `k, doc, by, who, lit` (`rules-bot/placing.js` explains them). `doc` = the whole Foundry item: it is either on the character or in the scene, through `trade.js safely`, whatever stops halfway. Never send `doc` to clients.
+- Reach: `REACH` in placing.js, a true distance from the body; the client only shows it, the bot decides. Not for the GM.
+- `client/placing.gd` is also the owner of a second `dm_gizmo.gd` (what the gizmo asks of dm_mode.gd is listed at its end). If the gizmo needs something new from `dm`, it has to be there too.
+- Light of a laid item: props key `shine` (`scene_view.gd _set_shine`, `gives_light`), from `lt` and `lit`; without `lit` an item shines as what it looks like.
+- While something is dragged everybody sees it (`loot-at`, about 5 a second, not stored); `view.held` = what is being dragged on this screen.
+- Library models face +Z, our own objects -Z (`resting.gd upright_on`).
+- Check: `xvfb-run -a -s "-screen 0 1920x1200x24" node tools/check_place.js`.
+
 ### Logs that send themselves to the GM (owner ask, built 2026-12-26, awaiting the owner's test)
 
 - **Owner's words:** "an off-by-default check button to automatically send the GM error logs and events through foundry. And the full log itself will be created inside the games own installation folder"; "it should only send logs when critical errors are encountered, and on window close. If it's a critical error, it only sends the most recent logs, then the final close sends the whole thing."

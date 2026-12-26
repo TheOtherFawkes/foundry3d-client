@@ -278,7 +278,7 @@ func _gizmo() -> void:
 		await _drag(at, at + (Vector2(70, 10) if id != "3" else Vector2(0, -50)))
 		var o: Dictionary = v.props[v.laid[id]]
 		_is("... it moves (%s)" % str(o["node"].position - from), o["node"].position.distance_to(from) > 0.1)
-		var told := sent.filter(func(x): return x["type"] == "loot-move")
+		var told := sent.filter(func(x): return x["type"] == "loot-move" and not x.get("live", false))
 		_is("... the rules bot is told once", told.size() == 1 and told[0]["items"].size() == 1)
 		if told.size() != 1:
 			continue
@@ -298,7 +298,7 @@ func _gizmo() -> void:
 	if ring != null:
 		sent.clear()
 		await _drag(ring, ring + Vector2(50, 0))
-		var told := sent.filter(func(x): return x["type"] == "loot-move")
+		var told := sent.filter(func(x): return x["type"] == "loot-move" and not x.get("live", false))
 		_is("... turns it", told.size() == 1 and told[0]["items"][0].has("r"))
 		sent.clear()
 		dm.undo_step(false)

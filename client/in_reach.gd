@@ -6,6 +6,7 @@ extends Node
 const MARK := Color(1.0, 0.82, 0.25)
 
 var main                       # main.gd
+var own_seen := false          # we look at an item of our own (placing.gd)
 var chosen := ""               # the key of the one the wheel is on, "" = the first
 var _shines: Array = []        # the meshes that shine
 var _node: Node3D              # ... of this one
@@ -45,12 +46,13 @@ func things() -> Array:
 		list.append({"key": "door:" + key, "text": ("close" if open else "open") + " the door", "node": main.view.door_leaf(key),
 				"do": func(): main._send({"type": "door-use", "key": key})})
 	var shut: bool = secret >= 0 or (not list.is_empty() and list[0]["text"].begins_with("open"))
+	var seen: Dictionary = main.placing.looked_at()
+	own_seen = not seen.is_empty()
 	for i in main._loots_near():
 		var l: Dictionary = main.loot[i]
-		var n := int(l.get("count", 1))
-		var id := str(l.get("id", ""))
-		list.append({"key": "loot:" + id, "text": "take " + str(l.get("name", "it")).left(40) + (" (x%d)" % n if n > 1 else ""), "node": _prop(id),
-				"do": func(): main._send({"type": "loot-take", "id": id, "y": main.view.laid_y(l)})})
+		if main.placing.others(l) or l == seen:
+			continue
+		list.append(_take(l))
 	var place: String = main._use_spot_here()
 	if place != "":
 		list.append({"key": "use", "text": place, "node": null, "do": main._use_place})
@@ -76,6 +78,8 @@ func things() -> Array:
 	for key in main._trades_near():
 		list.append({"key": "trade:" + key, "text": "trade with " + str(main._target_entry(key).get("name", "")).left(40), "node": main._target_entry(key)["node"],
 				"do": func(): main.trade_window.ask(main.target_of(key))})
+	if not seen.is_empty():  # our own, looked at: E takes it from as far as we can place it
+		list.push_front(_take(seen))
 	if list.is_empty() and secret >= 0:
 		list.append({"key": "", "text": "", "node": null, "do": func(): main._send({"type": "door-use", "key": main.view.door_key(secret)})})
 	return list
@@ -114,6 +118,13 @@ func hint(on: bool) -> String:
 	if list.is_empty() or list[i]["text"] == "":
 		return ""
 	return main.InputActions.key_text("use") + ": " + list[i]["text"] + ("     Mouse wheel: next (%d of %d)" % [i + 1, list.size()] if list.size() > 1 else "")
+
+
+func _take(l: Dictionary) -> Dictionary:
+	var n := int(l.get("count", 1))
+	var id := str(l.get("id", ""))
+	return {"key": "loot:" + id, "text": "take " + str(l.get("name", "it")).left(40) + (" (x%d)" % n if n > 1 else ""), "node": _prop(id),
+			"do": func(): main._send({"type": "loot-take", "id": id, "y": main.view.laid_y(l)})}
 
 
 func _prop(id: String) -> Node3D:

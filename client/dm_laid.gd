@@ -10,12 +10,17 @@ const CLICK_SLOP := 5.0
 var dm                       # dm_mode.gd (set before add_child)
 var picked: Array = []       # ids
 var row: VBoxContainer       # its part of the Selection window
+var lit_tick: CheckBox       # ... does it burn here
+var owner_label: Label       # ... the character who put it there
 var light_box                # ... the light of the picked item, in anybody's hand (item_light_box.gd)
 
 var _from = null             # where the mouse went down on one, or null
 var _marks: MeshInstance3D
 var _drawn := 0
 var _typed_ms := -1000
+const LIVE_MS := 200
+var _live_ms := 0
+var _was := {}               # id -> [place, how it lay] before the gizmo began to move it
 var _by_hand := false        # a field of Selection is changed
 
 
@@ -38,6 +43,13 @@ func build(box: VBoxContainer) -> void:
 	light_box = preload("res://item_light_box.gd").new()
 	light_box.send = func(m: Dictionary): dm.send.call(m)
 	row.add_child(light_box)
+	owner_label = Label.new()
+	row.add_child(owner_label)
+	lit_tick = CheckBox.new()
+	lit_tick.text = "Lit"
+	lit_tick.tooltip_text = "Whether it burns. Everybody sees its light."
+	lit_tick.toggled.connect(func(on: bool): dm.send.call({"type": "loot-lit", "ids": picked.duplicate(), "lit": on, "scene": dm.loaded_scene}))
+	row.add_child(lit_tick)
 	var line := HFlowContainer.new()
 	row.add_child(line)
 	var b: Button = dm._button(line, "Take away", delete)
@@ -74,42 +86,30 @@ func lie(id: String) -> Dictionary:
 	return out
 
 
-# ... and how it lies as an object of the scene, which was moved by the gizmo or laid anew.
-func _lie_of(o: Dictionary) -> Dictionary:
-	var out := {}
-	var usual: float = dm.view.laid_model(str(entry(o["laid"]).get("look", "chest")))[1]
-	var s := snappedf(float(o["size"]) / usual, 0.001)
-	if s != 1.0:
-		out["s"] = s
-	var r := [snappedf(float(o.get("rx", 0.0)), 0.00001), snappedf(float(o["rot"]), 0.00001), snappedf(float(o.get("rz", 0.0)), 0.00001)]
-	if dm.view.footing.rests(dm.view.laid[o["laid"]]):
-		if not dm.view.footing.lies_flat(o):
-			r = [0.0, r[1], 0.0]  # (only the ground tilts it)
-	else:
-		out["h"] = snappedf(float(o.get("h", 0.0)), 0.001)
-	if r != [0.0, 0.0, 0.0]:
-		out["r"] = r
-	if str(o.get("m", "")) != "":
-		out["m"] = o["m"]
-	return out
-
-
 # These objects of the scene (view.props), all laid items, were moved: the rules bot is told, as one step.
 func put_objects(ids: Array) -> void:
 	var list := []
 	for id in ids:
 		var o: Dictionary = dm.view.props[id]
 		o["moved"] = true  # (what is known of it from the rules bot no longer holds)
-		var p := Vector3(o["x"], float(o["y"]) + float(o.get("h", 0.0)), o["z"])
-		var how := _lie_of(o)
-		if how.has("h"):  # over the floor that is under it now
-			var y: float = dm.view.laid_y({"x": p.x, "z": p.z, "y": p.y + 0.05})
-			how["h"] = snappedf(p.y - y, 0.001)
-			p.y = y
-		else:
-			p.y = o["y"]
+		var how: Dictionary = dm.view.lie_of(id)
+		var p := Vector3(how["x"], how["y"], how["z"])
+		for k in ["x", "y", "z"]:
+			how.erase(k)
 		list.append([o["laid"], p, how])
 	move(list, _by_hand)
+
+
+# While the gizmo moves them: everybody sees it.
+func moving_objects(ids: Array) -> void:
+	if _was.is_empty():
+		for n in ids:
+			var id: String = dm.view.props[n]["laid"]
+			_was[id] = [place(id), lie(id)]
+	if Time.get_ticks_msec() - _live_ms >= LIVE_MS:
+		_live_ms = Time.get_ticks_msec()
+		dm.send.call({"type": "loot-move", "live": true, "scene": dm.loaded_scene, "items": ids.map(func(n):
+			return {"id": dm.view.props[n]["laid"], "lies": true}.merged(dm.view.lie_of(n)))})
 
 
 func title() -> String:
@@ -256,7 +256,10 @@ func move(list: Array, typed := false) -> void:
 	list = list.filter(func(e): return not entry(e[0]).is_empty()).map(func(e): return e if e.size() > 2 else [e[0], e[1], lie(e[0])])
 	if list.is_empty():
 		return
-	var back := {"type": "loot-move", "items": _items(list.map(func(e): return [e[0], place(e[0]) - Vector3(0, float(lie(e[0]).get("h", 0.0)), 0), lie(e[0])]))}
+	var back := {"type": "loot-move", "items": _items(list.map(func(e):
+		var was: Array = _was.get(e[0], [place(e[0]), lie(e[0])])
+		return [e[0], was[0] - Vector3(0, float(was[1].get("h", 0.0)), 0), was[1]]))}
+	_was = {}
 	for e in list:
 		dm.inspect_wait[e[0] + "laid"] = [e[1] + Vector3(0, float(e[2].get("h", 0.0)), 0), Time.get_ticks_msec() + 2000, e[2]]
 	var msg := {"type": "loot-move", "items": _items(list)}
@@ -354,6 +357,11 @@ func _process(_delta: float) -> void:
 		clear()  # something else was picked
 	if row != null:
 		row.visible = not picked.is_empty()
+		var l := entry(picked[0]) if not picked.is_empty() else {}
+		owner_label.visible = picked.size() == 1 and str(l.get("who", "")) != ""
+		owner_label.text = "Put there by " + str(l.get("who", ""))
+		lit_tick.visible = picked.any(func(i): return entry(i).has("lt"))
+		lit_tick.set_pressed_no_signal(int(l["lit"]) == 1 if l.has("lit") else dm.view.laid.has(str(l.get("id", ""))) and dm.view.gives_light(dm.view.laid[l["id"]]))
 		light_box.show_item({"laid": picked[0], "scene": dm.loaded_scene} if picked.size() == 1 else {})
 	var lines := PackedVector3Array()
 	if dm.active:
