@@ -894,6 +894,7 @@ func _build_ui() -> void:
 	user_status = Opening.Status.new()
 	side.add_child(user_status)
 	splash.screens = [start_panel, connect_panel, gm_panel, user_panel]
+	Opening.version(splash)
 	splash.hold = _not_there_yet
 
 	# What the player sees while playing: pieces to move, resize and hide (hud.gd).
