@@ -2207,12 +2207,10 @@ function cleanText(t, max, multiline) {
 function lootMessage(to, scene, list) {
   return { to, type: "loot", scene, shown: isLive(scene), reach: placed.reach(),
     items: list.map((l) => ({ id: l.id, name: l.name, count: l.count, x: l.x, z: l.z, y: l.y, look: placed.shown(l).look, ...(placed.shown(l).act ? { act: placed.shown(l).act } : {}), ...(l.own ? { own: 1 } : {}), ...(l.money ? { money: 1 } : {}), ...lies(l),
-      ...(l.doc && l.by && !nobodys(l.by) ? { by: l.by, who: l.who } : {}), ...(l.lt ? { lt: l.lt } : {}), ...(l.lit === undefined ? {} : { lit: l.lit }) })) };
+      ...(l.doc ? { by: l.by, who: l.who } : {}), ...(l.lt ? { lt: l.lt } : {}), ...(l.lit === undefined ? {} : { lit: l.lit }) })) };
 }
 
 // Items that players put down themselves (placing.js).
-// (a character that is dead, deleted or no player's any more: what it left lying is everybody's)
-const nobodys = (actorId) => ![...parties.values()].some((list) => list.some((c) => c.actorId === actorId && !c.dead));
 let lootLine = Promise.resolve(); // changes of the stored lists, one after the other
 const inLootLine = (work) => {
   const run = lootLine.then(work);
@@ -2220,7 +2218,7 @@ const inLootLine = (work) => {
   return run;
 };
 const placed = Placing.placing({
-  foundry, send, reach: () => newChars.reach(), metres: Systems.METRES, lies, list: lootOf, changed: lootChanged, free: nobodys,
+  foundry, send, reach: () => newChars.reach(), metres: Systems.METRES, lies, list: lootOf, changed: lootChanged,
   nextId: () => String(nextLootId++),
   gm: (from) => dms.has(from),
   body(from) {
@@ -2238,7 +2236,6 @@ const placed = Placing.placing({
     bodyLock = run.catch(() => {});
     return run;
   },
-  mine: (from, by) => actingSession(from)?.actorId === by || sessions.get(from)?.actorId === by || (parties.get(from) || []).some((c) => c.actorId === by),
   async done(from, b) {
     if (b.key) {
       sessions.get(b.key).importSnap = null; // undoing an import would double it
@@ -2254,21 +2251,6 @@ const placed = Placing.placing({
   },
   forget(k) { for (const [id, g] of lootGone) if (g.l.k === k) lootGone.delete(id); },
 });
-
-// A character died, came back to life or went to somebody else: whose their items are.
-let nobodysTold = "";
-async function tellNobodys() {
-  const by = [];
-  for (const [name, p] of lootLists) for (const l of await p.catch(() => [])) if (l.doc && l.by) by.push([name, l.by, nobodys(l.by)]);
-  const text = JSON.stringify(by);
-  if (text === nobodysTold) return;
-  nobodysTold = text;
-  for (const name of new Set(by.map((e) => e[0]))) {
-    const list = await lootOf(name);
-    if (isLive(name)) send(lootMessage("all", name, list));
-    else for (const [gm, d] of dms) if (d.view === name) send(lootMessage(gm, name, list));
-  }
-}
 
 // Every scene's items, read from Foundry once.
 const lootLists = new Map(); // scene name -> Promise of its list
@@ -2603,7 +2585,6 @@ async function refreshParties() {
     if (!mine) endPossession(u, p.character.name + " is no longer yours.");
   }
   for (const userId of [...sessions.keys()]) if (isHere(userId)) tellParty(userId);
-  await tellNobodys();
 }
 
 // The creature with this token, as behave.js knows it.

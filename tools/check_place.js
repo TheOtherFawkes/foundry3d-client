@@ -186,10 +186,17 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   // ---------- Others ----------
   await stand(ann, [far.x, 0, far.z + 0.6]);
   await look(ann, [far.x, 0.3, far.z]);
-  check(!/take Torch/.test(await hint(ann)), "Ann isn't offered Mike's torch: " + (await hint(ann)));
+  check(/take Torch/.test(await hint(ann)) && /move it/.test(await hint(ann)), "Ann is offered it too: " + (await hint(ann)));
   errors.length = 0;
-  for (const m of ["{'type': 'loot-take', 'id': '%', 'y': 0.0}", "{'type': 'item-move', 'id': '%', 'x': 1.0, 'y': 0.0, 'z': 1.0}", "{'type': 'loot-lit', 'id': '%', 'lit': false}"]) await ann.ask({ do: `m._send(${m.replace("%", one.id)})` });
-  await until(() => errors.length === 3 && errors.every((e) => /Karg/.test(e)), "the rules bot refuses her: " + errors.join(" | "), 5);
+  for (const m of [`{'type': 'item-move', 'id': '%', 'x': ${far.x + 0.3}, 'y': 0.0, 'z': ${far.z}}`, "{'type': 'loot-lit', 'id': '%', 'lit': false}"]) await ann.ask({ do: `m._send(${m.replace("%", one.id)})` });
+  const near = [far.x + 0.3, 0, far.z];
+  await until(async () => { const l = (await loot()).find((o) => o.id === one.id); return Math.abs(l.x - near[0]) < 0.02 && l.lit === 0; }, "she moves it and puts it out: " + errors.join(" | "), 5);
+  await ann.ask({ do: `m._send({'type': 'loot-take', 'id': '${one.id}', 'y': 0.0})` });
+  await until(() => count(vark, "Torch") === 1, "she takes it", 5);
+  const hers = vark.items.find((i) => i.name === "Torch");
+  await ann.ask({ do: `m._send({'type': 'item-place', 'scene': 'hall', 'itemId': '${hers.id}', 'x': ${far.x}, 'y': 0.0, 'z': ${far.z}, 'lit': true})` });
+  await until(async () => count(vark, "Torch") === 0 && (await loot()).some((l) => l.who === "Vark"), "and puts it down herself", 5);
+  one.id = (await loot()).find((l) => l.who === "Vark").id;
   errors.length = 0;
   for (const m of ["{'type': 'item-place', 'itemId': '" + karg.items.find((i) => i.name === "Rope").id + "', 'x': 7.0, 'y': 0.0, 'z': 7.0, 'lit': true}", `{'type': 'item-move', 'id': '${one.id}', 'x': -7.0, 'y': 0.0, 'z': 7.0}`]) await mike.ask({ do: `m._send(${m})` });
   await until(() => errors.length === 2 && errors.every((e) => /reach/.test(e)), "and him beyond his reach: " + errors.join(" | "), 5);
@@ -199,7 +206,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await until(async () => (await loot()).some((l) => l.id === one.id && l.x === -6), "the GM moves it anywhere", 5);
   await gm.ask({ do: `m.dm.laid.pick('${one.id}')` });
   await wait(300);
-  check((await gm.see("m.dm.laid.lit_tick.visible and m.dm.laid.lit_tick.button_pressed")) && /Karg/.test(await gm.see("m.dm.laid.owner_label.text")), "Selection says whose it is and that it burns");
+  check((await gm.see("m.dm.laid.lit_tick.visible and m.dm.laid.lit_tick.button_pressed")) && /Vark/.test(await gm.see("m.dm.laid.owner_label.text")), "Selection says who put it there and that it burns");
   await gm.ask({ do: "m.dm.laid.lit_tick.button_pressed = false" });
   await until(async () => (await light(mike, [-6, 0, -6])) === 0, "the GM puts it out", 5);
   await wait(300);
@@ -296,7 +303,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await gm.ask({ do: "m.dm.send.call({'type': 'scene-show', 'name': 'hall'})" });
   await until(() => mike.see("m.load_name == 'hall' and m.load_state == ''"), "back in the hall", 60);
   await until(async () => (await loot()).length === left, "everything there is as it was left: " + left, 10);
-  check((await loot()).every((l) => !l.by || l.who === "Karg"), "and still his");
+  check((await loot()).every((l) => l.who), "with who put it there");
   }
   if (part === "looks") {
     // ---------- What the GM sets: model, animation, reach ----------
@@ -362,11 +369,6 @@ if (!process.env.LOG) console.warn = console.error = () => {};
     await until(() => errors.slice(from).some((e) => /reach/.test(e)), "3 squares are too far now", 5);
     await gm.ask({ do: "m.dm.send.call({'type': 'gameplay-set', 'set': null})" });
     await until(() => mike.see("m.place_reach == 5.0"), "back to the usual", 5);
-  }
-  if (part === "house") {
-  // Its owner dies: anybody may take it.
-  await karg.update({ "system.hp.value": -2 });
-  await until(async () => (await loot(ann)).every((l) => !l.by), "he is dead: nobody's any more", 10);
   }
   if (wanted) console.log("Pictures: " + wanted);
   console.log(problems() ? problems() + " problems" : "All good.");

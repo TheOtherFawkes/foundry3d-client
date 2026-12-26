@@ -6,7 +6,7 @@ extends Node
 const MARK := Color(1.0, 0.82, 0.25)
 
 var main                       # main.gd
-var own_seen := false          # we look at an item of our own (placing.gd)
+var own_seen := false          # we look at an item that a player put down (placing.gd)
 var chosen := ""               # the key of the one the wheel is on, "" = the first
 var _shines: Array = []        # the meshes that shine
 var _node: Node3D              # ... of this one
@@ -50,7 +50,7 @@ func things() -> Array:
 	own_seen = not seen.is_empty()
 	for i in main._loots_near():
 		var l: Dictionary = main.loot[i]
-		if main.placing.others(l) or l == seen:
+		if l == seen:
 			continue
 		list.append(_take(l))
 	var place: String = main._use_spot_here()

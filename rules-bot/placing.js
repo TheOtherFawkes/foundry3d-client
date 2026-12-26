@@ -2,8 +2,8 @@
 // same list as what the GM laid there (bot.js lootOf) and carry more:
 //   k    a key that stays (the numbers of that list are new at every start)
 //   doc  the item itself, as it was on the character. Clients never get it.
-//   by   the actor it belongs to: only its players move it or take it back, and the GM. Once that character is dead
-//        or nobody's, everybody may.
+//   by   the actor who put it down (who = their name): where it goes when the scene is deleted. Everybody within reach
+//        may move it or take it.
 //   lit  whether it shines (what it gives light like is the item's own light, core.js lightOf). Also on the GM's items.
 // The upper half runs in Foundry's page, after trade.js: an item is always either on the character or in the scene,
 // never both and never neither, whatever stops halfway.
@@ -144,7 +144,7 @@ function far(p, at) {
 
 // on = what this needs of bot.js: foundry, send, metres, body(from) -> who they act as { s, ref, key (of its player, ""), by },
 //   may(from), turn(from) -> their turn or null, one(work) = one move of items at a time, list(scene), changed(scene),
-//   nextId(), lies(entry), mine(from, by), free(by) = nobody's any more, gm(from), done(from, body) (sheets),
+//   nextId(), lies(entry), gm(from), done(from, body) (sheets),
 //   passing(scene, entries) tells everybody where they are just now, forget(k): it can't come back by undo
 function placing(on) {
   const list = (scene) => on.list(scene);
@@ -165,19 +165,17 @@ function placing(on) {
   const near = (from, b, l) => {
     if (!on.gm(from) && far(b.s.at || b.s.position, l) > reach() + LAG) throw new Error("That is out of your reach.");
   };
-  // One of the items here, if they may handle it.
-  const own = async (from, b, id) => {
+  // One of the items here that a player put down.
+  const placedOne = async (from, b, id) => {
     const l = (await list(b.s.scene)).find((o) => o.id === String(id));
     if (!l) throw new Error("Somebody else has taken it already.");
-    if (!l.doc) throw new Error("You can only move what you placed yourself.");
-    if (!allowed(from, l)) throw new Error(`That is ${l.who || "somebody else"}'s.`);
+    if (!l.doc) throw new Error("The GM laid that there: you can take it, but not move it.");
     return l;
   };
-  const allowed = (from, l) => !l.doc || on.gm(from) || on.mine(from, l.by) || on.free(l.by);
   const saves = new Map(); // scene -> timer: moves that came without a last one
 
   return {
-    far, reach, allowed,
+    far, reach,
     // P or a Place button: what the game shows at the crosshair until they click.
     async ask(from, msg) {
       const b = on.body(from);
@@ -210,7 +208,7 @@ function placing(on) {
     async move(from, msg) {
       const b = on.body(from), scene = b.s.scene;
       if (msg.scene !== scene) return;
-      const l = await own(from, b, msg.id);
+      const l = await placedOne(from, b, msg.id);
       if (!on.may(from)) throw new Error("Wait for your turn.");
       const was = Object.fromEntries(["x", "z", "y", "r", "h", "s", "m", "lit"].map((k) => [k, l[k]]));
       const to = { ...spot(msg), ...on.lies(msg) };
@@ -239,7 +237,7 @@ function placing(on) {
       const items = await list(scene), ids = (Array.isArray(msg.ids) ? msg.ids : [msg.id]).map(String);
       const b = on.gm(from) ? null : on.body(from);
       for (const id of ids) {
-        const l = b ? await own(from, b, id) : items.find((o) => o.id === id);
+        const l = b ? await placedOne(from, b, id) : items.find((o) => o.id === id);
         if (!l) continue;
         if (b) {
           near(from, b, l);
@@ -261,7 +259,6 @@ function placing(on) {
         const items = await list(scene);
         l = items.find((o) => o.id === id);
         if (!l) return;
-        if (!allowed(from, l)) throw new Error(`That is ${l.who || "somebody else"}'s.`);
         near(from, b, l);
         const turn = on.turn(from);
         const { lt, as, ...entry } = l;

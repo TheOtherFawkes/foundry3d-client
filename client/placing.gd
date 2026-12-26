@@ -51,19 +51,14 @@ static func far(p: Vector3, at: Vector3) -> float:
 	return Vector3(at.x - p.x, maxf(0.0, maxf(at.y - p.y - 1.2, p.y - at.y)), at.z - p.z).length()
 
 
-# ---------------- Whose is it, and which do we look at ----------------
+# ---------------- Which do we look at ----------------
 
-# May we move this laid item (entry of main.loot)? Only what somebody put down has a "by" (or had: "who" is
-# gone once its owner is).
-func ours(l: Dictionary) -> bool:
-	return l.has("by") and (main.is_dm or main.party.entries.any(func(e): return str(e.get("actorId", "")) == str(l["by"])))
-
-
-func others(l: Dictionary) -> bool:
-	return l.has("by") and not ours(l)
+# Did a player put this laid item (entry of main.loot) down? Then every player may move it. The GM's can only be taken.
+func placed(l: Dictionary) -> bool:
+	return l.has("by")
 
 
-# One of our own that we look at, within reach: its entry of main.loot, or {}.
+# One of those that we look at, within reach: its entry of main.loot, or {}.
 func looked_at() -> Dictionary:
 	var best := {}
 	var near := INF
@@ -71,7 +66,7 @@ func looked_at() -> Dictionary:
 	var from: Vector3 = main.camera.project_ray_origin(screen)
 	var dir: Vector3 = main.camera.project_ray_normal(screen)
 	for l in main.loot:
-		if not ours(l):
+		if not placed(l):
 			continue
 		var o: Dictionary = main.view.props.get(main.view.laid.get(str(l["id"]), -1), {})
 		if o.get("node") == null:
@@ -332,7 +327,7 @@ func _entry() -> Dictionary:
 func _while_moving() -> void:
 	var l := _entry()
 	var o: Dictionary = main.view.props.get(main.view.laid.get(picked[0], -1), {})
-	if l.is_empty() or not (ours(l)) or o.get("node") == null or not main._may_act_now():
+	if l.is_empty() or not placed(l) or o.get("node") == null or not main._may_act_now():
 		stop()
 		return
 	if not _gizmo.editing and far(main.token.position, (o["node"] as Node3D).position) > main.place_reach + SLACK:
