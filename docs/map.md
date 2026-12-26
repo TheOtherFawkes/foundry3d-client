@@ -18,9 +18,15 @@ there. "Target" notes below say where a job moves a part.
   Help overlay, tooltips and window titles (`fmt`, `bind_text`) and
   Settings > Controls.
 - `client/debug_log.gd`: the built-in debug log. Every run writes
-  `user://debug/<date>_<time>/` (events.log, events.jsonl, errors-summary.txt,
-  perf.csv); the last 10 sessions are kept, 50 MB each at most. Engine errors
-  come in with their backtraces (Logger); scripts add events with DebugLog.event().
+  the full log `logs/<date>_<time>.log` in the game's own folder (from source, or
+  where that can't be written: `user://game-logs/`), and `user://debug/<date>_<time>/`
+  (events.jsonl, errors-summary.txt, perf.csv); the last 10 sessions are kept, 50 MB
+  each at most. Engine errors come in with their backtraces (Logger); scripts add
+  events with DebugLog.event(), critical ones with critical(). `clean()` takes
+  addresses, names and passwords out before anything is written.
+- `client/log_sender.gd`: sends logs to the GM if the player ticked it (start screen,
+  Settings > Logs). The bot's side is `rules-bot/player_logs.js`.
+  `node tools/check_player_logs.js` (`BUILT=<folder>` = a finished build).
 - `client/settings.gd` (J2): the Settings screen (Graphics, Audio, Controls
   with rebinding, Interface; saved in `user://settings.cfg`), opened from
   the launch screen, the GM top bar and the Game menu; its tab Gameplay (GM, in a

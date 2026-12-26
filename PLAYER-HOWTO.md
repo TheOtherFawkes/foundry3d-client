@@ -15,4 +15,6 @@ If it can't connect, open the same address in your web browser. If the browser c
 
 The first time you enter a scene the game downloads its models and textures from the Foundry server, which can take a few minutes; after that they load from your computer.
 
+**Send error logs to the GM** on the first screen (off unless you tick it): if something goes badly wrong, and when you close the game, it sends its log to your GM through Foundry, so they can find out what happened. Server addresses, log-in names and passwords are taken out first. Close your game before the GM closes theirs. Without the tick nothing is sent; if your GM asks for the log, it is the newest file in the folder `logs` beside the game (Settings > Logs > **Open the log folder**).
+
 On Linux: unpack `Foundry3D-linux-player.tar.xz` and run `Foundry3D.x86_64`.

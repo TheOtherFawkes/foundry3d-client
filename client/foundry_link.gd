@@ -17,12 +17,16 @@ signal failed(message: String)
 signal disconnected
 signal not_sent                      # a message was too big for Foundry's server
 
+const DebugLog := preload("res://debug_log.gd")
 const MODULE_EVENT := "module.foundry3d"
 const GAMEMASTER_ROLE := 4
 const MOST := 900000                # bytes in one message
 
 var base_url := ""
-var session := ""
+var session := "":
+	set(v):
+		session = v
+		DebugLog.hide(v)  # (nothing private in the log)
 var user_id := ""
 
 var _ws: WebSocketPeer = null
@@ -55,6 +59,7 @@ var _silence_max := 60.0 # more than that, and nobody is there any more (the ser
 func fetch_users(url_text: String) -> void:
 	close()
 	base_url = _normalize(url_text)
+	DebugLog.hide_server(base_url)
 	session = ""
 	user_id = ""
 	_get_join(func(): _open_socket("users"))
@@ -104,6 +109,8 @@ func can_log_in_again() -> bool:
 func login(id: String, user_name: String, password: String) -> void:
 	close()
 	_login = [id, user_name, password]
+	DebugLog.hide_user(user_name)
+	DebugLog.hide(password)
 	# FOUNDRY PROTOCOL: the join form's fields. v14 posts username + userId;
 	# older builds used userid. All are sent so every build finds the user.
 	var fields := {"action": "join", "username": user_name, "password": password}
@@ -148,6 +155,21 @@ func send_module(data: Dictionary) -> void:
 		_emit(MODULE_EVENT, [data, {"recipients": [_bot]}])
 	else:
 		_emit(MODULE_EVENT, [data])
+
+
+# Whether what we send now goes to the rules bot alone.
+func knows_bot() -> bool:
+	return _bot != ""
+
+
+# Another connection for the same user and login, which isn't open yet.
+func twin() -> Node:
+	var o: Node = (get_script() as GDScript).new()
+	o.base_url = base_url
+	o.session = session
+	o.gms = gms.duplicate()
+	o._login = _login.duplicate()
+	return o
 
 
 # Whether the server itself was heard within the time in which it always says something.
@@ -419,6 +441,7 @@ func _on_join_data(args: Array) -> void:
 		if id == "":
 			continue
 		gms[id] = int(u.get("role", 0)) >= GAMEMASTER_ROLE - 1
+		DebugLog.hide_user(str(u.get("name", "")))
 		users.append({
 			"id": id,
 			"name": str(u.get("name", "?")),

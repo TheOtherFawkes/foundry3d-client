@@ -1445,3 +1445,20 @@ Build order (set 2026-12-12; one step per build):
 - While something is dragged everybody sees it (`loot-at`, about 5 a second, not stored); `view.held` = what is being dragged on this screen.
 - Library models face +Z, our own objects -Z (`resting.gd upright_on`).
 - Check: `xvfb-run -a -s "-screen 0 1920x1200x24" node tools/check_place.js`.
+
+### Logs that send themselves to the GM (owner ask, built 2026-12-26, awaiting the owner's test)
+
+- **Owner's words:** "an off-by-default check button to automatically send the GM error logs and events through foundry. And the full log itself will be created inside the games own installation folder"; "it should only send logs when critical errors are encountered, and on window close. If it's a critical error, it only sends the most recent logs, then the final close sends the whole thing."
+- `client/debug_log.gd` writes `logs/<date>_<time>.log` beside the game (else `user://game-logs/`, and the start screen says so). **Whatever is written goes through `clean()`**: server addresses, Foundry log-in names, passwords, the session and the home folder never reach the file. A new secret needs its `hide()`.
+- Critical = `DebugLog.critical()`: a new kind of script or shader error, 60 s without Foundry or the rules bot, a scene that can't be loaded. At most one message a minute and 20 a session. A crashed or killed session is found at the next start and sent whole.
+- `client/log_sender.gd` sends, never from the GM's own computer (`bot.running()`), and holds up closing for 6 s at most. Only to the world the session was played in. `rules-bot/player_logs.js` writes to `<GM's logs>/from players/<player>/`, 60 files each.
+- Messages: `log-hello` -> `log-ready`; `log-part {id, i, of, kind, session, n, data}` -> `log-got` / `log-again`; only to the bot's user (`recipients`).
+- **Builds use Godot's debug templates** (`build.sh`): release ones say nothing at all about script errors, so logs would miss them. About a tenth slower to work out a picture, drawing is the same. `RELEASE=1` = the old kind. Without the debug templates installed it builds the old kind and says so.
+- Check: `node tools/check_player_logs.js` (`BUILT=<folder of a build>`).
+
+### Editing the avatar while travelling (owner report, built 2026-12-26, awaiting the owner's test)
+
+- **Owner's words:** "When a player enters the avatar editing menu while actively travelling, their character stops. They should continue to follow the group and they can edit while walking."
+- While the party walks along a road (`main.gd _travels`), no window stops one's own character: only its own keys rest. A new window that ends `_process` early has to let the walk through, as `dressing` does.
+- The figure in the editor walks too, facing as the others see it.
+- Check: `node tools/check_travel.js` opens every player window on the way; add new ones there.

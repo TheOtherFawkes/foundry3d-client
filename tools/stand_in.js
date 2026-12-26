@@ -174,7 +174,8 @@ function bareClient() {
   return to;
 }
 // real: the address of a server (fake_foundry.js) the game connects to itself, in place of the bot here.
-function startGame(userId, bot, bare = false, real = "") {
+// how: { exe: a built game to run in place of the source, home: the folder of its own files, of an earlier one }
+function startGame(userId, bot, bare = false, real = "", how = {}) {
   return new Promise((ready) => {
     const answers = new Map();
     const g = { sent: [], n: 0 };
@@ -197,12 +198,14 @@ function startGame(userId, bot, bare = false, real = "") {
       });
       s.on("error", () => {});
     }).listen(0, "127.0.0.1", () => {
-      const home = path.join(tmp, "game-" + userId + ids++);
-      fs.mkdirSync(home);
-      const p = spawn(godot, [...(shots ? ["--rendering-method", "gl_compatibility", "--audio-driver", "Dummy"] : ["--headless"]), "--path", bare ? bareClient() : path.join(root, "client"), "res://tests/creation_check.tscn", "--",
+      const home = how.home || path.join(tmp, "game-" + userId + ids++);
+      fs.mkdirSync(home, { recursive: true });
+      const p = g.p = spawn(how.exe || godot, [...(shots ? ["--rendering-method", "gl_compatibility", "--audio-driver", "Dummy"] : ["--headless"]), ...(how.exe ? ["--audio-driver", "Dummy"] : ["--path", bare ? bareClient() : path.join(root, "client"), "res://tests/creation_check.tscn"]), "--",
         "--port=" + line.address().port, "--user=" + userId, "--url=" + (real || "http://127.0.0.1:" + server.address().port), ...(real ? ["--real=1"] : [])],
       { env: { ...process.env, XDG_DATA_HOME: home, XDG_CONFIG_HOME: home, XDG_CACHE_HOME: home, APPDATA: home } });
-      const errors = (b) => { const t = String(b); if (process.env.LOG) process.stderr.write(t); if (/SCRIPT ERROR/.test(t)) check(false, userId + ": " + t.trim().slice(0, 600)); };
+      g.home = home;
+      p.on("exit", (c) => { g.ended = c ?? -1; });
+      const errors = (b) => { const t = String(b); if (process.env.LOG) process.stderr.write(t); if (/SCRIPT ERROR/.test(t) && !how.breaks) check(false, userId + ": " + t.trim().slice(0, 600)); };
       p.stdout.on("data", errors);
       p.stderr.on("data", errors);
       g.quit = () => { p.kill(); line.close(); };

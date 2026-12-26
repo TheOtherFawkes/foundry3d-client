@@ -136,6 +136,44 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await hold("strafe_left", true); await wait(5000); await hold("strafe_left", false);
   check((await me())[0] > -2.1, "... but not into the woods");
 
+  // Every window a player can open: the walk goes on, on every screen.
+  const others = () => gm.see('m.others["p1"]["node"].position.z');
+  const goesOn = async (name, open, shut, up) => {
+    await mike.ask({ do: open });
+    await until(() => mike.see(up), `${name}: open`, 5);
+    await wait(700);
+    const a = await me(), g = await others(), t = Date.now();
+    await wait(2500);
+    const b = await me(), h = await others(), far = 1.2 * (Date.now() - t) / 1000;
+    check(a[1] - b[1] > far * 0.6 && Math.abs(await off()) < 4.8 && g - h > far * 0.5, `${name}: he walks on with the group (${(a[1] - b[1]).toFixed(1)} squares, ${(g - h).toFixed(1)} as the GM sees it)`);
+    if (shots) await mike.shot("travel-" + name.replace(/ /g, "-"));
+    await mike.ask({ do: shut });
+    await wait(200);
+  };
+  await mike.ask({ do: "m.token.rotation.y = 1.4" }); // (looks aside: the figure walks along the road all the same)
+  await goesOn("character editor", "m._open_window('look')", "m._close_look_editor()", "m.look_editor.is_open() and m.preview != null and m.preview.model != null");
+  await mike.ask({ do: "m._open_window('look')" });
+  await wait(1500);
+  check(await mike.see("absf(m.preview.position.z - m.token.position.z) < 0.3 and m.preview.current != m.preview._clip('idle') and absf(m.preview.rotation.y) < 1.1"), "... the figure in the editor walks too");
+  check(await mike.see("(func(q): return not m.camera.is_position_behind(m.preview.position) and Rect2(Vector2.ZERO, m.get_viewport().get_visible_rect().size).has_point(q)).call(m.camera.unproject_position(m.preview.position + Vector3(0, 0.6, 0)))"), "... and stays in the picture");
+  const took = await mike.see("(func(t): m.look_camera.set('_key', []); m.look_camera._place(0.016); return (Time.get_ticks_usec() - t) / 1000.0).call(Time.get_ticks_usec())");
+  check(took < 6, `... following him costs little (${took} ms)`);
+  await mike.ask({ do: "m.look_editor._set_num('height', 70.0)" });
+  await goesOn("colours and sizes while walking", "m.look_editor._randomize()", "m.look_editor._randomize()", "m.look_editor.is_open()");
+  await goesOn("own pictures", "m.look_editor.kinds._pictures.open(m.look_editor.panel, '', '', func(_p): pass)", "m.look_editor.kinds._pictures.hide()", "m.look_editor.kinds._pictures.visible");
+  await mike.ask({ do: "m._close_look_editor()" });
+  check(await mike.see("m.preview == null or not m.look_editor.is_open()"), "closed again");
+  for (const [id, up, shut] of [["sheet", "m.sheet.is_open()", "m.sheet.close()"], ["roll_log", "m.roll_log.is_open()", "m.roll_log.close()"], ["handouts", "m.handouts.is_open()", "m.handouts.close()"],
+    ["animate", "m.acts_menu.visible", "m.acts_menu.hide()"], ["macros", "m.macro_editor.is_open()", "m.macro_editor.close()"], ["characters", "m.char_creator.is_open()", "m.char_creator.close()"],
+    ["help", "m.panels.help_open()", "m.panels.toggle_help()"], ["hud", "m.hud.editor.is_open()", "m.hud.editor.close()"]])
+    await goesOn(id, `m._open_window('${id}')`, shut, up);
+  await goesOn("Game menu", "m.settings.open_menu()", "m.settings.close_menu()", "true");
+  await goesOn("Settings", "m.settings.open()", "m.settings.close()", "m.settings.is_open()");
+  await mike.ask({ do: "m._open_window('sheet')" });
+  await goesOn("sheet editor", "m.sheet.open_own_edit()", "m.sheet.edit.close()", "m.sheet.edit.is_open()");
+  await mike.ask({ do: "m.sheet.close()" });
+  await mike.ask({ do: "m.token.rotation.y = 0.0" });
+
   // Stopped: everybody stands and walks as usual. Then on again.
   await press();
   await until(async () => !(await mike.see("true and m._travels()")), "Stop: he stands");
@@ -143,7 +181,8 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   at = await me();
   const mu = await beast(mule), no = await spot("p2");
   await wait(1500);
-  check((await me())[1] === at[1] && Math.abs((await beast(mule))[1] - mu[1]) < 0.05 && (await spot("p2"))[1] === no[1], "nobody moves on");
+  const went = [(await me())[1] - at[1], (await beast(mule))[1] - mu[1], (await spot("p2"))[1] - no[1]];
+  check(went[0] === 0 && Math.abs(went[1]) < 0.05 && went[2] === 0, "nobody moves on" + (went.some((x) => x) ? " " + went : ""));
   s = await middle();
   await press();
   await until(() => mike.see("true and m._travels()"), "it goes on");

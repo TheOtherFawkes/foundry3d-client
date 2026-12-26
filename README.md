@@ -205,6 +205,7 @@ Press **V**, choose **3D model** at the top, then on the tab **Your own 3D file*
 ## If something goes wrong
 
 - **"No game world is running"**: launch the world in Foundry.
+- **Logs:** every game writes a full log of each session in the folder `logs` beside the game (Settings > Logs opens it). A player who ticks **Send error logs to the GM** on the first screen sends it to you through Foundry: the last part when something goes badly wrong, all of it when they close the game. They arrive in `logs/from players/<player>/` beside your own game. Players should close their game while yours is still running; otherwise theirs comes the next time they join this world. Server addresses, log-in names and passwords are taken out.
 - **"The rules bot didn't answer"**: check `rules-bot.log`, and check that the foundry3d module is enabled in the world.
 - **The bot stops at startup**: read its message. Usual causes: wrong name or password in `config.json`, the bot user isn't a Gamemaster, it's already logged in elsewhere, or the foundry3d module isn't enabled.
 - **"Foundry refused to save the scene"**: the bot's Gamemaster user needs Foundry's file upload permission (Gamemasters have it by default).
