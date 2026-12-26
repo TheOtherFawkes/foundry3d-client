@@ -107,6 +107,7 @@ there. "Target" notes below say where a job moves a part.
 - `client/pathfind.gd`: the ways creatures walk (Godot's navigation). Orders are given
   in `dm_mode.gd` (`_order_move`, `_order_attack`), scripts ask through `main.gd` `_answer_route`.
 - `client/scene_sky.gd`: the sky, the players' draw distance and the landscape on the horizon.
+- `client/dm_gizmo.gd`: the arrows, squares and rings on what Select has picked; `client/shape_axes.gd`: along which lines an object's lie, and its middle
 - `client/dm_builder.gd`: the structure tools and their settings, what Selection
   shows for several picked walls or wall sections and the one-side paint buttons, the World window
   (sky, time of day with the world clock of `client/dm_clock.gd`, draw distance and horizon, weather, fog), and the Select tool's selection set (copy, paste,

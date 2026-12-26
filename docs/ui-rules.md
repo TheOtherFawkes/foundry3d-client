@@ -185,8 +185,8 @@ name field.
 - Every GM hotkey checks the current mode (Scene or Play) before acting.
 - Tab never fires while a text field has focus.
 - N works in Play mode only. T is Turn-based on/off in Play mode and, in
-  Scene mode (Select), switches the gizmo between the object's own axes and
-  the world's.
+  Scene mode (Select), switches the gizmo between the object's own axes (at first:
+  along its length, width and height) and the world's.
 - R in Select: rotate the selection. R with a placing tool: rotate the next item to
   be placed. Both turn 90°; Shift+R turns the other way. Ctrl+wheel turns 15°
   (Objects: the one in hand, never what is under the mouse; Select: picked objects,
