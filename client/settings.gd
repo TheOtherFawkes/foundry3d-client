@@ -34,6 +34,7 @@ extends CanvasLayer
 #   vol_master, vol_music, vol_ambient, vol_effects   0-100 %: the master bus, music,
 #               ambience (with the scene's placed sounds) and trigger sounds (applied here; buses: sounds.gd;
 #               how they go together with the GM's: volumes.gd)
+#   send_logs   the log goes to the GM when something breaks and when the game closes (log_sender.gd; also on the start screen)
 
 # Gameplay (only for the GM in a world): the rules for everybody, such as whether players may make a new character
 # while they play one. They aren't on this computer but in Foundry (rules-bot/new_characters.js); a change
@@ -45,7 +46,10 @@ const InputActions := preload("res://input_actions.gd")
 const Textures := preload("res://textures.gd")
 const Sounds := preload("res://sounds.gd")
 const Volumes := preload("res://volumes.gd")
+const DebugLog := preload("res://debug_log.gd")
 const FILE := "user://settings.cfg"
+const SEND_LOGS := "Send error logs to the GM"
+const SEND_LOGS_TIP := "When something breaks, the last lines of this game's log go to the GM through Foundry, and the whole log when you close the game. It says what the game did and what went wrong; server addresses, log-in names and passwords are left out. Without the tick nothing is sent."
 const QUALITY_NAMES := ["Low (weak PCs)", "Medium", "High"]
 const DOWNLOAD_NAMES := ["Small (512 pixels)", "Normal (1024 pixels)", "Large (2048 pixels)"]
 const UI_SCALES := [0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
@@ -55,7 +59,7 @@ const GM_SPEED_RANGE := [0.25, 3.0]
 const RING_WIDTHS := [1.0, 50.0]  # cm
 # The settings each tab's "Reset this tab" puts back, in tab order.
 const TAB_KEYS := [["quality", "download", "fullscreen", "fov"], ["vol_master", "vol_music", "vol_ambient", "vol_effects"],
-	["mouse_sens", "invert_y", "gm_pan_speed", "gm_orbit_speed", "gm_invert_orbit"], ["ui_scale", "reach_ring", "reach_ring_width", "reach_ring_color", "show_fx_icons", "show_gm_weather", "show_gm_grid", "show_gm_names"], []]
+	["mouse_sens", "invert_y", "gm_pan_speed", "gm_orbit_speed", "gm_invert_orbit"], ["ui_scale", "reach_ring", "reach_ring_width", "reach_ring_color", "show_fx_icons", "show_gm_weather", "show_gm_grid", "show_gm_names"], [], ["send_logs"]]
 # Every window a player can open, as the Game menu lists them: [id, name, its key's action, tooltip].
 # A new window needs its line here, and what opens it in main.gd _toggle_window.
 const WINDOWS := [
@@ -76,7 +80,7 @@ const NEW_CHARACTER := [["ask", "Ask me each time"], ["allow", "Always allowed: 
 # "fov" is set by setup() from the camera's own field of view.
 var defaults := {"quality": 1, "download": 1, "fullscreen": false, "fov": 0.0, "mouse_sens": 1.0, "invert_y": false, "ui_scale": 1.0,
 	"vol_master": 100.0, "vol_music": 100.0, "vol_ambient": 100.0, "vol_effects": 100.0,
-	"gm_pan_speed": 1.0, "gm_orbit_speed": 1.0, "gm_invert_orbit": false, "reach_ring": true, "reach_ring_width": 8.0, "reach_ring_color": Color(1.0, 0.3, 0.2, 0.9), "show_fx_icons": true, "show_gm_weather": true, "show_gm_grid": true, "show_gm_names": true}
+	"gm_pan_speed": 1.0, "gm_orbit_speed": 1.0, "gm_invert_orbit": false, "reach_ring": true, "reach_ring_width": 8.0, "reach_ring_color": Color(1.0, 0.3, 0.2, 0.9), "show_fx_icons": true, "show_gm_weather": true, "show_gm_grid": true, "show_gm_names": true, "send_logs": false}
 var values := {}
 var in_scene := {}             # the same for the scene that shows (scene_view.gd vol)
 var everyone := {}             # vol_... -> 0 to 1: the GM's volumes for everyone (set_everyone)
@@ -405,6 +409,21 @@ func _build() -> void:
 
 	_build_gameplay()
 
+	var o := _tab("Logs")
+	_check(o, "send_logs", SEND_LOGS, SEND_LOGS_TIP)
+	var where := Label.new()
+	where.text = log_place()
+	where.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	where.custom_minimum_size = Vector2(300, 0)
+	o.get_parent().add_child(where)
+	var folder := Button.new()
+	folder.text = "Open the log folder"
+	folder.tooltip_text = "The newest file is this session's. To hand one on yourself, send that file. On the GM's computer, the folder \"from players\" in there has what players' games sent."
+	folder.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	folder.disabled = DebugLog.folder_path() == ""
+	folder.pressed.connect(func(): OS.shell_open(DebugLog.folder_path()))
+	o.get_parent().add_child(folder)
+
 	var row := HBoxContainer.new()
 	box.add_child(row)
 	_reset_button = Button.new()
@@ -422,6 +441,15 @@ func _build() -> void:
 	row.add_child(done)
 	preload("res://game_window.gd").keep(_settings_panel, "settings", title, [_tabs])
 	_build_menu()
+
+
+# Where this game writes its log.
+static func log_place() -> String:
+	if DebugLog.folder_path() == "":
+		return "No log can be written on this computer."
+	if DebugLog.instance.beside_game or OS.has_feature("editor"):
+		return "The full log of every session is in: " + DebugLog.folder_path()
+	return "The game may not write in its own folder, so its logs are in: " + DebugLog.folder_path()
 
 
 func _build_gameplay() -> void:

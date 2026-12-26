@@ -38,6 +38,7 @@ const Mac = require("./macros.js");
 const Buttons = require("./buttons.js");
 const Imp = require("./sheet_import.js");
 const { Library } = require("./library.js");
+const { PlayerLogs } = require("./player_logs.js");
 const Systems = require("./systems.js");
 const { Music, cleanMix, cleanCombat } = require("./music.js");
 
@@ -2359,6 +2360,9 @@ function senderOf(data, sender) {
   return says;
 }
 
+// Logs that players' games send, for those who want that (client/log_sender.gd).
+const playerLogs = new PlayerLogs(process.env.FOUNDRY3D_LOGS || path.join(__dirname, "player-logs"), { send, people: () => foundry(Chat.people) });
+
 // Each player's messages are handled in the order they arrive.
 const queues = new Map(); // user id -> Promise
 const joining = new Set(); // users whose join is queued or running (clients ask again while they wait)
@@ -2372,6 +2376,7 @@ function onMessage(data, sender) {
     warnOnce("overheard", "This Foundry server hands every message to everyone. The game shows nobody what isn't for them, but somebody who changes their client could read hidden names and rolls.");
     return;
   }
+  if (playerLogs.message(from, data)) return; // (also from somebody who has just left: it changes nothing in the game)
   if (data.type === "route" || data.type === "place") {
     const ask = routeAsks.get(String(data.req || "")); // not in the queue: a script waits for it
     if (ask && ask.who === from) ask.done(data);

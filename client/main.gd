@@ -300,6 +300,8 @@ var gm_alone := false             # in the GM view without a rules bot so far
 var launch := ConfigFile.new()
 var settings: Settings         # the Settings screen and its saved values (settings.gd)
 var gm_fov := 0.0              # the camera's own field of view: the GM view keeps it
+var send_logs: CheckBox         # launch screen: the same as in Settings > Logs
+var log_sender                  # sends the log to the GM, if the player wants that (log_sender.gd)
 var quality_pick: OptionButton   # launch screen: graphics quality (F2 cycles in game)
 var connect_panel: PanelContainer
 var url_edit: LineEdit
@@ -323,7 +325,7 @@ var roll_label                 # rolls and answers, a line in the messages (hud.
 
 
 func _ready() -> void:
-	add_child(DebugLog.new())  # first: the debug log (user://debug/<session>/) catches everything after it
+	add_child(DebugLog.new())  # first: the debug log catches everything after it
 	InputActions.setup()  # named key actions first: every panel and hotkey uses them
 	get_viewport().gui_focus_changed.connect(InputActions.let_go_when_done)
 	get_tree().set_auto_accept_quit(false)  # closing the window asks first when the GM has unsaved changes (_notification)
@@ -580,6 +582,10 @@ func _ready() -> void:
 	settings.is_gm = func(): return joined and is_dm
 	settings.menu_can_return = func(): return possessing and is_dm
 	add_child(settings)
+	send_logs.set_pressed_no_signal(bool(settings.value("send_logs")))
+	log_sender = preload("res://log_sender.gd").new()
+	log_sender.main = self
+	add_child(log_sender)
 	_set_quality(int(settings.value("quality")), false)
 	_build_load_screen()
 	_show_only(start_panel)
@@ -599,6 +605,9 @@ func _ask_leave() -> void:
 # Closing the window waits until the GM's last changes are stored (dm_mode.gd ask_save).
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		if log_sender != null and log_sender.closing:
+			get_tree().quit()  # clicked once more: at once
+			return
 		if load_state == "run" and load_step == "build" and is_dm:
 			load_quit = true  # a half-built scene must not be saved: ask once it is complete
 			return
@@ -612,6 +621,9 @@ func _notification(what: int) -> void:
 func _quit() -> void:
 	if joined and sheet.story.flush():
 		await get_tree().create_timer(0.4).timeout
+	if log_sender.closing:
+		return
+	await log_sender.close()
 	get_tree().quit()
 
 
@@ -708,6 +720,8 @@ func _on_setting_changed(key: String) -> void:
 		view.fx.dirty = true  # scene_fx redraws its markers next frame
 	elif key == "show_gm_names":
 		_label_targets()
+	elif key == "send_logs":
+		send_logs.set_pressed_no_signal(bool(settings.value("send_logs")))
 
 
 # The camera's height over the ground around us. up: how much higher our level is than a
@@ -769,6 +783,19 @@ func _build_ui() -> void:
 	quality_pick.item_selected.connect(func(i): _set_quality(i, true))
 	row.add_child(quality_pick)
 	_add_button(row, "Settings", func(): settings.open()).tooltip_text = "Graphics, controls and interface, saved on this computer."
+	row = _add_row(box)
+	send_logs = CheckBox.new()
+	send_logs.text = Settings.SEND_LOGS
+	send_logs.tooltip_text = Settings.SEND_LOGS_TIP
+	send_logs.toggled.connect(func(on: bool):
+		settings.set_value("send_logs", on)
+		settings.save())
+	row.add_child(send_logs)
+	if not DebugLog.instance.beside_game and not OS.has_feature("editor"):
+		var where: Label = Opening.Status.new()
+		where.text = Settings.log_place()
+		where.add_theme_font_size_override("font_size", 12)
+		box.add_child(where)
 
 	# Connect screen
 	box = _opening_panel(layer)
@@ -1321,6 +1348,7 @@ func _ask_time() -> void:
 
 
 func _on_logged_in(_user_id: String) -> void:
+	DebugLog.event("connection", "logged in as %s" % join_role)
 	if not rejoin.is_empty():
 		rejoin["in"] = true
 		join_resend = JOIN_RESEND
@@ -1361,6 +1389,7 @@ func _on_failed(message: String) -> void:
 
 
 func _on_disconnected() -> void:
+	DebugLog.event("connection", "lost")
 	if not rejoin.is_empty():
 		_rejoin_later()
 	elif link.can_log_in_again() and (joined or making):
@@ -1439,6 +1468,7 @@ func _say_lost(text: String) -> void:
 
 # We are in again: the same world, from how things stand now.
 func _back_in(msg: Dictionary) -> void:
+	DebugLog.event("connection", "back in the game")
 	var dm_now := str(msg.get("role", "")) == "dm"
 	if dm_now != is_dm:
 		_leave_game("Your user has another role in Foundry now. Join again.")
@@ -1478,6 +1508,7 @@ func _start_over() -> void:
 
 
 func _leave_game(message: String) -> void:
+	DebugLog.event("game", "left", {"why": message})
 	if is_dm and quiet > QUIET and bot.running():
 		bot.stop()  # it doesn't answer: joining again starts it anew
 	_load_cancel()
@@ -1942,6 +1973,7 @@ func _on_module_message(msg: Dictionary) -> void:
 				return
 			waiting_for_bot = -1.0
 			making = false
+			DebugLog.event("game", "joined", {"role": str(msg.get("role", "player"))})
 			char_creator.end_first()
 			if str(msg.get("role", "")) == "dm":
 				_enter_gm(str(msg.get("name", "")))
@@ -2466,6 +2498,7 @@ func _on_module_message(msg: Dictionary) -> void:
 				say_label.visible = true
 				say_timer = 5.0
 		"error":
+			DebugLog.event("rules bot", "error", {"message": str(msg.get("message", ""))})
 			waiting_for_bot = -1.0
 			attack_wait = minf(attack_wait, ATTACK_COOLDOWN)
 			turn_waiting = false
@@ -3333,6 +3366,7 @@ func _load_begin(scene_name: String) -> void:
 	live_gen += 1
 	live_wait = 0
 	load_id += 1
+	DebugLog.event("scene", "loading", {"scene": scene_name})
 	load_name = scene_name
 	load_tries = 0
 	load_saved = null
@@ -3376,6 +3410,7 @@ func _load_fail(why: String, auto := true) -> void:
 		_load_say(why)
 		return
 	load_state = "failed"
+	DebugLog.critical("The scene could not be loaded: " + why)
 	load_text.text = why
 	load_bar.visible = false
 	load_buttons.visible = true
@@ -3580,6 +3615,8 @@ func _load_finish(id: int) -> void:
 	if id != load_id:
 		return
 	in_scene = not is_dm
+	DebugLog.event("scene", "loaded", {"scene": load_name})
+	DebugLog.perf("scene loaded")
 	_load_end()
 	if start_check and joined and not is_dm:
 		_check_start()

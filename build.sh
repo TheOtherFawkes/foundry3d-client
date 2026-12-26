@@ -9,6 +9,10 @@
 # Folders: Foundry3D-<platform> (GM) and Foundry3D-<platform>-player. The previous
 # build moves to "Test Builds/old-<date>/" (never deleted).
 #
+# With Godot's debug templates installed (linux_debug.x86_64, windows_debug_x86_64.exe) the game is
+# made with them: only then does its log say when a script failed. The release ones keep silent.
+# RELEASE=1 ./build.sh ... uses the release ones all the same.
+#
 # Needs: the Godot 4.8 editor in Godot/ (or GODOT=/path/to/godot) with its export
 # templates. Node and the bot's packages come from the previous build of the same
 # platform; if there is none: Linux uses this computer's node and npm, Windows
@@ -59,6 +63,14 @@ fi
 TEMPLATES="$HOME/.local/share/godot/export_templates"
 ls "$TEMPLATES" 2>/dev/null | grep -q . || fail "No Godot export templates in $TEMPLATES. Install them from the Godot editor: Editor > Manage Export Templates > Download and Install."
 
+if [ "$PLATFORM" = linux ]; then DEBUG_TEMPLATE="linux_debug.x86_64"; else DEBUG_TEMPLATE="windows_debug_x86_64.exe"; fi
+EXPORT="--export-release"
+if [ -z "${RELEASE:-}" ] && ls "$TEMPLATES"/*/"$DEBUG_TEMPLATE" > /dev/null 2>&1; then
+	EXPORT="--export-debug"
+elif [ -z "${RELEASE:-}" ]; then
+	echo "Note: no $DEBUG_TEMPLATE in $TEMPLATES: this build's logs won't say when a script failed."
+fi
+
 mkdir -p "$OUT_DIR"
 
 # Move the previous build aside (never deleted).
@@ -84,7 +96,7 @@ step "Importing the project (Godot)"
 	|| fail "Godot import failed or timed out. Details: $OUT_DIR/godot-import.log"
 
 step "Exporting the game for $PRESET (Godot)"
-( cd "$ROOT/client" && timeout "$TIMEOUT" "$GODOT" --headless --export-release "$PRESET" "$BUILD/$EXE" ) > "$OUT_DIR/godot-export.log" 2>&1 \
+( cd "$ROOT/client" && timeout "$TIMEOUT" "$GODOT" --headless "$EXPORT" "$PRESET" "$BUILD/$EXE" ) > "$OUT_DIR/godot-export.log" 2>&1 \
 	|| fail "Godot export failed or timed out. Details: $OUT_DIR/godot-export.log"
 [ -s "$BUILD/$EXE" ] || fail "Godot finished but made no game file. Details: $OUT_DIR/godot-export.log"
 if grep -qiE "^ERROR|SCRIPT ERROR|Parse Error" "$OUT_DIR/godot-export.log"; then
@@ -157,6 +169,7 @@ if [ "$PLAYER" = 0 ]; then
 		for f in scenes import config.json current-scene.json fights.json music.json library-uploaded.json library-catalog-cache.json systems-local; do
 			[ -e "$PREV/rules-bot/$f" ] && cp -a "$PREV/rules-bot/$f" "$BUILD/rules-bot/"
 		done
+		if [ -d "$PREV/logs" ]; then cp -a "$PREV/logs" "$BUILD/"; fi  # the game's own logs, and those players sent
 		# Rules modules that were dropped into the previous build.
 		for d in "$PREV"/rules-bot/systems/*/; do
 			if [ -d "$d" ] && [ ! -e "$BUILD/rules-bot/systems/$(basename "$d")" ]; then cp -a "$d" "$BUILD/rules-bot/systems/"; fi
@@ -173,7 +186,7 @@ fi
 if [ "$PACK" = 1 ]; then
 	step "Packing $(basename "$ARCHIVE") (takes a few minutes)"
 	# Never shared: the host's own bot data (and an external library put there by hand).
-	EXCLUDES=("$NAME/rules-bot/scenes/*" "$NAME/rules-bot/import/*" "$NAME/rules-bot/config.json"
+	EXCLUDES=("$NAME/logs/*" "$NAME/rules-bot/scenes/*" "$NAME/rules-bot/import/*" "$NAME/rules-bot/config.json"
 		"$NAME/rules-bot/current-scene.json" "$NAME/rules-bot/fights.json" "$NAME/rules-bot/music.json" "$NAME/rules-bot/library-uploaded.json"
 		"$NAME/rules-bot/library-catalog-cache.json" "$NAME/rules-bot/systems-local/*" "$NAME/rules-bot/.browser-profile/*" "$NAME/assets-external/*")
 	if [ "$PLATFORM" = linux ]; then

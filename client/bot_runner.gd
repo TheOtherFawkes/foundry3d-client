@@ -16,6 +16,7 @@ signal ready_to_join          # the bot is logged into Foundry
 signal failed(message: String)
 signal starting_again         # it had been in Foundry and stopped: it is started anew, until it is in again
 
+const DebugLog := preload("res://debug_log.gd")
 const Textures := preload("res://textures.gd")
 const READY_TEXT := "Logged into world"
 
@@ -102,6 +103,8 @@ func _launch(log_mode: FileAccess.ModeFlags) -> void:
 	OS.set_environment("FOUNDRY3D_BOT_USER", bot_user)
 	OS.set_environment("FOUNDRY3D_BOT_PASSWORD", bot_password)
 	OS.set_environment("FOUNDRY3D_CHILD", "1")
+	if DebugLog.folder_path() != "":
+		OS.set_environment("FOUNDRY3D_LOGS", DebugLog.folder_path().path_join("from players"))  # rules-bot/player_logs.js
 	# The asset library this game has, which the bot shares with players (rules-bot/library.js).
 	var roots := Textures.library_roots()
 	for i in roots.size():
