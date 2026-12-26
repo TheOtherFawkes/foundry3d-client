@@ -17,6 +17,7 @@ extends "res://addons/gizmo3d/gizmo3D.gd"
 #   behind it, as Place puts objects; a drag along its outward direction (the
 #   arrow off its floor, wall or ceiling) lifts it free. Free place (G): free.
 #   Raising an object that follows the ground detaches it from the ground.
+#   Items that lie in the scene (dm_laid.gd) have it in Play mode too.
 #   Links never change here (Attach / Detach do that). Lights and sounds that
 #   follow an object ("on") move with it and are left out.
 
@@ -49,6 +50,9 @@ var _joins: Array = []       # the added scenes that move in this drag: [entry, 
 var _no_pick: Array = []     # meshes left out of the surface test while they move
 
 
+const MIDDLE := 18.0  # pixels
+
+
 func _ready() -> void:
 	super()
 	mode = ToolMode.MOVE | ToolMode.ROTATE
@@ -71,6 +75,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	_snapping = not Input.is_action_pressed("no_snap")
 	_shift_snap = false
+	# A laid item's middle is for dragging the item itself over the floor (dm_laid.gd).
+	if not editing and event is InputEventMouse and visible and _only_laid() \
+			and _items.any(func(it): return is_instance_valid(it["node"]) and dm.camera.unproject_position(it["node"].global_position).distance_to(event.position) < MIDDLE):
+		_hovering = false
+		return
 	super(event)
 
 
@@ -92,7 +101,7 @@ func set_local(on: bool) -> void:
 	dm._status("Gizmo: %s axes (%s switches)." % ["the picked thing's own" if on else "the world's", InputActions.key_text("gizmo_space")])
 
 
-# Stand-ins for what is picked (Select tool, Scene mode only).
+# Stand-ins for what is picked (Select tool; in Play mode only laid items).
 func _sync() -> void:
 	var want: Array = []
 	var here := _state
@@ -131,6 +140,13 @@ func _sync() -> void:
 		for j in dm.builder._picked_joins():
 			want.append({"t": "join", "i": j["id"]})
 		_allow(want, built)
+	if dm != null and dm.active and (dm.tool if dm.edit_mode else dm.gm_tool) == "select" and not dm.laid.picked.is_empty():
+		view = dm.view  # laid items, in Play mode too (dm_laid.gd): objects that the rules bot keeps
+		for i in dm.laid.picked:
+			if view.props.has(view.laid.get(i, -1)):
+				want.append({"t": "prop", "i": view.laid[i], "laid": i})
+		if want.any(func(w): return w.has("laid")):
+			_allow(want, [])
 	var key := "%d %d" % [want.size(), hash(want)]
 	if key != _key:
 		_key = key
@@ -318,7 +334,8 @@ func _frame(id: int) -> Transform3D:
 
 
 func _on_begin(m) -> void:
-	dm.undo_mark("Turn" if m == TransformMode.ROTATE else "Move")
+	if not _only_laid():
+		dm.undo_mark("Turn" if m == TransformMode.ROTATE else "Move")
 	_moved = false
 	_start.clear()
 	_lift_of.clear()
@@ -384,8 +401,17 @@ func _on_end(m) -> void:
 	_stood.clear()
 	if view != null and view.fx != null:
 		view.fx.moved = true
-	dm.undo_commit()
+	var laid := _items.filter(func(it): return it.has("laid") and view.props.has(it["i"]))
+	if _moved and not laid.is_empty():
+		dm.laid.put_objects(laid.map(func(it): return it["i"]))
+	if not _only_laid():
+		dm.undo_commit()
 	dm.builder._show_marks()
+
+
+# (Their undo steps are messages to the rules bot, dm_laid.gd.)
+func _only_laid() -> bool:
+	return not _items.is_empty() and _items.all(func(it): return it.has("laid"))
 
 
 # Everything picked goes up by this much, with what is attached to it (dm_builder.gd move_level).
@@ -524,11 +550,7 @@ func _mount_of(id: int) -> String:
 
 # The object's outward direction in its own axes (dm_mode._mount_basis: objects face -Z).
 func _out_local(mount: String) -> Vector3:
-	if mount == "back":
-		return Vector3.FORWARD
-	if mount == "top":
-		return Vector3.DOWN
-	return Vector3.UP
+	return SceneView.Resting.side(mount)
 
 
 # The visible surface behind point p (looking against out), within reach, or {}.
