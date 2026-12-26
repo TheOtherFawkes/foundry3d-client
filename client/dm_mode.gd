@@ -4117,10 +4117,12 @@ func _update_preview(screen: Vector2) -> void:
 	if tool in PLACING:
 		preview.visible = false
 		if prop_drag < 0 and _prop_kind() != "" and not (tool == "objects" and scatter_check.button_pressed):  # scattering: brush_marker.gd shows the area
-			var pl: Dictionary = _on_cave_level(screen, _placement.bind(screen))
-			if not pl.is_empty():
-				_show_prop_preview(pl)
-				_show_ceiling(pl.get("ceil"))
+			# (drawn at that level too: a place without a height of its own counts from it)
+			_on_cave_level(screen, func():
+				var pl := _placement(screen)
+				if not pl.is_empty():
+					_show_prop_preview(pl)
+					_show_ceiling(pl.get("ceil")))
 		return
 	if tool == "effect":
 		# A low bar on the square's back edge shows which way the effect faces

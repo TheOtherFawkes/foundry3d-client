@@ -1,5 +1,6 @@
 extends "res://tests/ground_check.gd"
-# Checks that whatever is placed by clicking a carved cave's floor lands on that floor, at any
+# Checks that whatever is placed by clicking a carved cave's floor lands on that floor, and that
+# what shows at the mouse before the click (ghost, blue marker) is in the same place, at any
 # height and where passages cross, whatever the build level is:
 #   godot --headless --path client res://tests/cave_place_check.tscn
 
@@ -73,6 +74,22 @@ func _click(p: Vector3, button := MOUSE_BUTTON_LEFT) -> void:
 	await _drag(Vector2.ZERO, Vector2.ZERO, button)
 
 
+# The mouse over p, no click yet.
+func _hover(p: Vector3) -> void:
+	spot = p
+	dm.focus = p
+	dm._update_camera()
+	await _wait(1)
+	_at(Vector2.ZERO)
+	await _wait(2)
+
+
+# Where the blue marker lies for this tool: its height, or null.
+func _marked():
+	var f: Array = dm.marker.area(_screen(Vector2.ZERO)).get("floors", [])
+	return f[0]["y"] if f.size() == 1 and (f[0]["rect"] as Rect2).has_point(Vector2(spot.x, spot.z)) else null
+
+
 func _near(a: float, b: float, by := 0.15) -> bool:
 	return absf(a - b) < by
 
@@ -83,6 +100,14 @@ func _all(spots: Array, level: float) -> void:
 		if not good:
 			wrong.get_or_add(what, []).append("%s: %s" % [p, got])
 	for p: Vector3 in spots:
+		for what in ["spawn", "checkpoint", "trigger", "hard", "objects"]:
+			await _tool(what)
+			if what == "objects":
+				dm.scatter_check.button_pressed = true
+			await _hover(p)
+			var y = _marked()
+			note.call("markers", y != null and _near(y, p.y), p, [what, y])
+		dm.scatter_check.button_pressed = false
 		await _tool("spawn")
 		await _click(p)
 		note.call("spawn point", v.spawn != null and v.spawn.distance_to(p) < 0.3 and v.can_stand(v.spawn, 0.25), p, v.spawn)
@@ -117,6 +142,8 @@ func _all(spots: Array, level: float) -> void:
 			note.call(what + ", taken away again", list.is_empty(), p, list)
 			list.clear()
 		await _tool("effect")
+		await _hover(p)
+		note.call("ghosts", dm.preview.visible and _near(dm.preview.position.y, p.y + 0.15), p, ["effect", dm.preview.position])
 		await _click(p)
 		var e: Array = v.effects.values()
 		note.call("effect", e.size() == 1 and Vector2(e[0]["x"], e[0]["z"]) == Vector2(p.x, p.z) and _near(e[0]["node"].position.y, p.y), p, e)
@@ -124,7 +151,7 @@ func _all(spots: Array, level: float) -> void:
 		note.call("effect, taken away again", v.effects.is_empty(), p, v.effects)
 		for k in v.effects.keys():
 			v._remove(v.effects, k)
-		for kind in ["rock", "stalactite_gen", "chest"]:
+		for kind in ["rock", "stalactite_gen", "column_gen", "chest"]:
 			await _tool("objects")
 			dm.scatter_check.button_pressed = false
 			dm._on_prop_picked(kind)
@@ -133,12 +160,16 @@ func _all(spots: Array, level: float) -> void:
 				note.call(kind + " (not picked)", false, p, dm._prop_kind())
 				continue
 			var had: Array = v.props.keys()
+			await _hover(p)
+			var ghost: Transform3D = dm.prop_preview.transform if dm.prop_preview != null and dm.prop_preview.visible else Transform3D(Basis(), Vector3.INF)
 			await _click(p)
 			var new: Array = v.props.keys().filter(func(id): return not had.has(id))
 			if new.size() != 1:
 				note.call(kind, false, p, "%d placed" % new.size())
 				continue
 			var q: Vector3 = v.props[new[0]]["node"].position
+			var made: Transform3D = v.props[new[0]]["node"].transform
+			note.call("ghosts", ghost.origin.distance_to(made.origin) < 0.02 and ghost.basis.get_scale().distance_to(made.basis.get_scale()) < 0.02, p, [kind, ghost.origin, made.origin])
 			var up: float = v.rock.ceiling(Vector2(p.x, p.z), p.y)
 			note.call(kind, Vector2(q.x - p.x, q.z - p.z).length() < 0.6 and (_near(q.y, up, 1.0) if kind == "stalactite_gen" else _near(q.y, p.y, 0.5)), p, [q, up])
 			v.remove_prop(new[0])
@@ -147,7 +178,7 @@ func _all(spots: Array, level: float) -> void:
 		note.call("creature", _near(on.y, p.y) and Vector2(on.x, on.z) == Vector2(p.x, p.z), p, on)
 		var item = dm._floor_point(_screen(Vector2.ZERO), true)
 		note.call("item", item != null and item.distance_to(p) < 0.3, p, item)
-	for what in ["spawn point", "checkpoint", "trigger zone", "difficult ground", "light", "light, taken away again", "sound", "sound, taken away again", "effect", "effect, taken away again", "rock", "stalactite_gen", "chest", "creature", "item"]:
+	for what in ["markers", "ghosts", "spawn point", "checkpoint", "trigger zone", "difficult ground", "light", "light, taken away again", "sound", "sound, taken away again", "effect", "effect, taken away again", "rock", "stalactite_gen", "column_gen", "chest", "creature", "item"]:
 		ok("build level %s: %s" % [level, what], not wrong.has(what), "%d of %d: %s" % [wrong.get(what, []).size(), spots.size(), wrong.get(what, []).slice(0, 2)])
 	for what in wrong:
 		if what.contains("picked"):
