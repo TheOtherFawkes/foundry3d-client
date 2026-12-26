@@ -417,6 +417,8 @@ module.exports = (data) => {
     async dodgeRoll(x) {
       const { s, target } = x;
       const d = dodgeTest(x);
+      if (!s.shot) await useAmmo(x.attacker, s.w.id);
+      s.shot = true;
       const roll = await evaluate(d.formula, target.getRollData());
       const die = roll.terms[0].results[0].result;
       s.dodge = { total: roll.total, die };
@@ -777,11 +779,31 @@ module.exports = (data) => {
     await post(x.target, t("MB.Omens"), uses.soak.die, roll, [`${t("MB.Take")} ${leftNow(x.s)} ${t("MB.Damage")}`]);
   }
 
+  // ---- Ammo (data/ammo.json) ----
+  // Whether it is counted is the Foundry system's own setting.
+  const tracksAmmo = () => game.settings.settings.has("morkborg.trackAmmo") && !!game.settings.get("morkborg", "trackAmmo");
+  const isLeft = (i) => i?.type === "ammo" && Number(i.system?.quantity ?? 1) > 0;
+  const ammoKind = (weapon) => (data.ammo.kinds || []).find((k) => k.weapons.some((w) => wordsOf(weapon.name).includes(` ${w} `)));
+  // What this weapon shoots next: what was picked for it, as long as there is some; for a character else what fits it by
+  // name, or the only ammo they carry when nothing is known about the weapon.
+  function ammoOf(actor, weapon) {
+    const picked = actor.items.get(weapon.system?.ammoId);
+    if (isLeft(picked) || !isCharacter(actor)) return isLeft(picked) ? picked : null;
+    const all = actor.items.contents.filter(isLeft), kind = ammoKind(weapon);
+    return (kind ? all.find((i) => kind.ammo.some((w) => wordsOf(i.name).includes(` ${w} `))) : all.length === 1 ? all[0] : null) || null;
+  }
+  const needsAmmo = (weapon) => weapon?.type === "weapon" && !!weapon.system?.usesAmmo && tracksAmmo();
+  // A character without ammo can't shoot. (Nobody counts what a creature has.)
+  function mustHaveAmmo(actor, weaponId) {
+    const w = weaponId ? actor.items.get(weaponId) : null;
+    if (!isCharacter(actor) || !needsAmmo(w) || ammoOf(actor, w)) return;
+    const kind = ammoKind(w), text = !kind && actor.items.contents.some(isLeft) ? data.ammo.pick : data.ammo.none;
+    throw new Error(text.replace("{weapon}", w.name).replace("{ammo}", kind?.name || "ammo"));
+  }
   // As the system does it: one shot used, the last one leaves the sheet.
   async function useAmmo(actor, weaponId) {
     const w = weaponId ? actor.items.get(weaponId) : null;
-    if (!w?.system?.usesAmmo || !w.system.ammoId || !game.settings.get("morkborg", "trackAmmo")) return;
-    const ammo = actor.items.get(w.system.ammoId);
+    const ammo = needsAmmo(w) ? ammoOf(actor, w) : null;
     if (!ammo) return;
     if (ammo.system.quantity > 1) await ammo.update({ "system.quantity": ammo.system.quantity - 1 });
     else await actor.deleteEmbeddedDocuments("Item", [ammo.id]);
@@ -829,6 +851,7 @@ module.exports = (data) => {
     attack({ attacker, target, itemId, light, sight, area, lights }) {
       mustBeAble(attacker);
       const w = weaponOf(attacker, itemId);
+      mustHaveAmmo(attacker, w.id);
       if (area) {
         mustReachAll(w.name, weaponRange(attacker, w), null, area);
         return { kind: "attack", at: "areaStart", w, lights, easier: {}, soak: 0 };
@@ -953,7 +976,8 @@ module.exports = (data) => {
       const equip = (i, on, off) => button(i.system?.equipped ? off : on, { kind: "equip", itemId: i.id }, `${on} ${i.name}`);
       const W = "Weapons", A = "Armor", U = "Usable";
       for (const i of mine("weapon")) {
-        const ammo = i.system?.usesAmmo && setting("trackAmmo") ? [{ choice: [["", "No ammo"], ...mine("ammo").map((a) => [a.id, `${a.name} x${num(a.system?.quantity ?? 1)}`])], value: String(i.system?.ammoId || ""),
+        const next = needsAmmo(i) ? ammoOf(actor, i) : null;
+        const ammo = needsAmmo(i) ? [{ choice: [...(next ? [] : [["", "No ammo"]]), ...mine("ammo").map((a) => [a.id, `${a.name} x${num(a.system?.quantity ?? 1)}`])], value: next?.id || "",
           action: { kind: "ammo", itemId: i.id }, field: "ammoId", key: "Ammo of " + i.name }] : [];
         items.push(thing(i, [i.system?.damageDie, i.system?.weaponType === "ranged" ? "ranged" : "", held(i)], [W], [...ammo, button("Attack", { kind: "attack", itemId: i.id }, i.name), equip(i, "Equip", "Put away")], hand(i)));
       }
@@ -1088,7 +1112,7 @@ module.exports = (data) => {
         if (sheet.class) made.push((await fromPack("class", sheet.class)) || { name: sheet.class, type: "class" });
         for (const w of sheet.weapons) {
           const [name, d] = dieOf(w);
-          const o = (await fromPack("weapon", name)) || { name, type: "weapon", system: { damageDie: d || "1d4", weaponType: /bow|sling|crossbow|gun|musket|slunga/i.test(name) ? "ranged" : "melee" } };
+          const o = (await fromPack("weapon", name)) || { name, type: "weapon", system: { damageDie: d || "1d4", usesAmmo: !!ammoKind({ name }), weaponType: /bow|sling|crossbow|gun|musket|slunga/i.test(name) ? "ranged" : "melee" } };
           if (d) o.system = { ...(o.system || {}), damageDie: d };
           o.system = { ...(o.system || {}), equipped: true };
           made.push(o);
@@ -1388,6 +1412,15 @@ module.exports = (data) => {
       const armor = armorOf(actor).die || (isCharacter(actor) ? "" : plainText(actor.system?.armor));
       return hpOf(actor).max * how.hp + mean(w.die) * how.damage + mean(armor) * how.armor;
     },
+    // What the GM can switch in Settings > Gameplay (README, "Settings of the game system"). set: { id: on }, null = as usual.
+    async switches({ set }) {
+      const own = game.settings.settings.get("morkborg.trackAmmo");
+      if (!own) return [];
+      const to = set === null ? own.default !== false : set?.ammo;
+      if (typeof to === "boolean" && to !== tracksAmmo()) await game.settings.set("morkborg", "trackAmmo", to);
+      return [{ id: "ammo", ...data.ammo.setting, on: tracksAmmo() }];
+    },
+
     // What an item costs, in silver. null = nobody has said.
     price: ({ item }) => (Number.isFinite(parseFloat(item.system?.price)) ? parseFloat(item.system.price) : null),
 

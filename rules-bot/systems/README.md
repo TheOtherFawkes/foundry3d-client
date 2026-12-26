@@ -53,6 +53,7 @@ Updates never touch that folder. Changes count from the next start of the bot.
       loot({ actor }) { ... },
       async hands({ actor, free, itemId }) { ... },
       load({ actor, riders }) { ... },
+      async switches({ set }) { ... },
       itemLight({ item }) { ... },
       lights({ actor }) { ... },
       async hold({ actor, item, hand, ifRoom }) { ... },
@@ -246,6 +247,10 @@ character sheet does: `{ kind: "attack", itemId }`, `{ kind: "test", ability }`,
 exist already stay as they are.
 `data/characters.json`: which actor types are players' characters, and the system's own generator, as `rules-bot/characters.json`.
 `"rerolls": false` in it = players' first random character stands, unless the GM allows re-rolls (Settings > Gameplay).
+
+**switches** returns the ticks this system adds to Settings > Gameplay: `[{ id, label, hint, on }]`. `set` = what the GM
+changed, `{ id: on }`, or null for back to the usual. Mörk Borg has one, "Track ammo", which is Foundry's own setting
+`morkborg.trackAmmo`; `data/ammo.json` says which weapon takes which ammo by words of their names, and the texts.
 
 **test** rolls an ability test the system's own way and returns `{ ability, total, text }`; null = d20 and the score.
 `passed` (true / false) may say how it went, for macros that press the test's button; without it, passed = `total` is at least `testDR`.

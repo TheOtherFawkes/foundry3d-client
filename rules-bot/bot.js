@@ -4910,7 +4910,9 @@ async function handle(from, msg) {
       case "gameplay-set": {
         // Settings > Gameplay: { set: { newCharacter, rerolls } or null (the usual) } or { player, on } (one more roll).
         requireDm(from);
-        await newChars.gm(from, msg.type === "gameplay-set" ? msg : {});
+        // Also { switches: { id: on } }: those of the game system's rules.
+        await newChars.gm(from, msg.type === "gameplay-set" ? { ...msg, switches: isRecord(msg.switches) ? msg.switches : undefined } : {});
+        if (msg.switches || msg.set === null) for (const key of sessions.keys()) await sendSheets(key);
         break;
       }
       case "npc-new": {

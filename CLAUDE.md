@@ -1322,3 +1322,11 @@ Build order (set 2026-12-12; one step per build):
 - Metres in items and messages, squares in `positions` (`lt`).
 - Objects of the scene: `clutter_editor.gd keep_lights`, for the Clutter window and Selection.
 - Checks: `node tools/check_hauling.js`, `tools/check_laid.js`.
+
+### Ammo tracking (owner report, built 2026-12-26, awaiting the owner's test)
+
+- **Owner's words:** "Players should be prevented from firing guns and arrows unless they have enough arrows to do so. This should be a toggleable setting by the GM to enable or disable ammo tracking."
+- All of it is in the rules module: `rules.js` `ammoOf`, `mustHaveAmmo`, `useAmmo`, words in `data/ammo.json`. The switch is Foundry's own `morkborg.trackAmmo` (on unless the GM changed it), shown through the module's rule `switches`, which any system can use for ticks in Settings > Gameplay.
+- A refused shot isn't used up. Shots at characters cost ammo too (they never did, as nothing is rolled to hit them).
+- Only weapons with "Uses ammo" count, as in Foundry. Creatures aren't refused.
+- Check: `node tools/check_ammo.js`.

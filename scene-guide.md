@@ -75,6 +75,12 @@ Moving characters as the GM (Play mode, Select): drag a player's character, a cr
 - In a fight a torch takes the second hand, so there is one attack less, as with a shield.
 - A light the GM set on a token in Foundry works without anything in the hand.
 
+### Ammo
+
+- A shot uses up one arrow, bolt or sling stone, and without any left a character can't shoot. Bows take arrows, crossbows bolts, slings stones. If you have several kinds, pick one at the weapon on the tab Items.
+- It counts for weapons with "Uses ammo" ticked (Stats and items). Nobody counts the ammo of creatures.
+- **The GM can switch it off:** Settings > Gameplay > Track ammo. It is the same setting as Foundry's own "Track ammo".
+
 ### Bodies
 
 - The dead stay where they fell, creatures and characters, also when the players come back to the scene later. Only the GM removes one: pick it in Play mode and press Delete.
