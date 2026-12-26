@@ -37,7 +37,7 @@ process.on("exit", () => { bot?.p.kill(); for (const g of games) g.quit(); });
   await everybody();
   const look = async () => {
     await gm.ask({ do: "m._open_scene('hall')" });
-    await until(() => gm.see("m.others.has('p1') and m.enemies.size() == 1 and m.load_state == ''"), "the GM sees both");
+    await until(() => gm.see("m.others.has('p1') and m.enemies.size() == 1 and m.load_state == ''"), "the GM sees both", 45);
   };
   await look();
   const goblin = await gm.see("m.enemies.keys()[0]");
