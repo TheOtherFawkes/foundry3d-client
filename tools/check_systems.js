@@ -330,7 +330,7 @@ globalThis.Combat = class extends Doc {
   await gm.ask({ do: `m.dm.send.call({"type": "enemy-place", "scene": "hall", "enemies": [{"type": "skeleton-warrior", "x": 2, "z": 0, "rot": 0}]})` });
   await until(() => gm.see("m.enemies.size() == 1"), "a Skeleton Warrior is placed");
   const kind = game.actors.find((a) => a.flags.foundry3d?.enemyType === "skeleton-warrior");
-  check(module ? kind.type === "creature" && kind.system.hp.max === 8 && kind.system.attack === "Rusty sword d6" && kind.system.morale === 12 : kind.type === "monster" && kind.system.hp.max > 0, "its actor: " + kind.type + " " + JSON.stringify(kind.system));
+  check(module ? kind.type === "creature" && kind.system.hp.max === 8 && kind.system.attack.name === "Rusty sword d6" && kind.system.morale === 12 : kind.type === "monster" && kind.system.hp.max > 0, "its actor: " + kind.type + " " + JSON.stringify(kind.system));
   const tok = game.scenes.get("sync").tokens.find((t) => t.flags.foundry3d?.enemy);
   await gm.ask({ do: `m.dm._set_selection(["${tok.id}"])` });
   await until(() => gm.see(module ? "m.dm.sheet_label.text.contains('Attack: Rusty sword d6') and m.dm.sheet_label.text.contains('Morale: 12')" : "m.dm.sheet_label.text.contains('Strength: 0')"), "Selection tells about it: " + (await gm.see("m.dm.sheet_label.text")));
