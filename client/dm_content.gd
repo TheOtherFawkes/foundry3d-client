@@ -11,6 +11,7 @@ const Avatar := preload("res://avatar.gd")
 const Props := preload("res://props.gd")
 const LookKind := preload("res://look_kind.gd")
 const LightBox := preload("res://item_light_box.gd")
+const LookBox := preload("res://item_look_box.gd")
 const ObjectFigure := preload("res://object_figure.gd")
 const SOURCES := [["Everything", "all"], ["Built-in", "kinds"], ["World", "world"], ["Compendiums", "packs"]]
 
@@ -48,9 +49,8 @@ var _player: OptionButton
 var _player_ids: Array = []
 var _count: SpinBox
 var light_box                  # the light of the picked item (item_light_box.gd)
-var _look: Button              # what a laid item looks like
+var look_box                   # what a laid item looks like (item_look_box.gd)
 var place_surface: Callable    # opens that window (dm_mode.gd): kind ->
-var _look_kind := "chest"      # ... an object's kind
 var browse: Callable           # set by dm_mode: the picture browser
 var _kind: LookKind
 var _model: OptionButton
@@ -213,16 +213,11 @@ static func with_model(entry: Dictionary, model: String) -> Dictionary:
 func build_item_tool(box: VBoxContainer) -> void:
 	_item_now = _label(box, "")
 	_item_now.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_look = _button(_row(box, "Looks like"), Props.label(_look_kind), func():
-		browse.call("object", "Laid items look like", _look_kind, func(kind: String):
-			_look_kind = kind
-			_look.text = ObjectFigure.label(kind)))
-	_look.tooltip_text = "What stands on the map for the laid item: opens all objects as pictures. Players take it from there."
-	_look.set_meta("id", "looks_like")  # (its text changes)
-	_look.clip_text = true
-	_look.custom_minimum_size = Vector2(134, 0)
-	_look.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_button(box, "Place surface...", func(): place_surface.call(_look_kind)).tooltip_text = "Sets how things that look like this lie on floors, walls and ceilings: click the side that goes on the surface, or turn it by hand. It counts for every one placed from then on."
+	look_box = LookBox.new()
+	look_box.send = func(m: Dictionary): send.call(m)
+	look_box.browse = func(what, title, now, done): browse.call(what, title, now, done)
+	box.add_child(look_box)
+	_button(box, "Place surface...", func(): place_surface.call(look_box.look)).tooltip_text = "Sets how things that look like this lie on floors, walls and ceilings: click the side that goes on the surface, or turn it by hand. It counts for every one placed from then on."
 	light_box = LightBox.new()
 	light_box.send = func(m: Dictionary): send.call(m)
 	box.add_child(light_box)
@@ -384,6 +379,7 @@ func _show_picks() -> void:
 	if _item_now != null:
 		var it: Dictionary = _picks["items"]
 		_item_now.text = "Pick an item in the Library." if it.is_empty() else "Item: " + str(it["name"])
+		look_box.show_item({} if it.is_empty() else {"ref": {"src": it["src"], "id": it["id"]}})
 		light_box.show_item({} if it.is_empty() else {"ref": {"src": it["src"], "id": it["id"]}})
 
 
@@ -466,11 +462,11 @@ func item_message(at: Dictionary) -> Dictionary:
 		return {}
 	_say("Laid '%s' in the scene." % e["name"])
 	return {"type": "loot-place", "ref": {"src": e["src"], "id": e["id"]}, "name": e["name"], "count": int(_count.value),
-			"look": _look_kind}.merged(at)
+			"look": look_box.look, "act": look_box.act, "own": look_box.own}.merged(at)
 
 
 func look_kind() -> String:
-	return _look_kind
+	return look_box.look
 
 
 func _say(text: String) -> void:

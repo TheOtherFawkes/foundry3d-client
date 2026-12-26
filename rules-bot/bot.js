@@ -2205,8 +2205,8 @@ function cleanText(t, max, multiline) {
 
 // shown: these lie in the players' scene (else in one that only a GM views).
 function lootMessage(to, scene, list) {
-  return { to, type: "loot", scene, shown: isLive(scene),
-    items: list.map((l) => ({ id: l.id, name: l.name, count: l.count, x: l.x, z: l.z, y: l.y, look: l.look, ...lies(l),
+  return { to, type: "loot", scene, shown: isLive(scene), reach: placed.reach(),
+    items: list.map((l) => ({ id: l.id, name: l.name, count: l.count, x: l.x, z: l.z, y: l.y, look: placed.shown(l).look, ...(placed.shown(l).act ? { act: placed.shown(l).act } : {}), ...(l.own ? { own: 1 } : {}), ...(l.money ? { money: 1 } : {}), ...lies(l),
       ...(l.doc && l.by && !nobodys(l.by) ? { by: l.by, who: l.who } : {}), ...(l.lt ? { lt: l.lt } : {}), ...(l.lit === undefined ? {} : { lit: l.lit }) })) };
 }
 
@@ -2220,7 +2220,7 @@ const inLootLine = (work) => {
   return run;
 };
 const placed = Placing.placing({
-  foundry, send, metres: Systems.METRES, lies, list: lootOf, changed: lootChanged, free: nobodys,
+  foundry, send, reach: () => newChars.reach(), metres: Systems.METRES, lies, list: lootOf, changed: lootChanged, free: nobodys,
   nextId: () => String(nextLootId++),
   gm: (from) => dms.has(from),
   body(from) {
@@ -2289,7 +2289,7 @@ async function lootChanged(name) {
   } else {
     for (const [gm, d] of dms) if (d.view === name) send(lootMessage(gm, name, list));
   }
-  await inLootLine(() => foundry(F.saveLoot, { fileName: name, loot: list.map(({ lt, ...l }) => l) })).catch((e) => {
+  await inLootLine(() => foundry(F.saveLoot, { fileName: name, loot: list.map(({ lt, as, ...l }) => l) })).catch((e) => {
     console.warn("Could not save the scene's items: " + e.message);
     tellGms(`The items lying in '${name}' could not be saved in Foundry (${pageError(e)}): they are gone when the rules bot starts anew.`);
   });
@@ -2302,7 +2302,7 @@ async function readLoot(fileName) {
     const ref = cleanRef(l && l.ref), money = l && typeof l.money === "string" ? l.money : ""; // money: where it goes on a character
     if (!(ref || money || isRecord(l?.doc)) || !Number.isFinite(l.x) || !Number.isFinite(l.z)) continue;
     list.push({ id: String(nextLootId++), ...(money ? { money } : ref ? { ref } : {}), name: cleanText(l.name, 200) || "Item", count: Math.max(1, Math.round(Number(l.count) || 1)),
-      x: l.x, z: l.z, y: Number.isFinite(l.y) ? l.y : 0, look: laidLook(l.look), ...lies(l), ...(typeof l.join === "string" ? { join: l.join } : {}),
+      x: l.x, z: l.z, y: Number.isFinite(l.y) ? l.y : 0, look: laidLook(l.look), ...(l.own === 1 ? { own: 1 } : {}), ...(Placing.cleanAct(l.act) ? { act: Placing.cleanAct(l.act) } : {}), ...lies(l), ...(typeof l.join === "string" ? { join: l.join } : {}),
       ...(isRecord(l.doc) && typeof l.k === "string" ? { k: l.k, doc: l.doc, by: String(l.by || ""), who: cleanText(l.who, 200) } : {}), ...(l.lit === 0 || l.lit === 1 ? { lit: l.lit } : {}) });
   }
   await placed.shine(list).catch((e) => console.warn("Could not read what light the items give: " + e.message));
@@ -3820,6 +3820,7 @@ function replacedBy(from) {
   return p && !p.enemy && sessions.get(p.ownerId)?.extra ? p.ownerId : from;
 }
 const newChars = NewCharacters({
+  usualReach: Placing.REACH,
   foundry,
   send,
   gms: () => [...dms.keys()],
@@ -5163,6 +5164,7 @@ async function handle(from, msg) {
         requireDm(from);
         // Also { switches: { id: on or a number } }: those of the game system's rules.
         await newChars.gm(from, msg.type === "gameplay-set" ? { ...msg, switches: isRecord(msg.switches) ? msg.switches : undefined } : {});
+        if (msg.type === "gameplay-set" && (msg.set === null || msg.set?.reach !== undefined)) await looksChanged(); // (how far they reach comes along)
         if (msg.switches || msg.set === null) for (const key of sessions.keys()) await sendSheets(key);
         break;
       }
@@ -5329,6 +5331,41 @@ async function handle(from, msg) {
         if (l) await lightsChanged();
         break;
       }
+      case "item-look-get":
+      case "item-look-set": {
+        // The GM: what an item looks like in the world, and how it moves there. all: every item of that name.
+        requireDm(from);
+        const scene = msg.item?.laid ? sceneOf(msg.item) : "";
+        const l = scene ? (await lootOf(scene)).find((i) => i.id === String(msg.item.laid)) : null;
+        const ref = cleanRef(l ? l.ref : msg.item?.ref);
+        if (!ref && !l?.doc) break; // (such as silver, which is no item)
+        const change = msg.type === "item-look-set";
+        const r = await placed.look({ l, ref, ...(change ? { set: msg.usual === true ? null : { look: laidLook(msg.look), act: Placing.cleanAct(msg.act) } } : {}) });
+        if (l && change) { // (this one is like all of its name now)
+          delete l.own;
+          delete l.act;
+          l.look = r.usual.look;
+        }
+        for (const to of change ? dms.keys() : [from]) send({ to, type: "item-look", item: msg.item, ...r, ...(change ? { ...r.usual, saved: 1 } : {}) });
+        if (change) await looksChanged();
+        if (l && change) await lootChanged(scene);
+        break;
+      }
+      case "loot-look": {
+        // Only these laid ones. own 0: like all of their name again.
+        requireDm(from);
+        const scene = sceneOf(msg), items = scene ? await lootOf(scene) : [];
+        for (const to of Array.isArray(msg.items) ? msg.items : []) {
+          const l = items.find((i) => i.id === String(to?.id));
+          if (!l) continue;
+          l.look = laidLook(to.look);
+          l.act = Placing.cleanAct(to.act);
+          if (to.own) l.own = 1;
+          else delete l.own;
+        }
+        await lootChanged(scene);
+        break;
+      }
       case "resting-set": {
         // The GM's Place surface window. set: null = as usual again.
         requireDm(from);
@@ -5358,7 +5395,7 @@ async function handle(from, msg) {
           count: Math.max(1, Math.round(Number(msg.count) || 1)),
           x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100,
           y: Math.round((Number(msg.y) || 0) * 100) / 100, // (below 0 in dug-out ground)
-          look: laidLook(msg.look), ...lies(msg),
+          look: laidLook(msg.look), ...(msg.own === true ? { own: 1 } : {}), ...(Placing.cleanAct(msg.act) ? { act: Placing.cleanAct(msg.act) } : {}), ...lies(msg),
         });
         await placed.shine(items.slice(-1)).catch(() => {});
         send({ to: from, type: "loot-laid", scene: sceneName, id }); // (so that the GM's game can undo it)
@@ -7330,7 +7367,12 @@ async function heldLights(keys) {
 async function lightsChanged() {
   await heldLights([...sessions.keys()]);
   for (const key of sessions.keys()) await sendSheets(key);
-  for (const [name, p] of lootLists) { // and what lies in the scenes
+  await looksChanged();
+}
+
+// What lies in the scenes gives another light, or looks different.
+async function looksChanged() {
+  for (const [name, p] of lootLists) {
     const list = await p.catch(() => []);
     if (!list.length) continue;
     await placed.shine(list);

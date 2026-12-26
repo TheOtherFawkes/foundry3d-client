@@ -8,7 +8,7 @@
 // The upper half runs in Foundry's page, after trade.js: an item is always either on the character or in the scene,
 // never both and never neither, whatever stops halfway.
 
-const REACH = 5; // squares, from the character's body
+const REACH = 5; // squares, from the character's body, unless the GM set another (Settings > Gameplay)
 const LAG = 0.7; // squares a character may be further on than the bot knows
 
 // ---------- In Foundry's page ----------
@@ -23,6 +23,22 @@ function install() {
   };
   const light = (o) => foundry3dCore.lightOf(o);
 
+  // What the GM set for every item of a name: { look, act } (flag foundry3d.itemLooks of the bot's user, JSON: name in
+  // lower case -> that), or null.
+  const looksByName = () => { try { return JSON.parse(game.user?.flags?.foundry3d?.itemLooks || "{}") || {}; } catch { return {}; } };
+  const lookSet = (item) => looksByName()[foundry3dCore.nameKey(item)] || null;
+  const byRef = async (ref) => (ref.src === "world" ? game.items.get(ref.id) : game.packs.get(ref.src)?.getDocument(ref.id).catch(() => null));
+  // The item meant ({ ref } or { doc }) and what is set for its name. set: that from now on; null: nothing any more.
+  const look = async ({ ref, doc, set }) => {
+    const item = doc || (ref && (await byRef(ref)));
+    if (!item) throw new Error("That item is no longer in Foundry.");
+    if (set !== undefined) {
+      const { [foundry3dCore.nameKey(item)]: _, ...rest } = looksByName();
+      await game.user.setFlag("foundry3d", "itemLooks", JSON.stringify(set ? { ...rest, [foundry3dCore.nameKey(item)]: set } : rest));
+    }
+    return { name: item.name, light: light(item), set: lookSet(item) };
+  };
+
   // What they are about to put down. itemId "" = their torch (the one L takes in the hand). null: they have none.
   const info = ({ ref, itemId }) => {
     const actor = T.actorOf(ref);
@@ -35,7 +51,7 @@ function install() {
     }
     const { e, doc } = goodOf(ref, id);
     if (!doc) return null;
-    return { id, name: doc.name, count: e.stack ? T.count(doc) : 1, light: light(doc) };
+    return { id, name: doc.name, count: e.stack ? T.count(doc) : 1, light: light(doc), set: lookSet(doc) };
   };
 
   // Off the character and into the scene. l = its entry without what only the item says. all: the whole stack.
@@ -80,17 +96,17 @@ function install() {
     return { name: o.name, count: l.count };
   };
 
-  // What light each of these gives: { doc } or { ref } (the GM's) -> { bright, dim, color } in metres or null.
-  const lights = async ({ list }) => {
+  // What each of these is like: { doc } or { ref } (the GM's) -> { light: { bright, dim, color } in metres or null, set }.
+  const about = async ({ list }) => {
     const out = [];
     for (const { doc, ref } of list) {
-      const item = doc || (ref && (ref.src === "world" ? game.items.get(ref.id) : await game.packs.get(ref.src)?.getDocument(ref.id).catch(() => null)));
-      out.push(item ? light(item) : null);
+      const item = doc || (ref && (await byRef(ref)));
+      out.push(item ? { light: light(item), set: lookSet(item) } : { light: null, set: null });
     }
     return out;
   };
 
-  globalThis.f3dPlacing = { info, place, take, lights };
+  globalThis.f3dPlacing = { info, place, take, look, about };
 }
 
 const run = ({ what, arg }) => globalThis.f3dPlacing[what](arg);
@@ -115,6 +131,10 @@ function usualLook(name, light) {
   return LOOKS.find(([re]) => re.test(n))?.[1] || (light ? M + "Torch_Metal.gltf" : "chest");
 }
 
+// How an item can move while it lies there: client/item_moves.gd says what the words mean, "clip:..." is an animation
+// of its model.
+const cleanAct = (a) => (typeof a === "string" && /^([a-z]{1,30}|clip:[^\u0000-\u001f]{1,100})$/.test(a) ? a : "");
+
 const flat = (n) => Math.round(Number(n) * 100) / 100;
 // How far a place is from a body that stands at p (its height counts from the feet up to the shoulders).
 function far(p, at) {
@@ -130,12 +150,13 @@ function placing(on) {
   const list = (scene) => on.list(scene);
   const page = (what, arg) => on.foundry(run, { what, arg });
   const squares = (l) => (l ? [flat(l.bright / on.metres), flat(l.dim / on.metres), l.color] : null);
-  const reach = () => REACH;
+  const reach = () => on.reach() ?? REACH;
   const put = (l, light) => {
     const lt = squares(light);
     if (lt) l.lt = lt;
     else delete l.lt;
   };
+  const seen = (i) => ({ look: i.set?.look || usualLook(i.name, i.light), act: i.set?.act || "" });
   const spot = (msg) => {
     const at = { x: flat(msg.x), z: flat(msg.z), y: flat(msg.y || 0) };
     if (!Object.values(at).every(Number.isFinite)) throw new Error("Pick a spot.");
@@ -162,7 +183,7 @@ function placing(on) {
       const b = on.body(from);
       const i = await page("info", { ref: b.ref, itemId: String(msg.itemId || "") });
       if (!i) throw new Error(msg.itemId ? "You no longer have that." : "You have no torch.");
-      on.send({ to: from, type: "place-ready", itemId: i.id, name: i.name, count: i.count, look: usualLook(i.name, i.light), lt: squares(i.light), reach: reach() });
+      on.send({ to: from, type: "place-ready", itemId: i.id, name: i.name, count: i.count, ...seen(i), lt: squares(i.light), reach: reach() });
     },
     async place(from, msg) {
       const b = on.body(from), scene = b.s.scene;
@@ -177,6 +198,7 @@ function placing(on) {
         if (i.light) l.lit = msg.lit === false ? 0 : 1;
         const { entry, light } = await page("place", { ref: b.ref, itemId: i.id, all: msg.all === true, fileName: scene, l });
         put(entry, light);
+        entry.as = i.set;
         (await list(scene)).push(entry);
         const turn = on.turn(from);
         if (turn) (turn.placed ||= []).push({ k: l.k, scene });
@@ -242,7 +264,7 @@ function placing(on) {
         if (!allowed(from, l)) throw new Error(`That is ${l.who || "somebody else"}'s.`);
         near(from, b, l);
         const turn = on.turn(from);
-        const { lt, ...entry } = l;
+        const { lt, as, ...entry } = l;
         if ((await page("take", { ref: b.ref, fileName: scene, l: entry })).gone) throw new Error("Character not found in Foundry.");
         items.splice(items.indexOf(l), 1);
         if (turn) turn.lootTaken.push({ l, scene });
@@ -274,18 +296,26 @@ function placing(on) {
     async giveBack(scene) {
       await on.one(async () => {
         const items = await list(scene);
-        for (const { lt, ...l } of items.filter((o) => o.doc && o.by)) {
+        for (const { lt, as, ...l } of items.filter((o) => o.doc && o.by)) {
           const r = await page("take", { ref: { actorId: l.by }, fileName: scene, l }).catch((e) => console.warn(`Could not give ${l.name} back: ${e.message}`));
           if (r && !r.gone) items.splice(items.findIndex((o) => o.k === l.k), 1);
         }
       });
     },
-    // What light the items of a scene give, asked anew.
+    // What the items of a scene give light like and look like, asked anew. as = what is set for everything of its name.
     async shine(items) {
-      const all = await page("lights", { list: items.map(({ doc, ref }) => ({ doc, ref })) });
-      items.forEach((l, i) => put(l, all[i]));
+      const all = await page("about", { list: items.map(({ doc, ref }) => ({ doc, ref })) });
+      items.forEach((l, i) => { put(l, all[i].light); l.as = all[i].set; });
     },
+    // The GM's "Looks like" and "Animation". l: the laid one that is meant, else ref. set: for every item of its name
+    // (null: as usual again).
+    async look({ l, ref, set }) {
+      const i = await page("look", { ref: l ? l.ref : ref, doc: l?.doc, set });
+      return { ...seen(i), ...(l ? this.shown(l) : {}), name: i.name, usual: seen(i), set: !!i.set };
+    },
+    // How a laid one is shown: as the GM made this very one, else as all of its name, else as it was put down.
+    shown: (l) => ({ look: (!l.own && l.as?.look) || l.look, act: (l.own ? l.act : l.as?.act ?? l.act) || "" }),
   };
 }
 
-module.exports = { install, run, placing, usualLook, far, REACH };
+module.exports = { install, run, placing, usualLook, cleanAct, far, REACH };

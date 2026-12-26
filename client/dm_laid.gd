@@ -12,6 +12,7 @@ var picked: Array = []       # ids
 var row: VBoxContainer       # its part of the Selection window
 var lit_tick: CheckBox       # ... does it burn here
 var owner_label: Label       # ... the character who put it there
+var look_box                 # ... what the picked item looks like and how it moves (item_look_box.gd)
 var light_box                # ... the light of the picked item, in anybody's hand (item_light_box.gd)
 
 var _from = null             # where the mouse went down on one, or null
@@ -20,6 +21,7 @@ var _drawn := 0
 var _typed_ms := -1000
 const LIVE_MS := 200
 var _live_ms := 0
+var _look_ms := -10000
 var _was := {}               # id -> [place, how it lay] before the gizmo began to move it
 var _by_hand := false        # a field of Selection is changed
 
@@ -43,6 +45,11 @@ func build(box: VBoxContainer) -> void:
 	light_box = preload("res://item_light_box.gd").new()
 	light_box.send = func(m: Dictionary): dm.send.call(m)
 	row.add_child(light_box)
+	look_box = preload("res://item_look_box.gd").new()
+	look_box.send = func(m: Dictionary): dm.send.call(m)
+	look_box.browse = func(what, title, now, done): dm.browse(what, title, now, done)
+	look_box.changed.connect(_set_look)
+	row.add_child(look_box)
 	owner_label = Label.new()
 	row.add_child(owner_label)
 	lit_tick = CheckBox.new()
@@ -277,6 +284,14 @@ func move(list: Array, typed := false) -> void:
 		_typed_ms = now
 
 
+# The look and animation of the picked ones, chosen in Selection.
+func _set_look() -> void:
+	var was := picked.map(func(i): return {"id": i, "look": str(entry(i).get("look", "chest")), "act": str(entry(i).get("act", "")), "own": 1 if entry(i).has("own") else 0})
+	look_box.own = false
+	_look_ms = Time.get_ticks_msec()
+	_step("Change item's look", {"type": "loot-look", "items": was.map(func(e): return {"id": e["id"], "look": look_box.look, "act": look_box.act, "own": 1})}, {"type": "loot-look", "items": was})
+
+
 func delete() -> void:
 	prune()
 	if picked.is_empty():
@@ -362,6 +377,12 @@ func _process(_delta: float) -> void:
 		owner_label.text = "Put there by " + str(l.get("who", ""))
 		lit_tick.visible = picked.any(func(i): return entry(i).has("lt"))
 		lit_tick.set_pressed_no_signal(int(l["lit"]) == 1 if l.has("lit") else dm.view.laid.has(str(l.get("id", ""))) and dm.view.gives_light(dm.view.laid[l["id"]]))
+		look_box.visible = not picked.is_empty()
+		look_box.show_item({"laid": picked[0], "scene": dm.loaded_scene} if picked.size() == 1 and not l.has("money") else {})
+		if str(l.get("look", "")) == look_box.look and str(l.get("act", "")) == look_box.act:
+			_look_ms = -10000
+		if not l.is_empty() and Time.get_ticks_msec() - _look_ms > 2000:  # (the answer to a change is on its way)
+			look_box.set_look(str(l.get("look", "chest")), str(l.get("act", "")))
 		light_box.show_item({"laid": picked[0], "scene": dm.loaded_scene} if picked.size() == 1 else {})
 	var lines := PackedVector3Array()
 	if dm.active:

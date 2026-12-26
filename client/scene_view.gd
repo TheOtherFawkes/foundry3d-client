@@ -237,6 +237,9 @@ func _init() -> void:
 	built = RoomBuild.new(self)
 	footing = Footing.new(self)
 	resting = Resting.new(self)
+	item_moves = preload("res://item_moves.gd").new()
+	item_moves.view = self
+	add_child(item_moves)
 	_room_root = Node3D.new()
 	add_child(_room_root)
 	_ground_root = Node3D.new()
@@ -4408,6 +4411,7 @@ func laid_y(l: Dictionary) -> float:
 
 # r = how it is turned [rx, y, rz], h = how high over the floor (missing: it lies on it), s = its size
 # (1 = as usual), m = the side it lies on (props "m").
+var item_moves = null          # item_moves.gd: laid items with an animation
 var held := {}                 # laid items (id -> true) that are being moved on this screen: they stay as they are
 
 
@@ -4449,6 +4453,7 @@ func lay_loot(id: int, v: Dictionary) -> void:
 	if Resting.is_side(v.get("m")):
 		o["m"] = v["m"]
 	_set_shine(id, v)
+	item_moves.start(id, str(v.get("act", "")))
 	var r = v.get("r")
 	if r is Array and r.size() == 3:
 		turn_prop(id, r[1])

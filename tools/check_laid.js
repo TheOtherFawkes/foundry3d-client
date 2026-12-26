@@ -55,7 +55,7 @@ Actor.prototype.toObject = function () { return clone({ _id: this.id, name: this
   const gret = await Actor.create({ name: "Gret", type: "character", ownership: { default: 0, p1: 3 }, system: { hp: { value: 8, max: 8 }, silver: 60 }, items: [] });
   await game.users.get("p1").update({ character: gret.id });
   const rope = await Item.create({ name: "Rope", type: "misc", system: { quantity: 1 } });
-  const bot = startBot("", { utils, exposeFunction: async (n, f) => { globalThis[n] = f; } });
+  const bot = startBot(" await page.evaluate(Trade.install); await page.evaluate(Placing.install);", { utils, exposeFunction: async (n, f) => { globalThis[n] = f; } });
   Object.assign(globalThis.foundry.utils, utils);
   await wait(1500);
   const mike = await enter("p1", bot);

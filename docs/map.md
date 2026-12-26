@@ -193,6 +193,8 @@ there. "Target" notes below say where a job moves a part.
   through it when there is more than one; check: `tests/in_reach_check.tscn`.
 - `client/placing.gd`: players put their own items down (at the crosshair), and move them with the GM's gizmo; the bot's side is
   `rules-bot/placing.js` (`place-ask`, `place-ready`, `item-place`, `item-move`, `loot-lit`, `loot-at`); check: `tools/check_place.js`.
+- `client/item_look_box.gd`: what an item looks like in the world and how it moves there, in the Item tool and in Selection of a
+  laid item (`item-look-get`, `item-look-set`, `item-look`, `loot-look`); `client/item_moves.gd` plays the animations.
 - `client/item_light_box.gd`: the light an item gives when it is held, in the Item tool and in Selection of a laid item
   (`item-light-get`, `item-light-set`, `item-light`); check: `tools/check_laid.js`. What counts: `rules-bot/core.js lightSettings`.
 - `client/dm_content.gd`: the Library in Play mode (creatures: the game's own

@@ -7,7 +7,7 @@ const fs = require("fs"), os = require("os"), path = require("path");
 const { spawn, spawnSync } = require("child_process");
 const part = process.argv[2];
 if (!part) { // both parts at once
-  const all = ["house", "cave"].map((p) => new Promise((r) => { let out = ""; const c = spawn(process.execPath, [__filename, p], { stdio: ["ignore", "pipe", "inherit"] }); c.stdout.on("data", (b) => (out += b)); c.on("exit", (code) => { console.log(out); r(code); }); }));
+  const all = ["house", "cave", "looks"].map((p) => new Promise((r) => { let out = ""; const c = spawn(process.execPath, [__filename, p], { stdio: ["ignore", "pipe", "inherit"] }); c.stdout.on("data", (b) => (out += b)); c.on("exit", (code) => { console.log(out); r(code); }); }));
   Promise.all(all).then((c) => process.exit(c.some(Boolean) ? 1 : 0));
   return;
 }
@@ -297,6 +297,71 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await until(() => mike.see("m.load_name == 'hall' and m.load_state == ''"), "back in the hall", 60);
   await until(async () => (await loot()).length === left, "everything there is as it was left: " + left, 10);
   check((await loot()).every((l) => !l.by || l.who === "Karg"), "and still his");
+  }
+  if (part === "looks") {
+    // ---------- What the GM sets: model, animation, reach ----------
+    const M = "asset:bundled/clutter/fantasy-props-megakit/", bag = M + "Bag.gltf", scroll = M + "Scroll_1.gltf";
+    const its = async (g) => (await loot(g)).find((l) => l.name === "Rope");
+    const drop = async (name, p) => { // as with its Place button
+      const n = (await loot()).length, it = karg.items.find((i) => i.name === name);
+      await look(mike, p);
+      await mike.ask({ do: `m.placing.ask('${it.id}')` });
+      await until(() => mike.see("not m.placing.item.is_empty()"), name + " in hand", 5);
+      await wait(400);
+      await click(mike);
+      await until(async () => (await loot()).length === n + 1, name + " is put down", 5);
+      return last();
+    };
+    const rope = await drop("Rope", [2, 0, -1.5]);
+    check(/Rope_1/.test(rope.look) && !rope.act, "a rope looks like one: " + rope.look);
+    await gm.ask({ do: `m.dm.laid.pick('${rope.id}')` });
+    const box = "m.dm.laid.look_box";
+    await until(() => gm.see(`${box}.is_visible_in_tree() and ${box}.look == '${rope.look}'`), "Selection shows its look", 5);
+    await gm.ask({ do: `${box}._pick('${bag}', 'float')` });
+    await until(async () => { const l = (await its(ann)); return l.look === bag && l.act === "float"; }, "the GM changes this one, Ann sees it", 5);
+    const y = async () => ann.see(`(func(): return m.view.item_moves._live.values()[0]['pivot'].position.y if not m.view.item_moves._live.is_empty() else -1.0).call()`);
+    const y1 = await y();
+    await until(async () => { const y2 = await y(); return y1 > 0 && y2 > 0 && y2 !== y1; }, "it floats there", 5);
+    check((await count(karg, "Rope")) === 0, "still off him");
+    await gm.ask({ do: "m.dm.undo_step(false)" });
+    await until(async () => { const l = (await its(ann)); return l.look === rope.look && !l.act; }, "undo", 5);
+    await gm.ask({ do: "m.dm.undo_step(true)" });
+    await until(async () => (await its(ann)).look === bag, "redo", 5);
+    await until(() => gm.see(`${box}.look == '${bag}'`), "Selection shows it again", 5);
+    await gm.ask({ do: `${box}._default.pressed.emit()` });
+    await until(() => gm.see(`${box}._usual.visible`), "Set as default", 5);
+    await until(async () => (await its(ann)).look === bag && !(await its(gm)).own, "it is like all ropes now", 5);
+    await stand(mike, [1, 0, -1.5]);
+    await look(mike, [2, 0.1, -1.5]);
+    await mike.ask({ key: "E" });
+    await until(() => count(karg, "Rope") === 1, "he takes the rope", 5);
+    const again = await drop("Rope", [2, 0, -2]);
+    check(again.look === bag && again.act === "float", "put down again it looks as the GM set: " + [again.look, again.act]);
+    await gm.ask({ do: `m.dm.laid.pick('${again.id}')` });
+    await until(() => gm.see(`${box}._usual.visible`), "Selection knows of the default", 5);
+    await gm.ask({ do: `${box}._usual.pressed.emit()` });
+    await until(async () => /Rope_1/.test((await its(ann)).look), "Forget default: a rope as usual", 5);
+    // The Item tool
+    const lamp = karg.items.find((i) => i.name === "Torch");
+    game.items.push({ id: "worldtorch000001", name: lamp.name, type: lamp.type, system: lamp.system, flags: {}, documentName: "Item" });
+    await gm.ask({ do: `m.dm.content.look_box.show_item({'ref': {'src': 'world', 'id': 'worldtorch000001'}})` });
+    await until(() => gm.see("'Torch_Metal' in m.dm.content.look_box.look"), "the Item tool shows an item's usual look", 5);
+    // Every move the list offers works on any model
+    for (const act of ["turn", "dance", "sleep", "tremble"]) {
+      await gm.ask({ do: `${box}._pick('${scroll}', '${act}')` });
+      await until(async () => (await its(ann)).act === act && (await ann.see("m.view.item_moves._live.size()")) === 1, act, 5);
+      await wait(400);
+    }
+    await ann.shot("looks");
+    // The reach
+    await stand(mike, [0, 0, -2]);
+    await gm.ask({ do: "m.dm.send.call({'type': 'gameplay-set', 'set': {'reach': 1.0}})" });
+    await until(() => mike.see("m.place_reach == 1.0"), "the GM makes the reach shorter", 5);
+    const torch = karg.items.find((i) => i.name === "Torch"), from = errors.length;
+    await mike.ask({ do: `m._send({'type': 'item-place', 'scene': 'hall', 'itemId': '${torch.id}', 'x': 3.0, 'y': 0.0, 'z': -2.0})` });
+    await until(() => errors.slice(from).some((e) => /reach/.test(e)), "3 squares are too far now", 5);
+    await gm.ask({ do: "m.dm.send.call({'type': 'gameplay-set', 'set': null})" });
+    await until(() => mike.see("m.place_reach == 5.0"), "back to the usual", 5);
   }
   if (part === "house") {
   // Its owner dies: anybody may take it.
