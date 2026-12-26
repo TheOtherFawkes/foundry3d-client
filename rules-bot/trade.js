@@ -457,6 +457,8 @@ function trades(d) {
     ask, answer, cancel, offer, agree, has: (id) => open.has(id),
     // Once a second: whoever left, or plays somebody else now, trades no more.
     check: () => { for (const t of [...open.values()]) if (!t.moving) gone(t); },
+    // Their scene has another name now.
+    renamed: (was, to) => { for (const t of open.values()) for (const s of t.sides) if (s.scene === was) s.scene = to; },
     // These characters changed in Foundry (ids of actors and tokens).
     async changed(ids) {
       for (const t of [...open.values()]) if (!t.asked && !t.moving && t.sides.some((s) => ids.has(s.ref.tokenId || s.ref.actorId))) await tell(t);

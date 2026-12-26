@@ -1681,6 +1681,27 @@ func _end_possession(reason: String) -> void:
 		dm.show_error(reason)
 
 
+# The GM gave a scene another name. All of it goes on as it was; only what we say and hear it by changes.
+func _scene_renamed(was: String, now: String) -> void:
+	if was == "" or now == "" or not joined:
+		return
+	if is_dm:
+		dm.scene_renamed(was, now)
+		if viewed_sent == was:
+			viewed_sent = now
+	if load_name != was:
+		return
+	load_name = now
+	if str(last_scene[0]) == was:
+		last_scene = [now, last_scene[1]]
+	if not _playing():
+		return
+	if load_state != "":
+		_send({"type": "scene-again"})  # we are just loading it
+	else:
+		scene_label.text = "Scene: " + now
+
+
 # The scene on this screen: the one the GM views, or the one we play in.
 func _scene_here() -> String:
 	return load_name if _playing() else str(dm.loaded_scene)
@@ -1959,6 +1980,8 @@ func _on_module_message(msg: Dictionary) -> void:
 				if int(msg.get("led", 0)) > 0 and _is_me(msg):
 					_on_led(msg)
 				_queue_path(str(msg.get("userId", "")), msg.get("points", []), int(msg.get("led", 0)) > 0)
+		"scene-renamed":
+			_scene_renamed(str(msg.get("was", "")), str(msg.get("name", "")))
 		"scene-patch":
 			if joined and _playing():
 				_on_scene_patch(msg)

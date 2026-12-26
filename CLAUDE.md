@@ -1330,3 +1330,11 @@ Build order (set 2026-12-12; one step per build):
 - A refused shot isn't used up. Shots at characters cost ammo too (they never did, as nothing is rolled to hit them).
 - Only weapons with "Uses ammo" count, as in Foundry. Creatures aren't refused.
 - Check: `node tools/check_ammo.js`.
+
+### Rename scenes (owner report, built 2026-12-26, awaiting the owner's test)
+
+- **Owner's words:** "I don't currently have a way to rename scenes." File > Rename..., and Rename... in the Open window.
+- A scene's name is its key everywhere, so everything that keeps one has to follow, in the middle of a game too: in Foundry `rules-bot/rename.js`, in the bot `callIt` (bot.js), in the clients `scene_renamed` / `_scene_renamed`. **Whatever keeps a scene's name from now on needs its line there.**
+- Foundry can't delete files: the old one stays, marked as deleted, and its name is free again. Messages that still say the old name count for the new one (`renamed`, until another scene gets that name).
+- Messages: GM `scene-rename {name, to_name}`; bot `scene-renamed {was, name}` to all.
+- Check: `node tools/check_rename.js`.

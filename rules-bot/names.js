@@ -128,5 +128,8 @@ module.exports = (folk = () => []) => {
     return names.length > 0 && pattern(new Set(names)).test(JSON.stringify(o));
   };
 
-  return { learn, remember, view, mentions, handles: (type) => TYPES.has(type), get: (id) => known.get(id) };
+  // The scene has another name now.
+  const renamed = (was, to) => { for (const k of known.values()) if (k.scene === was) k.scene = to; };
+
+  return { renamed, learn, remember, view, mentions, handles: (type) => TYPES.has(type), get: (id) => known.get(id) };
 };

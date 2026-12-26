@@ -217,6 +217,11 @@ func open_shop(id: String, who: String) -> void:
 	dm._send_here({"type": "shop-get", "id": id})
 
 
+func renamed(was: String, now: String) -> void:
+	if _scene == was:
+		_scene = now
+
+
 func _begin() -> void:
 	if _scene != dm.loaded_scene:
 		_scene = dm.loaded_scene

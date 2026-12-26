@@ -34,9 +34,10 @@ const CLICK_SLOP := 5.0        # pixels a right click may move and still give or
 # The File menu: [id, label, key action ("" = none), tooltip]. Labels show the key from the registry.
 const FILE_ITEMS := [
 	[0, "New", "scene_new", "Start a new, empty scene (asks for its name)."],
-	[1, "Open...", "scene_open", "Open a saved scene, or delete one (asks first)."],
+	[1, "Open...", "scene_open", "Open a saved scene, rename one, or delete one (asks first)."],
 	[6, "Add a saved scene...", "", "Lay a whole saved scene into the open one, turned as you like: rooms, ground, objects, lights, sounds, triggers and creatures. The saved scene stays as it is."],
 	[3, "Save as...", "scene_save_as", "Save the whole scene under a new name (asks before replacing a saved scene). Changes save by themselves."],
+	[8, "Rename...", "", "Give this scene another name. Its players, creatures, items, triggers and music stay with it, also in the middle of a game."],
 	[4, "Show to players", "", "Bring the players to the scene you are viewing. A scene without a name asks for one first."],
 	[5, "Log-in picture...", "", "The picture everybody sees behind the log-in screens."],
 	[7, "Leave game...", "", "Log out and go back to the start screen, where you can join again. The players stay in the game."],
@@ -172,6 +173,9 @@ var open_list: ItemList
 var open_note: Label
 var save_dialog: ConfirmationDialog  # File > Save as...: asks for the name
 var save_edit: LineEdit
+var rename_dialog: ConfirmationDialog  # File > Rename..., and Rename... in the Open dialog
+var rename_edit: LineEdit
+var rename_note: Label
 var replace_dialog: ConfirmationDialog  # Save as onto a saved scene's name asks here first
 var save_then_show := false     # Show to players on a never-saved scene: show it once named
 var save_new := false           # the name asked for is a new, empty scene's
@@ -2844,6 +2848,8 @@ func _build_top_bar() -> void:
 # The File menu in the top bar.
 func _on_file_menu(id: int) -> void:
 	match id:
+		8:
+			_on_rename()
 		0:
 			_on_new()
 		1:
@@ -3438,7 +3444,10 @@ func _on_open() -> void:
 		open_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		open_list.item_activated.connect(func(_i): open_dialog.hide(); _on_open_confirmed())  # double-click opens
 		box.add_child(open_list)
-		_button(box, "Delete...", _on_open_delete).tooltip_text = "Delete the picked scene and its triggers (asks first). The scene shown to players can't be deleted."
+		var row := HBoxContainer.new()
+		box.add_child(row)
+		_button(row, "Rename...", _on_open_rename).tooltip_text = "Give the picked scene another name. All that belongs to it stays with it, also while players are in it."
+		_button(row, "Delete...", _on_open_delete).tooltip_text = "Delete the picked scene and its triggers (asks first). The scene shown to players can't be deleted."
 		open_note = _label(box, "")
 		open_dialog.confirmed.connect(_on_open_confirmed)
 		ui.add_child(open_dialog)
@@ -3449,6 +3458,7 @@ func _on_open() -> void:
 
 
 func _fill_open_list() -> void:
+	var picked := _picked_scene()
 	open_list.clear()
 	var f := open_search.text.strip_edges().to_lower()
 	for n in scene_names:
@@ -3456,6 +3466,8 @@ func _fill_open_list() -> void:
 			continue
 		var i := open_list.add_item(str(n) + ("   (players are here)" if players_on(str(n)) else ""))
 		open_list.set_item_metadata(i, n)
+		if str(n) == picked:
+			open_list.select(i)
 	if scene_names.is_empty():
 		open_note.text = "No saved scenes yet."
 	elif open_list.item_count == 0:
@@ -3478,6 +3490,14 @@ func _on_open_confirmed() -> void:
 	ask_save(func():
 		_status("Loading '" + n + "' ...")
 		open_scene.call(n))
+
+
+func _on_open_rename() -> void:
+	var n := _picked_scene()
+	if n == "":
+		open_note.text = "Pick the scene to rename first."
+		return
+	_ask_rename(n)
 
 
 func _on_open_delete() -> void:
@@ -3534,11 +3554,102 @@ func _on_save_as(then_show := false, new_scene := false) -> void:
 	save_dialog.popup_centered()
 
 
+# A name as the rules bot stores it (bot.js sceneFileName), so "my inn" asks before replacing "my-inn".
+func _file_name(text: String) -> String:
+	return RegEx.create_from_string("[^A-Za-z0-9_-]").sub("-".join(text.strip_edges().split(" ", false)), "", true).left(120)
+
+
+# Asks for another name for the saved scene n; the rules bot renames it, with all that belongs to it.
+func _ask_rename(n: String) -> void:
+	if rename_dialog == null:
+		rename_dialog = ConfirmationDialog.new()
+		rename_dialog.title = "Rename scene"
+		rename_dialog.ok_button_text = "Rename"
+		rename_dialog.dialog_hide_on_ok = false  # it stays open while the name can't be used
+		var box := VBoxContainer.new()
+		rename_dialog.add_child(box)
+		_label(box, "New name")
+		rename_edit = LineEdit.new()
+		rename_edit.placeholder_text = "e.g. tavern"
+		rename_edit.tooltip_text = "Letters a to z, numbers, - and _. Spaces become -."
+		rename_edit.custom_minimum_size = Vector2(320, 0)
+		rename_edit.text_changed.connect(func(_t): rename_note.text = "")
+		box.add_child(rename_edit)
+		rename_note = _label(box, "")
+		rename_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		rename_dialog.register_text_enter(rename_edit)
+		rename_dialog.confirmed.connect(_on_rename_confirmed)
+	var over: Node = open_dialog if open_dialog != null and open_dialog.visible else ui
+	if rename_dialog.get_parent() != over:
+		if rename_dialog.get_parent() != null:
+			rename_dialog.get_parent().remove_child(rename_dialog)
+		over.add_child(rename_dialog)
+	rename_dialog.set_meta("scene", n)
+	rename_edit.text = n
+	rename_note.text = ""
+	rename_dialog.popup_centered()
+	rename_edit.grab_focus()
+	rename_edit.select_all()
+
+
+func _on_rename_confirmed() -> void:
+	var was := str(rename_dialog.get_meta("scene"))
+	var n := _file_name(rename_edit.text)
+	if n == "":
+		rename_note.text = "Type a name made of the letters a to z, numbers, - and _."
+		return
+	for other in scene_names:
+		if str(other) != was and str(other).to_lower() == n.to_lower():
+			rename_note.text = "There is a scene '%s' already." % other
+			return
+	rename_dialog.hide()
+	if n == was:
+		return
+	_status("Renaming '%s' to '%s' ..." % [was, n])
+	send.call({"type": "scene-rename", "name": was, "to_name": n})
+
+
+# File > Rename...: the scene that is open.
+func _on_rename() -> void:
+	get_viewport().gui_release_focus()
+	if loaded_scene == "":
+		_on_save_as()  # it has no name yet
+		return
+	ask_save(func(): _ask_rename(loaded_scene))
+
+
+# A saved scene has another name now, for everybody. Nothing else about it has changed.
+func scene_renamed(was: String, now: String) -> void:
+	if loaded_scene == was:
+		loaded_scene = now
+	if shown_scene == was:
+		shown_scene = now
+	if save_source == was:
+		save_source = now
+	if str(reload_keep.get("name", "")) == was:
+		reload_keep["name"] = now
+	for e in where_list:
+		if str(e.get("scene", "")) == was:
+			e["scene"] = now
+	scene_names = scene_names.map(func(n): return now if str(n) == was else n)
+	if open_dialog != null and open_dialog.visible:
+		_fill_open_list()
+	scene_uploader.renamed(was, now)
+	if fill != null:
+		fill.renamed(was, now)
+	travel_ui.renamed(was, now)
+	behave.renamed(was, now)
+	for j in joins:
+		if str(j.get("from", "")) == was:
+			j["from"] = now
+	mixer.sync_scene()
+	_update_title()
+	_status("Scene '%s' is now called '%s'." % [was, now])
+
+
 func _on_save_as_confirmed() -> void:
-	# The name as the rules bot stores it (bot.js sceneFileName), so "my inn" asks before replacing "my-inn".
-	var n := "-".join(save_edit.text.strip_edges().split(" ", false))
-	var typed := n
-	n = RegEx.create_from_string("[^A-Za-z0-9_-]").sub(n, "", true).left(120)
+	var typed := "-".join(save_edit.text.strip_edges().split(" ", false))
+	var n := _file_name(save_edit.text)
 	name_note = "" if n == typed else "  Its name is '%s': scene names have only the letters a to z, numbers, - and _." % n
 	if n == "":
 		_status("Type a name for the scene (File > Save as...)." if typed == "" else "Scene names have only the letters a to z, numbers, - and _. Type another one.")

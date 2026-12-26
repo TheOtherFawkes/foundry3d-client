@@ -142,6 +142,7 @@ there. "Target" notes below say where a job moves a part.
 - `client/dark_volume.gd` (GM and players, made by `scene_fx.gd`): a darkness source:
   its shape, how it looks, the light it stops, and what it hides for the rules.
 - Reload scene: `dm_mode.gd _reload_scene`, `main.gd _reload_scene`, message `scene-reload`. `node tools/check_reload.js`; together with character requests, kept rolls, gravestones and cave heights: `tools/check_reload_more.js`.
+- Rename scenes: `dm_mode.gd _ask_rename`, `scene_renamed`, `main.gd _scene_renamed`; `rules-bot/rename.js` (what Foundry keeps) and `bot.js renameScene`, `callIt`; message `scene-rename`. `node tools/check_rename.js`.
 - `client/sound_mixer.gd`: the Music window: global volumes and the scene's, Stop all, what plays now, Foundry's
   playlists and their tracks, what plays when players come to the scene, fades, music for fights.
 - `client/sound_picker.gd`: its "Add sounds..." window: every sound file in Foundry's data folder.

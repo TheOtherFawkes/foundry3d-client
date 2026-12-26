@@ -222,6 +222,7 @@ In the Generator pick the preset "Carved cave", or Kind: Cave with Caves: Carved
 
 ## Log-in picture
 
+- **File > Rename...** gives the open scene another name; **File > Open...** has Rename... for any other. Everything in the scene stays with it, and you can do it while players are in it.
 - **File > Log-in picture...** sets what everybody sees behind the log-in screens, for the whole Foundry world. Pick one of the pictures in Foundry, or send your own with **From my computer...**; 1920 x 1080 or larger looks best. "The usual one" takes it back.
 - Without one, the picture set for the world in Foundry shows (Setup, Edit World, Background), else the game system's, else the game's own.
 - Players need nothing for it: it comes from Foundry once they have entered the address.

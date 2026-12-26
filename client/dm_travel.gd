@@ -210,6 +210,11 @@ func _show_status() -> void:
 
 # ---------------- Both ----------------
 
+func renamed(was: String, now: String) -> void:
+	if _spoken == was:
+		_spoken = now
+
+
 # Shows the settings and the walk of the scene that is open, in the mode in use.
 func sync() -> void:
 	if _on == null:
