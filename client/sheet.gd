@@ -107,7 +107,7 @@ func _ready() -> void:
 		panel.visible = false
 		open_characters.call())
 	var torch := _action_button(more, "Torch", {"kind": "torch"}, "Torch")
-	torch.tooltip_text = "Light or douse your torch. Everyone sees its light. Drag it onto a hotkey slot to put it on a key."
+	torch.tooltip_text = "Take your torch in your hand or put it away. Held, it is lit, and everyone sees its light.\nWhich one it is and which hand: on the tab Items. Drag it onto a hotkey slot to put it on a key."
 	var change := _side_button(more, "Edit...", "Everything Foundry keeps of this character: abilities, hit points, items and what they do.\nTo change what a button does, right click it.", func(): open_own_edit())
 	buttons = [imp, torch, change]
 
@@ -366,7 +366,7 @@ func _show_page() -> void:
 			l.sheet = self
 			lists[id] = l
 			pages.add_child(l)
-		lists[id].show_items(_blocks(now, "items"), bool(now.get("search", false)))
+		lists[id].show_items(_blocks(now, "items"), bool(now.get("search", false)), _blocks(now, "top"))
 	var columns := not _blocks(now, "left").is_empty() or not _blocks(now, "right").is_empty()
 	scroll.visible = columns
 	if not columns:

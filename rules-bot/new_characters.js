@@ -5,17 +5,20 @@
 // - whether players may roll again. If not, the first roll stands and is kept until they play it; the GM can
 //   let a player roll once more.
 // Nothing happens to the old character before the new one is finished (bot.js enterNew).
+// The rules module's own switches (rule "switches", such as counting ammo) stand in the same place and go through here.
 // The settings are kept on the bot's Foundry user (flag foundry3d.gameplay), a re-roll the GM allowed on the
 // player's (flag foundry3d.reroll).
 
 // ---------- These run in the bot's Foundry page ----------
 
 // set = what changes: { newCharacter, rerolls }, null = back to the usual. player, on = lets that one roll once more, or not.
-async function gameplay({ set, player, on }) {
+// switches = those of the rules module that change: { id: on }.
+async function gameplay({ set, player, on, switches }) {
   if (set === null) await game.user.setFlag("foundry3d", "gameplay", "{}");
   else if (set) await game.user.setFlag("foundry3d", "gameplay", JSON.stringify({ ...JSON.parse(game.user.getFlag("foundry3d", "gameplay") || "{}"), ...set }));
   if (player) await game.users.get(player)?.setFlag("foundry3d", "reroll", !!on);
   return {
+    switches: (await globalThis.foundry3dRules?.switches?.({ set: set === null ? null : switches })) || [],
     set: JSON.parse(game.user.getFlag("foundry3d", "gameplay") || "{}"),
     players: game.users.filter((u) => u.role < CONST.USER_ROLES.GAMEMASTER).map((u) => ({ id: u.id, name: u.name, on: !!u.getFlag("foundry3d", "reroll") })),
   };
@@ -44,7 +47,7 @@ const MODES = ["ask", "allow", "keep", "forbid"];
 // system's own default), playing(user) ({ actorId, name } of the character a new one would take the place of,
 // or null), who(user) (their name), here(user), busy() (user ids that may be told at any time).
 module.exports = (d) => {
-  let set = {}, players = [];
+  let set = {}, players = [], switches = [];
   const asks = new Map(); // the id of the question -> { from, old, prompt }
   const permits = new Map(); // user id -> { actorId: for whom, keep }
   let last = -1e9; // (below 0 like the questions to trade, and far from theirs)
@@ -57,6 +60,7 @@ module.exports = (d) => {
     const r = await d.foundry(gameplay, arg);
     set = r.set;
     players = r.players;
+    switches = r.switches;
   }
   // state: "free" (nobody alive is replaced), "yes" (the GM allowed it), "tell" (always allowed), "ask", "waiting" or "no".
   async function rules(user) {
@@ -73,7 +77,7 @@ module.exports = (d) => {
     const { old, ...r } = await rules(user);
     d.send({ to: user, type: "char-rules", rules: r, text });
   }
-  const tellGm = (to) => d.send({ to, type: "gameplay", newCharacter: mode(), rerolls: rerolls(), players });
+  const tellGm = (to) => d.send({ to, type: "gameplay", newCharacter: mode(), rerolls: rerolls(), players, switches });
   const close = (id) => {
     asks.delete(id);
     for (const gm of d.gms()) d.send({ to: gm, type: "prompt-done", id, step: 1 });
@@ -128,12 +132,13 @@ module.exports = (d) => {
       }
     },
     // A GM changes the settings (set, null = the usual), lets a player roll again, or just looks.
-    async gm(gm, { set: to, player, on }) {
+    async gm(gm, { set: to, player, on, switches: own }) {
       const clean = to && { ...(MODES.includes(to.newCharacter) ? { newCharacter: to.newCharacter } : {}), ...(typeof to.rerolls === "boolean" ? { rerolls: to.rerolls } : {}) };
-      const before = JSON.stringify([mode(), rerolls(), players]);
-      await change({ set: to === null ? null : clean, player: String(player || ""), on });
+      const now = () => JSON.stringify([mode(), rerolls(), players, switches]);
+      const before = now();
+      await change({ set: to === null ? null : clean, player: String(player || ""), on, switches: own });
       if (clean?.newCharacter === "forbid") permits.clear();
-      if (JSON.stringify([mode(), rerolls(), players]) === before) return tellGm(gm);
+      if (now() === before) return tellGm(gm);
       d.gms().forEach(tellGm);
       for (const u of d.busy()) await tell(u, u === player && on ? "The GM lets you roll once more." : "");
     },

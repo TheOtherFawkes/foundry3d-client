@@ -1,0 +1,11 @@
+{
+  "kinds": [
+    { "weapons": ["crossbow", "crossbows"], "ammo": ["bolt", "bolts"], "name": "bolts" },
+    { "weapons": ["bow", "bows", "shortbow", "longbow"], "ammo": ["arrow", "arrows"], "name": "arrows" },
+    { "weapons": ["sling", "slings"], "ammo": ["stone", "stones"], "name": "sling stones" },
+    { "weapons": ["gun", "pistol", "musket", "rifle", "arquebus", "blunderbuss", "handgonne"], "ammo": ["bullet", "bullets", "shot", "ball", "balls"], "name": "bullets" }
+  ],
+  "none": "{weapon}: you have no {ammo} left.",
+  "pick": "{weapon}: pick its ammo on the character sheet, tab Items.",
+  "setting": { "label": "Track ammo", "hint": "On: every shot uses up one piece of ammo, and without any left a character can't shoot. It counts for weapons with \"Uses ammo\" ticked (Stats and items); bows, crossbows and slings have it.\nOff: nobody counts, and anybody can shoot." }
+}

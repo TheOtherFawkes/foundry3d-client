@@ -9,7 +9,8 @@ const CLICK_SLOP := 5.0
 
 var dm                       # dm_mode.gd (set before add_child)
 var picked: Array = []       # ids
-var row: HFlowContainer      # its part of the Selection window
+var row: VBoxContainer       # its part of the Selection window
+var light_box                # ... the light of the picked item, in anybody's hand (item_light_box.gd)
 
 var _from = null             # where the mouse went down on one, or null
 var _marks: MeshInstance3D
@@ -30,10 +31,15 @@ func _ready() -> void:
 
 
 func build(box: VBoxContainer) -> void:
-	row = HFlowContainer.new()
+	row = VBoxContainer.new()
 	row.visible = false
 	box.add_child(row)
-	var b: Button = dm._button(row, "Take away", delete)
+	light_box = preload("res://item_light_box.gd").new()
+	light_box.send = func(m: Dictionary): dm.send.call(m)
+	row.add_child(light_box)
+	var line := HFlowContainer.new()
+	row.add_child(line)
+	var b: Button = dm._button(line, "Take away", delete)
 	InputActions.bind_text(b, "tooltip_text", "Removes the picked items from the scene ({delete}). {undo} brings them back.")
 
 
@@ -243,6 +249,7 @@ func _process(_delta: float) -> void:
 		clear()  # something else was picked
 	if row != null:
 		row.visible = not picked.is_empty()
+		light_box.show_item({"laid": picked[0], "scene": dm.loaded_scene} if picked.size() == 1 else {})
 	var lines := PackedVector3Array()
 	if dm.active:
 		for i in picked:

@@ -60,6 +60,9 @@ module.exports = (data) => {
   const signed = (n) => (n < 0 ? ` - ${-n}` : n > 0 ? ` + ${n}` : "");
   const evaluate = (formula, from = {}) => new Roll(formula, from).evaluate();
 
+  // A name as its words, for looking one up: " oil lamp ".
+  const wordsOf = (name) => ` ${String(name || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+
   const DICE = /\d*d\d+(?:\s*[+-]\s*\d+)?/i;
   const plainText = (html) => String(html || "").replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
   // The same for players, without what only the GM may read.
@@ -112,9 +115,8 @@ module.exports = (data) => {
     });
   }
 
-  // What is held (data/hands.json): weapons, shields and torches. How many hands: byName, else the weapon's own number.
-  const isTorch = (item) => !["weapon", "armor", "shield", "class", "feat", "scroll"].includes(item?.type)
-    && String(item?.name || "").toLowerCase().split(/[^\p{L}\p{N}]+/u).some((w) => (data.hands?.torches || []).includes(w));
+  // What is held: weapons, shields and things that give light. How many hands: byName (data/hands.json), else the weapon's own number.
+  const isTorch = (item) => item?.type === "misc" && !!globalThis.foundry3dCore?.lightOf(item);
   const handsFor = (item) => {
     const own = Object.entries(data.hands?.byName || {}).find(([n]) => n.toLowerCase() === String(item.name).toLowerCase());
     return own ? Number(own[1]) || 0 : item.type === "weapon" && Number(item.system?.handed) === 2 ? 2 : 1;
@@ -176,10 +178,8 @@ module.exports = (data) => {
   // Is a target there? sight = { dist (squares), los (no wall or shut door between) }, as the client measured it.
   // To a tenth of a square, as the screens show it (client/reach.gd does the same).
   const tenths = (dist) => Math.round(dist * 10) / 10;
-  const metres = (squares) => {
-    const m = squares * (data.metresPerSquare || 1);
-    return String(Number(m.toFixed(m < 9.995 ? 2 : 1)));
-  };
+  const metresOf = (m) => String(Number(m.toFixed(m < 9.995 ? 2 : 1)));
+  const metres = (squares) => metresOf(squares * (data.metresPerSquare || 1));
   function reach(range, sight) {
     if (!range || !sight) return { ok: true };
     if (range.sight && sight.los === false) return { ok: false, text: range.blocked };
@@ -419,6 +419,8 @@ module.exports = (data) => {
     async dodgeRoll(x) {
       const { s, target } = x;
       const d = dodgeTest(x);
+      if (!s.shot) await useAmmo(x.attacker, s.w.id);
+      s.shot = true;
       const roll = await evaluate(d.formula, target.getRollData());
       const die = roll.terms[0].results[0].result;
       s.dodge = { total: roll.total, die };
@@ -779,11 +781,31 @@ module.exports = (data) => {
     await post(x.target, t("MB.Omens"), uses.soak.die, roll, [`${t("MB.Take")} ${leftNow(x.s)} ${t("MB.Damage")}`]);
   }
 
+  // ---- Ammo (data/ammo.json) ----
+  // Whether it is counted is the Foundry system's own setting.
+  const tracksAmmo = () => game.settings.settings.has("morkborg.trackAmmo") && !!game.settings.get("morkborg", "trackAmmo");
+  const isLeft = (i) => i?.type === "ammo" && Number(i.system?.quantity ?? 1) > 0;
+  const ammoKind = (weapon) => (data.ammo.kinds || []).find((k) => k.weapons.some((w) => wordsOf(weapon.name).includes(` ${w} `)));
+  // What this weapon shoots next: what was picked for it, as long as there is some; for a character else what fits it by
+  // name, or the only ammo they carry when nothing is known about the weapon.
+  function ammoOf(actor, weapon) {
+    const picked = actor.items.get(weapon.system?.ammoId);
+    if (isLeft(picked) || !isCharacter(actor)) return isLeft(picked) ? picked : null;
+    const all = actor.items.contents.filter(isLeft), kind = ammoKind(weapon);
+    return (kind ? all.find((i) => kind.ammo.some((w) => wordsOf(i.name).includes(` ${w} `))) : all.length === 1 ? all[0] : null) || null;
+  }
+  const needsAmmo = (weapon) => weapon?.type === "weapon" && !!weapon.system?.usesAmmo && tracksAmmo();
+  // A character without ammo can't shoot. (Nobody counts what a creature has.)
+  function mustHaveAmmo(actor, weaponId) {
+    const w = weaponId ? actor.items.get(weaponId) : null;
+    if (!isCharacter(actor) || !needsAmmo(w) || ammoOf(actor, w)) return;
+    const kind = ammoKind(w), text = !kind && actor.items.contents.some(isLeft) ? data.ammo.pick : data.ammo.none;
+    throw new Error(text.replace("{weapon}", w.name).replace("{ammo}", kind?.name || "ammo"));
+  }
   // As the system does it: one shot used, the last one leaves the sheet.
   async function useAmmo(actor, weaponId) {
     const w = weaponId ? actor.items.get(weaponId) : null;
-    if (!w?.system?.usesAmmo || !w.system.ammoId || !game.settings.get("morkborg", "trackAmmo")) return;
-    const ammo = actor.items.get(w.system.ammoId);
+    const ammo = needsAmmo(w) ? ammoOf(actor, w) : null;
     if (!ammo) return;
     if (ammo.system.quantity > 1) await ammo.update({ "system.quantity": ammo.system.quantity - 1 });
     else await actor.deleteEmbeddedDocuments("Item", [ammo.id]);
@@ -831,6 +853,7 @@ module.exports = (data) => {
     attack({ attacker, target, itemId, light, sight, area, lights }) {
       mustBeAble(attacker);
       const w = weaponOf(attacker, itemId);
+      mustHaveAmmo(attacker, w.id);
       if (area) {
         mustReachAll(w.name, weaponRange(attacker, w), null, area);
         return { kind: "attack", at: "areaStart", w, lights, easier: {}, soak: 0 };
@@ -889,8 +912,8 @@ module.exports = (data) => {
       const torch = torchOf(actor);
       out.held[weapon ? handOf(weapon) : "right"].push({ text: far ? say(w.ranged ? "range" : "reach", { name, metres: metres(far), squares: far, unit: say(far === 1 ? "square" : "squares") }) : name });
       for (const i of actor.items.contents) if (i !== weapon && isHeld(i) && !isTorch(i)) out.held[handOf(i)].push({ text: i.name });
-      out.held[torch ? handOf(torch) : "left"].push({ text: say("torch"), lit: true });
-      if (torch) out.held[handOf(torch)].push({ text: torch.name, lit: false });
+      if (torch) out.held[handOf(torch)].push({ text: say("lit", { name: torch.name }), lit: true }, { text: torch.name, lit: false });
+      else out.held.left.push({ text: say("torch"), lit: true }); // (a light set on the token in Foundry)
       const attack = (id, label) => out.hotkeys.push({ label, action: { kind: "attack", itemId: id } });
       if (!isCharacter(actor)) {
         for (const i of mine("weapon")) if (i === weapon) attack(i.id, i.name);
@@ -928,7 +951,9 @@ module.exports = (data) => {
       const hand = (i) => (isHeld(i) && handsFor(i) === 1 ? [button(`To ${otherHand(handOf(i))} hand`, { kind: "hand", itemId: i.id }, "Other hand " + i.name)] : []);
       const held = (i) => (isHeld(i) ? (handsFor(i) === 1 ? handOf(i) + " hand" : "both hands") : "");
       // One thing in a list: "note" beside its name, "row" its buttons there, "more" those that only show once it is clicked.
-      const thing = (i, note, groups, row, more = []) => ({ id: i.id, name: i.name, note: note.filter(Boolean).join(", "), on: !!i.system?.equipped, groups, row, more });
+      // What gives light always says how much, held or not.
+      const shines = (i) => { const l = foundry3dCore.lightOf(i); return l ? `light ${metresOf(l.bright)} m, dim ${metresOf(l.dim)} m` : ""; };
+      const thing = (i, note, groups, row, more = []) => ({ id: i.id, name: i.name, note: [...note, shines(i)].filter(Boolean).join(", "), color: foundry3dCore.lightOf(i)?.color || "", on: !!i.system?.equipped, groups, row, more });
 
       // ---- Under the figure ----
       const omens = `${num(sys.omens?.value)} / ${num(sys.omens?.max)}`, hp = `${num(sys.hp?.value)} / ${num(sys.hp?.max)}`;
@@ -953,7 +978,8 @@ module.exports = (data) => {
       const equip = (i, on, off) => button(i.system?.equipped ? off : on, { kind: "equip", itemId: i.id }, `${on} ${i.name}`);
       const W = "Weapons", A = "Armor", U = "Usable";
       for (const i of mine("weapon")) {
-        const ammo = i.system?.usesAmmo && setting("trackAmmo") ? [{ choice: [["", "No ammo"], ...mine("ammo").map((a) => [a.id, `${a.name} x${num(a.system?.quantity ?? 1)}`])], value: String(i.system?.ammoId || ""),
+        const next = needsAmmo(i) ? ammoOf(actor, i) : null;
+        const ammo = needsAmmo(i) ? [{ choice: [...(next ? [] : [["", "No ammo"]]), ...mine("ammo").map((a) => [a.id, `${a.name} x${num(a.system?.quantity ?? 1)}`])], value: next?.id || "",
           action: { kind: "ammo", itemId: i.id }, field: "ammoId", key: "Ammo of " + i.name }] : [];
         items.push(thing(i, [i.system?.damageDie, i.system?.weaponType === "ranged" ? "ranged" : "", held(i)], [W], [...ammo, button("Attack", { kind: "attack", itemId: i.id }, i.name), equip(i, "Equip", "Put away")], hand(i)));
       }
@@ -963,6 +989,13 @@ module.exports = (data) => {
         items.push(thing(i, [tier ? `tier ${num(i.system?.tier?.value)}/${num(i.system?.tier?.max)}` : "", isHeld(i) ? held(i) : i.system?.equipped ? "worn" : ""], [A], [equip(i, "Wear", "Take off")],
           [...hand(i), ...(tier ? [button("Tier -", { kind: "tier", itemId: i.id, delta: -1 }, "Tier - " + i.name), button("Tier +", { kind: "tier", itemId: i.id, delta: 1 }, "Tier + " + i.name)] : [])]));
       }
+      // Their torch: what L takes in the hand and puts away.
+      const torch = foundry3dCore.torchOf(actor);
+      const top = !torch ? [] : !torch.item ? [{ text: "Torch: you carry nothing that gives light.", size: 14, tone: "soft" }] : [{ row: [
+        { text: "Torch", size: 16, tip: "What the Torch key takes in your hand and puts away. Held, it is lit." },
+        { choice: torch.all.map((i) => [i.id, i.name]), value: torch.item.id, action: { kind: "torch-item" }, field: "itemId" },
+        { choice: [["left", "Left hand"], ["right", "Right hand"]], value: torch.hand, action: { kind: "torch-hand" }, field: "hand" },
+        button(torch.on ? "Put away" : "Take in hand", { kind: "torch" }, "Torch")] }];
       const scrolls = mine("scroll").map((i) => thing(i, [i.system?.scrollType ? i.system.scrollType + " scroll" : "scroll"], [U], [button("Read", { kind: "power", itemId: i.id }, i.name)]));
       items.push(...scrolls);
       for (const i of mine("misc", "ammo", "container")) {
@@ -982,7 +1015,7 @@ module.exports = (data) => {
       scores.push({ section: "POWERS" }, { row: [label(`Powers  ${num(sys.powerUses?.value)} / ${num(sys.powerUses?.max)}`), button("Wield", { kind: "power" }, "Wield power")] });
       const can = [...mine("feat").map((i) => thing(i, ["class ability"], [], i.system?.rollLabel ? [button(String(i.system.rollLabel), { kind: "feat", itemId: i.id }, i.name)] : [])), ...scrolls];
 
-      const tabs = [{ id: "character", name: "Character", left, right }, { id: "items", name: "Items", items, search: true }, { id: "abilities", name: "Abilities", left: scores, items: can }];
+      const tabs = [{ id: "character", name: "Character", left, right }, { id: "items", name: "Items", top, items, search: true }, { id: "abilities", name: "Abilities", left: scores, items: can }];
       return { summary, tabs, unarmed: { name: isCharacter(actor) ? "Fists" : "", range: range("") }, // bare hands, or a creature's own attack
         weapons: mine("weapon").map((i) => ({ id: i.id, name: i.name, equipped: !!i.system?.equipped, range: range(i.id) })) };
     },
@@ -999,6 +1032,7 @@ module.exports = (data) => {
         case "hand": {
           if (!item || !isHeld(item)) throw new Error("You don't hold that.");
           await actor.updateEmbeddedDocuments("Item", swaps(actor, item));
+          if (foundry3dCore.torchOf(actor)?.item === item) await actor.update({ "flags.foundry3d.torch.hand": handOf(item) }); // (their torch goes there from now on)
           return { text: `${item.name}: ${handOf(item)} hand.` };
         }
         case "omen": {
@@ -1080,7 +1114,7 @@ module.exports = (data) => {
         if (sheet.class) made.push((await fromPack("class", sheet.class)) || { name: sheet.class, type: "class" });
         for (const w of sheet.weapons) {
           const [name, d] = dieOf(w);
-          const o = (await fromPack("weapon", name)) || { name, type: "weapon", system: { damageDie: d || "1d4", weaponType: /bow|sling|crossbow|gun|musket|slunga/i.test(name) ? "ranged" : "melee" } };
+          const o = (await fromPack("weapon", name)) || { name, type: "weapon", system: { damageDie: d || "1d4", usesAmmo: !!ammoKind({ name }), weaponType: /bow|sling|crossbow|gun|musket|slunga/i.test(name) ? "ranged" : "melee" } };
           if (d) o.system = { ...(o.system || {}), damageDie: d };
           o.system = { ...(o.system || {}), equipped: true };
           made.push(o);
@@ -1162,6 +1196,7 @@ module.exports = (data) => {
         if (["weapon", "armor", "shield"].includes(type)) {
           add("equipped", type === "weapon" ? "Held" : "Worn", { kind: "bool", quick: true, hint: "Only what is held or worn counts in a fight." });
         }
+        if (isTorch(doc)) add("equipped", "Held", { kind: "bool", quick: true, hint: "It gives its light while it is held." });
         if (["weapon", "shield"].includes(type) || isTorch(doc)) out.push({ path: "flags.foundry3d.hand", label: "In hand", choices: [["", "Usual"], ["right", "Right"], ["left", "Left"]] });
         if (type === "weapon") {
           add("damageDie", "Damage die", { hint: "Such as d6 or 2d4+1." });
@@ -1223,8 +1258,28 @@ module.exports = (data) => {
       return list.filter((c) => c._id !== item.id || path === "system.equipped").map(({ _id, ...changes }) => ({ id: _id, changes }));
     },
 
-    // Why this one can't have a torch burning, or "" (README, "Vehicles and animals").
-    torch: ({ actor }) => (!isCharacter(actor) || torchOf(actor) ? "" : actor.items.contents.some(isTorch) ? "Take a torch in your hand first: Equip on the character sheet." : "You have no torch."),
+    // The light an item gives by itself (README, "Light"): data/lights.json. null: it can't be held or worn.
+    itemLight({ item }) {
+      if (!["misc", "weapon", "armor", "shield"].includes(item.type)) return null;
+      const name = wordsOf(item.name);
+      const kind = item.type === "misc" && (data.lights?.kinds || []).find((k) => k.words.some((w) => name.includes(` ${w} `)));
+      return kind && !(data.lights.not || []).some((w) => name.includes(` ${w} `)) ? { on: true, bright: kind.bright, dim: kind.dim, color: kind.color } : {};
+    },
+    // What this character has that gives light, plain things first; hand: it can be their torch. Creatures: null.
+    lights({ actor }) {
+      if (!isCharacter(actor)) return null;
+      const all = actor.items.contents.filter((i) => foundry3dCore.lightOf(i)).map((item) => ({ item, on: !!item.system?.equipped, hand: item.type !== "armor" }));
+      return [...all.filter((e) => isTorch(e.item)), ...all.filter((e) => !isTorch(e.item))];
+    },
+    // Takes an item in that hand; hand "": puts it away; ifRoom: only if nothing has to go for it, in the hand it was in.
+    // Returns the ids of what was put away for it.
+    async hold({ actor, item, hand, ifRoom }) {
+      if (hand === "" && !item.system?.equipped) return [];
+      const gone = ifRoom || hand ? makesRoom(actor, item, hand || handOf(item)).map((i) => i.id) : [];
+      if (ifRoom && gone.length) return [];
+      await actor.updateEmbeddedDocuments("Item", hand === "" ? [{ _id: item.id, "system.equipped": false }] : takes(actor, item, hand || handOf(item)));
+      return gone;
+    },
 
     // Somebody uses an ability: the start of the flow "use". itemId "" = a power that is on no scroll.
     // sight: one per target, in the same order.
@@ -1317,7 +1372,7 @@ module.exports = (data) => {
       items: actor.items.contents.filter((i) => CONFIG.MB.itemEquipmentTypes.includes(i.type)).map((i) => ({
         id: i.id, stack: ["ammo", "misc"].includes(i.type),
         changes: {
-          ...(["weapon", "armor", "shield"].includes(i.type) ? { "system.equipped": false } : {}),
+          ...(["weapon", "armor", "shield"].includes(i.type) || i.system?.equipped ? { "system.equipped": false } : {}),
           ...(i.type === "weapon" && i.system?.ammoId ? { "system.ammoId": "" } : {}),
           ...(i.type === "container" ? { "system.items": [] } : {}),
         },
@@ -1361,6 +1416,15 @@ module.exports = (data) => {
       const armor = armorOf(actor).die || (isCharacter(actor) ? "" : ownText(actor, "armor"));
       return hpOf(actor).max * how.hp + mean(w.die) * how.damage + mean(armor) * how.armor;
     },
+    // What the GM can switch in Settings > Gameplay (README, "Settings of the game system"). set: { id: on }, null = as usual.
+    async switches({ set }) {
+      const own = game.settings.settings.get("morkborg.trackAmmo");
+      if (!own) return [];
+      const to = set === null ? own.default !== false : set?.ammo;
+      if (typeof to === "boolean" && to !== tracksAmmo()) await game.settings.set("morkborg", "trackAmmo", to);
+      return [{ id: "ammo", ...data.ammo.setting, on: tracksAmmo() }];
+    },
+
     // What an item costs, in silver. null = nobody has said.
     price: ({ item }) => (Number.isFinite(parseFloat(item.system?.price)) ? parseFloat(item.system.price) : null),
 

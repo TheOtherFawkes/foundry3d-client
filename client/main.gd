@@ -2045,7 +2045,7 @@ func _on_module_message(msg: Dictionary) -> void:
 				sheet.edit.on_message(msg)
 				if bool(msg.get("changed", false)):
 					dm.stats_changed()
-		"turn-rules", "enemy-types", "enemy-sheet", "enemy-ranges", "orders-done", "content-list", "content-created", "content-result", "loot-laid", "fill-info", "fill-list", "fill-placed", "shop-stock",\
+		"turn-rules", "enemy-types", "enemy-sheet", "enemy-ranges", "orders-done", "content-list", "content-created", "content-result", "item-light", "loot-laid", "fill-info", "fill-list", "fill-placed", "shop-stock",\
 				"texture-list", "asset-saved", "asset-failed", "music-list", "music-changed", "music-added", "music-made", "sound-files":
 			if str(msg.get("kind", "")) in ["picture", "handout", "splash"]:
 				if msg["type"] == "asset-failed":
@@ -2281,7 +2281,7 @@ func _on_module_message(msg: Dictionary) -> void:
 				var lt = msg.get("light")
 				view.fx.set_carried("me", token, lt)
 				hud.set_light(lt)
-				roll_label.text = "You put out your light." if lt == null else "You light your torch."
+				roll_label.text = "Your light is out." if lt == null else "You light your torch." if str(msg.get("name", "")) == "" else "Lit: %s." % msg["name"]
 				if lt != null and not view.fx.lighting_on():
 					roll_label.text += " (This scene is evenly lit, so it doesn't show.)"
 		"door-locked":
@@ -4403,7 +4403,7 @@ func _act_mine(id: String) -> void:
 	_send({"type": "my-act", "act": id})
 
 
-# L or the Torch button: the rules bot changes the light on our token in Foundry.
+# L or the Torch button: the rules bot takes our torch in the hand, or puts it away; what is held gives light.
 func _toggle_torch() -> void:
 	if not joined or not _playing() or Time.get_ticks_msec() - _last_torch_ms < 500:
 		return

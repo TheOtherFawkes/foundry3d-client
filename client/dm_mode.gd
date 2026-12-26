@@ -898,6 +898,9 @@ func on_message(msg: Dictionary) -> void:
 		"content-list", "content-created", "content-result":
 			if content != null:
 				content.on_message(msg)
+		"item-light":
+			content.light_box.on_message(msg)
+			laid.light_box.on_message(msg)
 		"loot-laid":
 			laid.laid(msg)
 		"char-options", "npc-created":
@@ -1363,7 +1366,7 @@ func _inspect_fill(r: Dictionary) -> void:
 	elif str(r.get("t", "")) == "prop":
 		var o: Dictionary = view.props[r["i"]]
 		var tex: String = (o["spec"] as Dictionary).get("t", "")
-		made = "prop:%d:%s:%s:%s" % [r["i"], tex != "", o.get("far", false), int(o.get("p", 0)) != 0]
+		made = "prop:%d:%s:%s:%s:%s" % [r["i"], tex != "", o.get("far", false), int(o.get("p", 0)) != 0, not view.light_of(o["kind"]).is_empty()]
 	elif not r.is_empty():
 		made = _inspect_shape(r)
 		if r["t"] == "zone" and triggers[r["i"]].has("f"):
@@ -1502,6 +1505,13 @@ func _inspect_object(id: int):
 			add.call("Texture scale", TYPE_FLOAT, "s", func(): return float(spec.call().get("s", 1.0)), "How many metres one copy of the picture covers.")
 			add.call("Texture turn", TYPE_INT, "r", func(): return int(spec.call().get("r", 0)), "Turns the picture.", PROPERTY_HINT_ENUM, "0°:0,90°:1,180°:2,270°:3")
 			add.call("Tint", TYPE_COLOR, "c", func(): return Color.html(str(spec.call().get("c", "ffffff"))), "Colours the picture. White = unchanged.", PROPERTY_HINT_COLOR_NO_ALPHA)
+	var glow := func() -> Array: return view.light_of(kind)
+	if not glow.call().is_empty():
+		const ALL := "\nThe light of an object is that of its kind: this changes every one of them, in every scene."
+		add.call("Bright light", TYPE_FLOAT, "l0", func(): return float(glow.call()[0]) if not glow.call().is_empty() else 0.0, "Full brightness up to this many squares from it." + ALL)
+		add.call("Dim light", TYPE_FLOAT, "l1", func(): return float(glow.call()[1]) if not glow.call().is_empty() else 0.0, "The light fades out and is gone this many squares from it." + ALL)
+		add.call("Light colour", TYPE_COLOR, "l2", func(): return Color(str(glow.call()[2])) if not glow.call().is_empty() else Color.WHITE, "The light's colour." + ALL, PROPERTY_HINT_COLOR_NO_ALPHA)
+		add.call("Light strength (%)", TYPE_FLOAT, "l4", func(): return float(glow.call()[4]) if not glow.call().is_empty() else 0.0, "100 = normal, with no upper limit." + ALL)
 	add.call("Blocks movement", TYPE_BOOL, "b", func(): return view.blocks(id), "Whether it stops walking.")
 	add.call("Always visible", TYPE_BOOL, "far", func(): return bool(o.call().get("far", false)), "Players see it however far away it is: draw distance and fog don't hide it.")
 	if view.props[id].get("far", false):
@@ -1541,6 +1551,18 @@ func _inspect_object_spec(o: Dictionary) -> Dictionary:
 # One field of object id changed in Selection.
 func _inspect_object_set(id: int, key: String, v) -> void:
 	if not view.props.has(id):
+		return
+	if key in ["l0", "l1", "l2", "l4"]:  # (of its whole kind, as in the Clutter window)
+		var of := str(view.props[id]["kind"])
+		var l: Array = view.light_of(of).duplicate()
+		var n := int(key.substr(1))
+		if l.size() > n:
+			l[n] = (v as Color).to_html(false) if v is Color else maxf(0.0, snappedf(v, 0.01))
+			if n == 0:
+				l[1] = maxf(l[1], l[0])
+			elif n == 1:
+				l[0] = minf(l[0], l[1])
+			load("res://clutter_editor.gd").keep_lights(self, {of: l})
 		return
 	var titles := {"name": "object name", "pos": "object position", "rot": "object rotation", "size": "object size", "t": "object texture",
 		"s": "texture scale", "r": "texture turn", "c": "object tint", "b": "object blocking", "ground": "object on ground", "m": "surface side", "seed": "object shape", "v": "object height", "far": "always visible", "fa": "fog on it", "sit": "on uneven ground",

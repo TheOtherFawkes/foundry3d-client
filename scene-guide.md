@@ -65,11 +65,21 @@ Moving characters as the GM (Play mode, Select): drag a player's character, a cr
 
 ### Torches
 
-- A torch is held in one hand: **Equip** on the character sheet. L lights it, and works only while one is held. Put away, traded or left on a cart, it goes out.
+- A torch burns while it is held. **L** takes your torch in the hand, and puts it away again. What was in that hand is put away for it and comes back afterwards.
+- **Which torch, which hand:** at the top of the tab Items of the Character window (C). The left hand at first.
+- **Every item has a light of its own**, so a lamp shines differently from a torch. Items that give light say how far in the list ("light 3 m, dim 6 m"), with a dot in the light's colour. Whatever gives light can be your torch.
+- **The GM sets the light:** pick an item with the Item tool, or one that lies in the scene, and change bright, dim and colour. It counts for every item of that name. "Gives light when held" makes any item shine. For a single item of somebody: Stats and items, under Light.
+- Lamps, candles and other objects of the scene show their light in Selection too. It counts for every object of that kind.
 - **Either hand:** weapons, shields and torches go in the left or the right hand. **To left hand** / **To right hand** on the sheet moves one over; what was there changes places with it. A weapon in each hand works too. The GM has "In hand" in Stats and items. How it looks is in the character editor (V): both hands list everything, **Swap hands** changes them over, and attacks swing the hand that has the weapon.
 - A torch goes with a one-handed weapon, not with a shield beside that weapon, a bow or another two-handed weapon: taking up one puts the other away. Shooting a bow from the sheet puts the torch away too.
 - In a fight a torch takes the second hand, so there is one attack less, as with a shield.
-- Lanterns and lights the GM set on a token in Foundry work as before, without anything in the hand.
+- A light the GM set on a token in Foundry works without anything in the hand.
+
+### Ammo
+
+- A shot uses up one arrow, bolt or sling stone, and without any left a character can't shoot. Bows take arrows, crossbows bolts, slings stones. If you have several kinds, pick one at the weapon on the tab Items.
+- It counts for weapons with "Uses ammo" ticked (Stats and items). Nobody counts the ammo of creatures.
+- **The GM can switch it off:** Settings > Gameplay > Track ammo. It is the same setting as Foundry's own "Track ammo".
 
 ### Bodies
 

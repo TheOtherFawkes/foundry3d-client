@@ -1002,6 +1002,14 @@ func _change_light(to: Callable) -> void:
 
 
 func _save_lights(lights: Dictionary) -> void:
+	keep_lights(dm, lights)
+	if _what == "glow":
+		_fill()
+	_show_light()
+
+
+# lights: object kind -> its light (asset_roles.gd), from now on in every scene. Selection uses it too.
+static func keep_lights(dm, lights: Dictionary) -> void:
 	AR.set_lights(lights)
 	if dm.view.fx != null:
 		dm.view.fx.dirty = true  # the scene being edited shows it at once
@@ -1015,9 +1023,6 @@ func _save_lights(lights: Dictionary) -> void:
 		else:
 			was["scene"].erase("propLights")
 		dm.undo_last = was
-	if _what == "glow":
-		_fill()
-	_show_light()
 	if AR.save_failed:
 		dm._status("The lights could not be saved on this computer.")
 

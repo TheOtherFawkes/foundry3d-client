@@ -108,6 +108,7 @@ var is_gm: Callable            # set by main: true for the GM, in a world
 var _new_character: OptionButton
 var _no_rerolls: CheckBox
 var _again_box: VBoxContainer  # who may roll once more
+var _switches: GridContainer   # the ticks of the game system's own rules
 var menu_can_return: Callable  # set by main: true while the GM plays a character
 
 
@@ -447,6 +448,10 @@ func _build_gameplay() -> void:
 	_no_rerolls.tooltip_text = tip
 	_no_rerolls.toggled.connect(func(on: bool): send.call({"type": "gameplay-set", "set": {"rerolls": not on}}))
 	g.add_child(_no_rerolls)
+	_switches = GridContainer.new()  # those of the game system
+	_switches.columns = 2
+	_switches.add_theme_constant_override("h_separation", 12)
+	box.add_child(_switches)
 	_again_box = VBoxContainer.new()
 	box.add_child(_again_box)
 
@@ -458,9 +463,21 @@ func set_gameplay(msg: Dictionary) -> void:
 			_new_character.select(i)
 	var none := not bool(msg.get("rerolls", true))
 	_no_rerolls.set_pressed_no_signal(none)
-	for c in _again_box.get_children():
-		_again_box.remove_child(c)
-		c.queue_free()
+	for old in [_switches, _again_box]:
+		for c in old.get_children():
+			old.remove_child(c)
+			c.queue_free()
+	for s in msg["switches"] if msg.get("switches") is Array else []:
+		if not s is Dictionary:
+			continue
+		var tip := str(s.get("hint", ""))
+		_row_label(_switches, str(s.get("label", "")), tip)
+		var t := CheckBox.new()
+		t.tooltip_text = tip
+		t.set_pressed_no_signal(bool(s.get("on", false)))
+		t.toggled.connect(func(on: bool): send.call({"type": "gameplay-set", "switches": {str(s.get("id", "")): on}}))
+		_switches.add_child(t)
+	_switches.visible = _switches.get_child_count() > 0
 	var players: Array = msg["players"] if msg.get("players") is Array else []
 	_again_box.visible = none and not players.is_empty()
 	var head := Label.new()

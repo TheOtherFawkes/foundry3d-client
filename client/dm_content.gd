@@ -10,6 +10,7 @@ extends RefCounted
 const Avatar := preload("res://avatar.gd")
 const Props := preload("res://props.gd")
 const LookKind := preload("res://look_kind.gd")
+const LightBox := preload("res://item_light_box.gd")
 const ObjectFigure := preload("res://object_figure.gd")
 const SOURCES := [["Everything", "all"], ["Built-in", "kinds"], ["World", "world"], ["Compendiums", "packs"]]
 
@@ -46,6 +47,7 @@ var _item_now: Label
 var _player: OptionButton
 var _player_ids: Array = []
 var _count: SpinBox
+var light_box                  # the light of the picked item (item_light_box.gd)
 var _look: Button              # what a laid item looks like
 var _look_kind := "chest"      # ... an object's kind
 var browse: Callable           # set by dm_mode: the picture browser
@@ -219,6 +221,9 @@ func build_item_tool(box: VBoxContainer) -> void:
 	_look.clip_text = true
 	_look.custom_minimum_size = Vector2(134, 0)
 	_look.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	light_box = LightBox.new()
+	light_box.send = func(m: Dictionary): send.call(m)
+	box.add_child(light_box)
 	_count = SpinBox.new()
 	_count.min_value = 1
 	_count.allow_greater = true
@@ -377,6 +382,7 @@ func _show_picks() -> void:
 	if _item_now != null:
 		var it: Dictionary = _picks["items"]
 		_item_now.text = "Pick an item in the Library." if it.is_empty() else "Item: " + str(it["name"])
+		light_box.show_item({} if it.is_empty() else {"ref": {"src": it["src"], "id": it["id"]}})
 
 
 # What enemy-place needs for the picked creature (dm_mode adds where), or {}.

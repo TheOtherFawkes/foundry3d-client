@@ -11,6 +11,7 @@
     "square": "square",
     "squares": "squares",
     "torch": "Torch, lit",
+    "lit": "{name}, lit",
     "torchKey": "Torch",
     "fists": "Fists"
   }

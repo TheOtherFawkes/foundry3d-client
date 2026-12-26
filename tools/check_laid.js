@@ -10,7 +10,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
 const heights = new Float32Array(32 * 32);
 for (let z = 0; z < 32; z++) for (let x = 0; x < 32; x++) heights[z * 32 + x] = 3 * Math.min(1, Math.max(0, Math.min(x, z, 31 - x, 31 - z) - 1) / 5);
 const box = (x, z, r, y) => ({ p: [[x - r, z - r], [x + r, z - r], [x + r, z + r], [x - r, z + r]], h: 2.5, y });
-const hall = JSON.stringify({ format: 1, rooms: [box(0, 0, 8, 0), box(-30, 0, 5, 0), box(-30, 0, 5, 3)], terrain: { at: [20, 20], cell: 1, blocks: { "0,0": Buffer.from(heights.buffer).toString("base64"), "0,1": Buffer.from(heights.map((h) => h * -2 / 3).buffer).toString("base64") } }, spawn: [-6, 5, 0] });
+const hall = JSON.stringify({ format: 1, props: [["candles", 5, -5, 0, 1, -1]], rooms: [box(0, 0, 8, 0), box(-30, 0, 5, 0), box(-30, 0, 5, 3)], terrain: { at: [20, 20], cell: 1, blocks: { "0,0": Buffer.from(heights.buffer).toString("base64"), "0,1": Buffer.from(heights.map((h) => h * -2 / 3).buffer).toString("base64") } }, spawn: [-6, 5, 0] });
 for (const f of ["hall.json", "worlds/w/foundry3d-scenes/hall.json"]) files.set(f, Buffer.from(hall));
 const utils = {
   randomID: () => newId("new"),
@@ -56,6 +56,7 @@ Actor.prototype.toObject = function () { return clone({ _id: this.id, name: this
   await game.users.get("p1").update({ character: gret.id });
   const rope = await Item.create({ name: "Rope", type: "misc", system: { quantity: 1 } });
   const bot = startBot("", { utils, exposeFunction: async (n, f) => { globalThis[n] = f; } });
+  Object.assign(globalThis.foundry.utils, utils);
   await wait(1500);
   const mike = await enter("p1", bot);
   await until(() => mike.see("m.joined and m.load_state == ''"), "a player is in", 60);
@@ -178,6 +179,52 @@ Actor.prototype.toObject = function () { return clone({ _id: this.id, name: this
   }
   await take([34, 3, 36], "... and a player can take it");
   check(await mike.see("m.view.laid.is_empty()"), "nothing is left lying");
+  // What light an item gives in somebody's hand: in the Item tool, in Selection and in the editor.
+  const lighted = (b) => gm.see(`(func(): var b = ${b}; return [b.is_visible_in_tree(), b._on.button_pressed, b._rows.visible, b._bright.value, b._dim.value, b._color.color.to_html(false)]).call()`).then(String);
+  const tool = "m.dm.content.light_box", sel = "m.dm.laid.light_box";
+  const lamp = await Item.create({ name: "Oil lamp", type: "misc", system: { quantity: 1 } });
+  const pickItem = (i) => gm.ask({ do: `m.dm.content._picks['items'] = {'src': 'world', 'id': '${i.id}', 'name': '${i.name}', 'type': 'misc'}\n\tm.dm.content._show_picks()` });
+  await mode(false, "item");
+  await pickItem(lamp);
+  await until(async () => (await lighted(tool)) === "true,true,true,3,6.75,ffd08a", "the Item tool shows the light of a lamp", 5);
+  await gm.shot("light-tool");
+  await pickItem(rope);
+  await until(async () => (await lighted(tool)).startsWith("true,false,false"), "... a rope gives none", 5);
+  await gm.ask({ do: `${tool}._on.button_pressed = true` });
+  await gm.ask({ do: `${tool}._bright.value = 4.5` });
+  await gm.ask({ do: `${tool}._dim.value = 9` });
+  await until(() => mike.see("str(m.sheet.data).contains('light 4.5 m, dim 9 m')"), "the GM lets ropes shine: the player's own rope says so on the sheet", 5);
+  await mike.ask({ key: "L" });
+  const token = () => game.scenes.get("sync").tokens.find((t) => t.actorId === gret.id);
+  await until(() => token().light?.bright === 3 && token().light?.dim === 6, "... and L takes it in the hand, lit", 5);
+  await gm.ask({ do: `${tool}._bright.value = 12` });
+  await until(() => token().light?.bright === 8 && token().light?.dim === 8, "... brighter, while it is held", 5);
+  const glow = await lay([4, 0, 4]);
+  await mode(false, "select");
+  await wait(600);
+  await click([glow.x, 0.15, glow.z]);
+  await until(async () => (await lighted(sel)).startsWith("true,true,true,12,12"), "Selection of one that lies there shows it too", 5);
+  await gm.shot("light-selection");
+  await gm.ask({ do: "m.dm.laid.delete()" });
+  await gm.ask({ do: `m.sheet.edit.open([{"userId": "p1"}], "${gret.items.find((i) => i.name === "Rope").id}")` });
+  await until(async () => (await gm.see("m.sheet.edit.data.get('item', {}).get('fields', []).filter(func(f): return f['g'] == 'Light').map(func(f): return '%s %s %s' % [f['l'], f['k'], int(f['v']) if f['v'] is float else f['v']])")).join() === "Gives light bool true,Bright (m) number 12,Dim (m) number 12,Colour color ffa04a", "... and so does the editor", 5);
+  await until(() => gm.see("m.sheet.find_children('*', 'ColorPickerButton', true, false).any(func(c): return c.is_visible_in_tree() and c.color.to_html(false) == 'ffa04a')"), "... with its colour", 5);
+  await gm.shot("light-editor");
+  await gm.ask({ do: "(func(): var c = m.sheet.find_children('*', 'ColorPickerButton', true, false).filter(func(c): return c.is_visible_in_tree())[0]; c.color = Color('00ff00'); c.popup_closed.emit()).call()" });
+  await until(() => (token().light?.color?.css || token().light?.color) === "#00ff00", "changed there: green", 5);
+  await gm.ask({ do: "m.sheet.edit.close()" });
+  // An object of the scene that gives light.
+  await mode(true, "select");
+  await gm.ask({ do: "m.dm.builder.sel = [{'t': 'prop', 'i': m.dm.view.props.keys()[0]}]" });
+  await wait(600);
+  await gm.ask({ do: "for c in m.find_children('*', 'ScrollContainer', true, false): c.scroll_vertical = 330" });
+  await wait(200);
+  await gm.shot("light-object");
+  const candles = () => gm.see("m.dm.view.light_of('candles')");
+  await gm.ask({ do: "m.dm._inspect_object_set(m.dm.view.props.keys()[0], 'l0', 7.5)" });
+  await gm.ask({ do: "m.dm._inspect_object_set(m.dm.view.props.keys()[0], 'l2', Color('00ff00'))" });
+  const now = await candles();
+  check(now[0] === 7.5 && now[1] >= 7.5 && now[2] === "00ff00", "... and changes it, for all candles: " + now);
   // Delete removes a picked creature too, in both modes, and nothing else.
   const gob = await Actor.create({ name: "Goblin", type: "creature", system: { hp: { value: 5, max: 5 }, attack: "Knife d4", special: "" } });
   for (const scene of [false, true]) {
