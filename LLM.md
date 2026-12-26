@@ -77,6 +77,8 @@ A scene file places them with two more keys beside `scene` and `logic`:
 "loot": [{"item": "old-key", "x": 2, "z": 3, "y": 0, "count": 1, "look": "chest"}]
 ```
 
+- `look` of loot: an object kind such as `chest`, `crate`, `barrel`, `table`, `rock`, or `asset:<library>/<path>`, any
+  model of the asset library in its own size.
 - `rot` in radians, 0 = looking to -z. Optional per creature: `name`, `known`,
   `attitude`, `look`, `behave` (`move`: stay, wander, patrol with `points`
   [[x, z, y]], follow; `flee`: {"on": 1, "from": "player", "within": 4}).

@@ -198,19 +198,9 @@ func dress(id: int) -> void:
 # ---------------- Selection ----------------
 
 # Fields of a placed one, in place of an object's texture fields.
-func fields(p, add: Callable, o: Callable) -> void:
+func fields(add: Callable, o: Callable) -> void:
 	var now := func() -> Dictionary: return Pic.parse(str(o.call().get("kind", "pic:1,0,-,ffffff|")))
-	var ids: Array = Textures.BUILT_IN.keys() + Textures.library_ids()
-	for f in dm.tex_files:
-		if f is String and Textures.is_valid_file(f):
-			ids.append("file:" + f)
-	if not now.call()["t"] in ids:
-		ids.append(now.call()["t"])
-	var titles := PackedStringArray()
-	for k in ids.size():
-		titles.append("%s:%d" % [Textures.label(ids[k]).replace(",", " ").replace(":", " "), k])
-	p.set_meta("textures", ids)
-	add.call("Picture", TYPE_INT, "pt", func(): return maxi(0, ids.find(now.call()["t"])), "The picture it shows. Your own: Library > From my computer.", PROPERTY_HINT_ENUM, ",".join(titles))
+	add.call("Picture", TYPE_STRING, "pt", func(): return str(now.call()["t"]), "The picture it shows: opens them all to choose from. Your own: Library > From my computer.", PROPERTY_HINT_NONE, "texture:")
 	add.call("Repeat", TYPE_FLOAT, "pn", func(): return now.call()["n"], "The picture so many times side by side.")
 	add.call("Bend (°)", TYPE_FLOAT, "pbend", func(): return now.call()["bend"], "Bends it like a piece of a ring.", PROPERTY_HINT_RANGE, "-350,350,0.1")
 	add.call("Turns to viewer", TYPE_BOOL, "pface", func(): return now.call()["face"], "It always shows its front, to every player.")
@@ -218,10 +208,10 @@ func fields(p, add: Callable, o: Callable) -> void:
 
 
 # One of those fields was changed.
-func set_field(id: int, key: String, v, ids: Array) -> void:
+func set_field(id: int, key: String, v) -> void:
 	var d := Pic.parse(str(dm.view.props[id]["kind"]))
 	match key:
-		"pt": d["t"] = ids[int(v)] if int(v) < ids.size() else d["t"]
+		"pt": d["t"] = str(v)
 		"pn": d["n"] = maxf(float(v), 0.01)
 		"pbend": d["bend"] = float(v)
 		"pface": d["face"] = bool(v)

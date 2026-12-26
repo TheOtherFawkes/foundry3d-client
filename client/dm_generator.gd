@@ -413,16 +413,17 @@ func _group(parent: Node, key: String, title: String, tip: String) -> void:
 
 # Opens the list to pick from under `from`. more: beside what there is, else in its place.
 func _choose(key: String, from: Control, more: bool) -> void:
-	var done := func(id: String):
+	var done := func(ids):
 		if not more:
-			_groups[key] = [[id, 1.0]]
-		elif not _groups[key].any(func(e): return e[0] == id):
-			_groups[key].append([id, 1.0])
+			_groups[key] = [[ids, 1.0]]
+		for id in [ids] if ids is String else ids:
+			if not _groups[key].any(func(e): return e[0] == id):
+				_groups[key].append([id, 1.0])
 		_show_group(key)
 	if key == "style":
 		_pick_style(from, done)
 	else:
-		dm.pick_texture(from, _group_rows[key][1], str(_groups[key][0][0]) if not more else "", done, _none(key) if key in Gen.CAN_BE_NONE else "")
+		dm.browse("texture", str(_group_rows[key][1]), str(_groups[key][0][0]) if not more else "", done, _none(key) if key in Gen.CAN_BE_NONE else "", more)
 
 
 func _pick_style(from: Control, done: Callable) -> void:

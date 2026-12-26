@@ -3,7 +3,8 @@ extends Window
 # through without touching the scene. On the left the tags and packs of that list, on the
 # right the pictures. Click one = see it as big as the window allows, a texture also
 # repeated as on a wall, an object from all sides; the arrow keys go to the next one.
-# "Use this" does what a click in the small list does.
+# "Use this" does what a click in the small list does. Fields that hold one texture or object
+# open it straight away, to choose (dm_mode.gd browse): then a double click uses a picture too.
 
 const Pictures := preload("res://asset_pictures.gd")
 const InputActions := preload("res://input_actions.gd")
@@ -43,6 +44,7 @@ var _back: Button
 var _prev: Button
 var _next: Button
 var _use: Button
+var _none: Button              # nothing of all this ("Original look")
 var _info: Label
 var _zoom := 1.0               # of the picture alone; 1 = all of it shows
 var _shift := Vector2.ZERO     # how far it was dragged
@@ -156,6 +158,9 @@ func _build() -> void:
 	row.add_child(_info)
 	_prev = _button(row, "< Previous", _step.bind(-1), "The one before (left arrow key).")
 	_next = _button(row, "Next >", _step.bind(1), "The one after (right arrow key).")
+	_none = _button(row, "", func():
+		close()
+		_from.none_picked.emit(), "Closes this window and takes none of these.")
 	_use = _button(row, "Use this", _use_it, "Closes this window and picks it, the same as a click in the small list (Enter in the large view).\nNothing in the scene changes before you use the tool.")
 	_pics = Pictures.new()
 	add_child(_pics)
@@ -192,7 +197,11 @@ func open(from) -> void:
 	_from = from
 	if _list == null:
 		_build()
-	title = {"texture": "Browse textures", "object": "Browse objects", "all": "Browse textures and objects"}[from.type]
+	title = {"texture": "Browse textures", "object": "Browse objects", "all": "Browse textures and objects"}[from.type] if from.asked == "" else "Choose: " + from.asked
+	_none.text = from.none
+	_none.visible = from.none != ""
+	_use.tooltip_text = "Closes this window and picks it, the same as a click in the small list (Enter in the large view).\nNothing in the scene changes before you use the tool." if from.asked == "" \
+			else "Closes this window and takes it (a double click on the picture does the same, or Enter in the large view)."
 	_was_modal = InputActions.modal_open
 	InputActions.modal_open = true  # (the arrow keys would move the map behind it)
 	GameWindow.popup_kept(self, "gm.browse", WHOLE)
@@ -200,6 +209,11 @@ func open(from) -> void:
 	_list.take(from)  # fills the grid (_fill)
 	min_size = Vector2i(get_contents_minimum_size())  # smaller would cut off the pictures
 	var now := _keys.find(from._current)
+	if now < 0 and from.asked != "":
+		_picked.clear()  # (what was chosen for something else)
+		_at = -1
+		_list.mark([], "")
+		_show_info()
 	if now >= 0:
 		_pick([_keys[now]], now)
 		await get_tree().process_frame  # the grid has its height now
@@ -296,7 +310,7 @@ func _show_parts() -> void:
 func _show_info() -> void:
 	var n := _picked.size()
 	_use.disabled = _at < 0
-	_use.text = "Use this" if n < 2 else "Use these %d" % n
+	_use.text = "Use this" if n < 2 or not _from.several else "Use these %d" % n
 	_prev.disabled = _at <= 0
 	_next.disabled = _at >= _keys.size() - 1
 	if _at < 0:
@@ -566,6 +580,10 @@ func _show_body() -> void:
 
 func _on_alone_input(e: InputEvent, c: Control) -> void:
 	var by := 0.0
+	if e is InputEventMouseButton and e.double_click and e.button_index == MOUSE_BUTTON_LEFT and _from.asked != "":
+		c.accept_event()
+		_use_it()
+		return
 	if e is InputEventMouseButton and e.pressed:
 		by = {MOUSE_BUTTON_WHEEL_UP: 1.15, MOUSE_BUTTON_WHEEL_DOWN: 1.0 / 1.15}.get(e.button_index, 0.0)
 	if by > 0.0:

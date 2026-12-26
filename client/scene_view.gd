@@ -4229,7 +4229,12 @@ const LAID_MODELS := {
 
 # The models a list of laid items needs (for asset_cache.gd).
 static func laid_models(list: Array) -> Array:
-	return list.map(func(l): return LAID_MODELS.get(str(l.get("look", "chest")), [""])[0]).filter(func(k): return k != "")
+	return list.map(func(l): return _laid_model(str(l.get("look", "chest")))[0]).filter(func(k): return k != "")
+
+
+# [model, size]: of the short names above, or an object of the Library in its own size.
+static func _laid_model(look: String) -> Array:
+	return [look, 1.0] if look.begins_with("asset:") else LAID_MODELS.get(look, ["", 0.6])
 
 
 # The height a laid item lies at: on the floor under the place it was given, or on the ground
@@ -4247,7 +4252,7 @@ func set_loot(list: Array) -> void:
 		if not (v is Dictionary) or not (v.get("x") is float or v.get("x") is int) or not (v.get("z") is float or v.get("z") is int):
 			continue
 		var look := str(v.get("look", "chest"))
-		var model: Array = LAID_MODELS.get(look, ["", 0.6])
+		var model := _laid_model(look)
 		if model[0] == "" or Models._load(model[0]).is_empty():
 			model = [look if Props.KINDS.has(look) else "chest", 0.6]
 		var id := add_prop(model[0], float(v["x"]), float(v["z"]), 0.0, model[1], {}, 0, -1, maxf(laid_y(v), 0.0))

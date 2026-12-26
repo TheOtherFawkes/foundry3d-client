@@ -1271,3 +1271,11 @@ Build order (set 2026-12-12; one step per build):
 - **Owner's words:** "so players don't have to memorize hotkeys." Esc lists every window a player can open with its key, as set in Settings; a click opens it.
 - A new player window needs its row in `settings.gd WINDOWS` and its line in `main.gd _toggle_window` (its hotkey goes through there too) and, if it can't always open, in `_why_not_open`.
 - Check: `node tools/check_game_menu.js`.
+
+### Picture browser everywhere (owner report, built 2026-12-26, awaiting the owner's test)
+
+- **Owner's words:** "The texture picking on the Selection: Object still opens the old list, rather than our nice texture/object picker."
+- `dm_mode.gd browse(what, title, now, done, none, several)` opens the Browse window to choose a texture, an object or a sky; every single choice goes through it. In Selection's fields: a property of type String with the hint `texture:<name of none>` (`texture_field.gd`). Never a drop-down list of names again.
+- Kept as they were, with Browse... in them: New walls / floors / objects (scale, turn and tint are there too), and the object list for creatures (it shows each one on the creature while you look).
+- A laid item can look like any object: `look` = a built-in kind (as before) or `asset:...`, that one in its own size (`scene_view.gd _laid_model`, `bot.js laidLook`).
+- Check: `tests/viewer_check.tscn` (`-- --only=fields`).

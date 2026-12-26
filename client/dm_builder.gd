@@ -41,7 +41,8 @@ var view: SceneView
 var shape_list: OptionButton    # rectangle / circle / polygon
 var op_list: OptionButton       # add / cut
 var roof_check: CheckBox
-var sky_list: OptionButton      # item metadata = sky id or "file:..." picture
+const DARK := "Dark (no sky, indoors)"
+var sky_button: Button         # shows the sky; a click opens them as pictures
 const _KeyText := preload("res://input_actions.gd")  # key names in help texts (fmt)
 var space_button: Button        # Select: gizmo on the object's own axes (on) or the world's (off)
 
@@ -443,14 +444,16 @@ func _build_sky_time() -> void:
 	var box: VBoxContainer = dm._part(all)
 	parts["world"] = box
 	var srow := _row(box, "Sky")
-	sky_list = OptionButton.new()
-	sky_list.focus_mode = Control.FOCUS_NONE
-	sky_list.tooltip_text = "The sky and light of the whole scene. Your own pictures (Library > From my computer) can be skies too, best as panoramas twice as wide as high."
-	sky_list.fit_to_longest_item = false
-	sky_list.clip_text = true
-	sky_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	sky_list.item_selected.connect(_on_sky)
-	srow.add_child(sky_list)
+	sky_button = dm._button(srow, "", func():
+		var now := str(view.sky.get("t", ""))
+		dm.browse("sky", "Sky", now, _on_sky, DARK))
+	sky_button.tooltip_text = "The sky and light of the whole scene: opens the skies as pictures. Your own pictures (Library > From my computer) can be skies too, best as panoramas twice as wide as high."
+	sky_button.expand_icon = true
+	sky_button.clip_text = true
+	sky_button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	sky_button.custom_minimum_size = Vector2(134, 32)
+	sky_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sky_button.set_meta("id", "sky")  # (its text changes)
 	var ground := _row(box, "")
 	dm._look_button(ground, "world", "Ground")
 	var road_part: VBoxContainer = dm._part(box)
@@ -490,7 +493,7 @@ func _build_sky_time() -> void:
 	box = dm._part(all)
 	parts["world_fog"] = box
 	_fog_controls(box)
-	set_sky_pictures()
+	sync_sky()
 
 
 # How far players see, and what stands on the horizon (scene_sky.gd draws it).
@@ -1019,21 +1022,7 @@ func _options(parent: Node, items: Array) -> OptionButton:
 	return o
 
 
-# The skies of the Library, then the pictures of the host's own.
-func set_sky_pictures() -> void:
-	sky_list.clear()
-	sky_list.add_item("Dark (no sky, indoors)")
-	sky_list.set_item_metadata(0, "dark")
-	var lib := Textures.library()
-	var ids: Array = lib.keys().filter(func(id): return lib[id]["category"] == "sky")
-	ids.sort()
-	for id in ids + dm.tex_ids.filter(func(i): return str(i).begins_with("file:") and not str(i).contains("/")):
-		sky_list.add_item(("" if lib.has(id) else "My picture: ") + str(id).substr(5).get_file().get_basename())
-		sky_list.set_item_metadata(sky_list.item_count - 1, str(id))
-	sync_sky()
-
-
-# Shows the loaded scene's sky in the list.
+# Shows the loaded scene's sky on its button.
 func sync_sky() -> void:
 	dm.sync_world_look()
 	sync_fog()
@@ -1049,25 +1038,29 @@ func sync_sky() -> void:
 	_syncing = false
 	_on_time_label()
 	(parts["horizon"] as Control).visible = view.sky["k"] != "dark"
-	var want: String = view.sky.get("t", "dark")
-	for i in sky_list.item_count:
-		if str(sky_list.get_item_metadata(i)) == want:
-			sky_list.select(i)
-			return
-	sky_list.add_item(want.substr(5).get_file().get_basename() + " (not on this computer)")
-	sky_list.set_item_metadata(sky_list.item_count - 1, want)
-	sky_list.select(sky_list.item_count - 1)
+	show_sky()
 
 
-func _on_sky(i: int) -> void:
-	var id := str(sky_list.get_item_metadata(i))
-	var d := {"k": "image", "t": id} if id.begins_with("file:") else {"k": id}
+func show_sky() -> void:
+	var id := str(view.sky.get("t", ""))
+	sky_button.icon = dm._tex_icon(id) if id != "" else null
+	sky_button.text = DARK
+	if id != "":
+		var known := Textures.library().has(id)
+		sky_button.text = ("" if known or not id in dm.tex_ids else "My picture: ") + id.substr(5).get_file().get_basename() \
+				+ ("" if known or id in dm.tex_ids else " (not on this computer)")
+
+
+# id "" = the dark indoor one.
+func _on_sky(id: String) -> void:
+	var d := {"k": "image", "t": id} if id != "" else {"k": "dark"}
 	if view.sky.has("h"):
 		d["h"] = view.sky["h"]
 	if view.sky.has("c"):
 		d["c"] = 1
 	dm._inspect_edit("sky", "world:sky", func(): view.set_sky(d))
-	(parts["horizon"] as Control).visible = id != "dark"
+	(parts["horizon"] as Control).visible = id != ""
+	show_sky()
 
 
 # What a Scene tool does with the mouse and keys.

@@ -56,8 +56,8 @@ func setup(owner_dm, words := PAINT) -> void:
 				m.stop_picking())
 	pick_button.tooltip_text = "Eyedropper: every click on the map adds the texture under the mouse to the chosen ones, or takes it out again. Esc ends it."
 	var from_list: Button = dm._button(row, "Add from the list...", func():
-		dm.pick_texture(row.get_child(-1), "Choose a texture", "", func(id: String): _add(id)))
-	from_list.tooltip_text = "Opens the list of all textures; the one you click is added to the chosen ones."
+		dm.browse("texture", "Mask", "", _add_all, "", true))
+	from_list.tooltip_text = "Opens all textures as pictures; what you use there is added to the chosen ones (Ctrl or Shift + click: several at once)."
 	if own:
 		_refresh()
 		return
@@ -141,8 +141,13 @@ func pick(spec) -> void:
 
 
 func _add(id: String) -> void:
-	if not id in chosen:
-		chosen.append(id)
+	_add_all([id])
+
+
+func _add_all(ids: Array) -> void:
+	ids = ids.filter(func(id): return not id in chosen)
+	if not ids.is_empty():
+		chosen.append_array(ids)
 		_change(_refresh)
 
 

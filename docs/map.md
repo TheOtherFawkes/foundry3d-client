@@ -188,7 +188,9 @@ there. "Target" notes below say where a job moves a part.
   `client/default_tags.gd`: the starting tag tree.
   "Browse..." in any of these lists opens `client/asset_viewer.gd`: the same list with
   large pictures, one alone, a texture repeated. `client/asset_pictures.gd` makes the
-  pictures, only of what is in view. Checked by `client/tests/viewer_check.tscn`.
+  pictures, only of what is in view. Whatever holds one texture, picture, sky or object is a
+  button that opens it straight away (`dm_mode.gd browse`; in Selection: `client/texture_field.gd`),
+  as do the Generator and the masks. Checked by `client/tests/viewer_check.tscn`.
 - `client/tests/menu_check.gd`, run by `tools/check_menus.sh`: checks every GM
   control against `client/tests/menu_list.txt` and the rules in `docs/ui-rules.md`.
 - `client/tests/storey_check.tscn`: Shift+PgUp / PgDn, dragging out a light's reach, Recently used, recent servers.

@@ -25,6 +25,9 @@ the player screen.
   mode or help text.
 - The two GM modes are named "Scene" and "Play".
 - When something is renamed, its label, id and every help text change together.
+- **Textures, pictures, skies and objects are chosen by their pictures (owner, 2026-12-26).** A control
+  that holds one is a button with its small picture and name; a click opens the picture browser
+  (`dm_mode.gd browse`). Never a drop-down list of names.
 - **Same name = same view (owner, 2026-12-25).** What has the same name in Scene and in
   Play mode shows the same things in both. What would look different gets another name:
   the fix is a second name, or one content for both, never one name with two contents.

@@ -61,7 +61,17 @@ if (!process.env.LOG) console.warn = console.error = () => {};
     await gm.ask({ type: text });
     await gm.ask({ key: "Enter" });
   };
-  const sky = async (name) => gm.ask({ do: `var l = ${B}sky_list; for i in l.item_count: if l.get_item_text(i) == "${name}": l.select(i); l.item_selected.emit(i)`.replace(/; /g, "\n\t").replace("item_count: if", "item_count:\n\t\tif").replace(/": l\.select\(i\)\n\t/, `":\n\t\t\tl.select(i)\n\t\t\t`) });
+  // Chosen in the picture browser, as the button in World opens it.
+  const sky = async (name) => {
+    await gm.ask({ do: `${B}sky_button.pressed.emit()` });
+    const v = "m.dm._browsers['sky']._viewer";
+    check(await gm.see(`${v}.visible`), "the skies open as pictures");
+    if (name.startsWith("Dark")) return gm.ask({ do: `${v}._none.pressed.emit()` });
+    const at = await gm.see(`${v}._keys.map(func(k): return ${v}._list._items[k]["name"]).find("${name.replace("My picture: ", "")}")`);
+    check(at >= 0, `... with ${name}`);
+    await gm.ask({ do: `${v}._show_alone(${at})` });
+    await gm.ask({ do: `${v}._use.pressed.emit()` });
+  };
   const both = async (expr, text, seconds = 12) => { await until(() => gm.see(expr), text + " (GM)", 5); await until(() => mike.see(expr), text + " (player)", seconds); };
   const S = "m.view.fx.sky.", env = "m.view.env.";
   const picture = async (name) => { if (shots) for (const [n, g] of [["gm", gm], ["player", mike]]) await g.ask({ shot: path.join(shots, `${name}_${n}.png`) }); };
@@ -81,7 +91,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   const sharp = require(path.join(root, "rules-bot/node_modules/sharp"));
   check(lib && files.get(lib).length < own.length && (await sharp(files.get(lib)).metadata()).width === (await sharp(own).metadata()).width, "... from Foundry, in full size: " + lib);
   check(await mike.see(`load('res://textures.gd').library()['file:skies/Dusk.jpg']['path'].contains('library/')`), "... and none of its own");
-  check(await gm.see(`${B}sky_list.text == 'Day with clouds'`), "the list says so");
+  check(await gm.see(`${B}sky_button.text == 'Day with clouds'`), "the button says so");
   check(await mike.see(`${env}fog_enabled and ${env}fog_depth_end == 150.0`), "the player's view fades out at 150 m");
   check(await gm.see(`not ${env}fog_enabled`), "the GM's doesn't");
   await picture("start");

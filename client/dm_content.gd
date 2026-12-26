@@ -10,7 +10,7 @@ extends RefCounted
 const Avatar := preload("res://avatar.gd")
 const Props := preload("res://props.gd")
 const LookKind := preload("res://look_kind.gd")
-const LOOKS := ["chest", "crate", "barrel", "coffin", "altar", "table", "rock"]
+const ObjectFigure := preload("res://object_figure.gd")
 const SOURCES := [["Everything", "all"], ["Built-in", "kinds"], ["World", "world"], ["Compendiums", "packs"]]
 
 var send: Callable             # set by dm_mode
@@ -46,7 +46,9 @@ var _item_now: Label
 var _player: OptionButton
 var _player_ids: Array = []
 var _count: SpinBox
-var _look: OptionButton
+var _look: Button              # what a laid item looks like
+var _look_kind := "chest"      # ... an object's kind
+var browse: Callable           # set by dm_mode: the picture browser
 var _kind: LookKind
 var _model: OptionButton
 var _model_row: Control
@@ -208,12 +210,15 @@ static func with_model(entry: Dictionary, model: String) -> Dictionary:
 func build_item_tool(box: VBoxContainer) -> void:
 	_item_now = _label(box, "")
 	_item_now.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_look = OptionButton.new()
-	_look.focus_mode = Control.FOCUS_NONE
-	for l in LOOKS:
-		_look.add_item(str(Props.KINDS[l]["label"]) if Props.KINDS.has(l) else l)
-	_look.tooltip_text = "What stands on the map for the laid item. Players take it from there."
-	_row(box, "Looks like").add_child(_look)
+	_look = _button(_row(box, "Looks like"), Props.label(_look_kind), func():
+		browse.call("object", "Laid items look like", _look_kind, func(kind: String):
+			_look_kind = kind
+			_look.text = ObjectFigure.label(kind)))
+	_look.tooltip_text = "What stands on the map for the laid item: opens all objects as pictures. Players take it from there."
+	_look.set_meta("id", "looks_like")  # (its text changes)
+	_look.clip_text = true
+	_look.custom_minimum_size = Vector2(134, 0)
+	_look.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_count = SpinBox.new()
 	_count.min_value = 1
 	_count.allow_greater = true
@@ -453,7 +458,7 @@ func item_message(p: Vector3) -> Dictionary:
 		return {}
 	_say("Laid '%s' in the scene." % e["name"])
 	return {"type": "loot-place", "ref": {"src": e["src"], "id": e["id"]}, "name": e["name"], "count": int(_count.value),
-			"look": LOOKS[maxi(_look.selected, 0)], "x": snappedf(p.x, 0.01), "z": snappedf(p.z, 0.01), "y": snappedf(p.y, 0.01)}
+			"look": _look_kind, "x": snappedf(p.x, 0.01), "z": snappedf(p.z, 0.01), "y": snappedf(p.y, 0.01)}
 
 
 func _say(text: String) -> void:

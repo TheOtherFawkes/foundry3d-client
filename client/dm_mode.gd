@@ -119,7 +119,8 @@ var look_browser               # its list (asset_browser.gd)
 var look_title: Label
 var look_edit                  # its texture (texture_look.gd)
 var look_of := ""              # which of them it is open for
-var look_done := Callable()    # ... or who else asked for a texture (pick_texture)
+var _browsers := {}            # what is chosen from -> its list, never seen itself (browse)
+var _browse_done := Callable() # ... and who asked
 var marker                     # brush_marker.gd: what a click or drag at the mouse changes
 signal look_changed(slot: String)  # by hand, in the window of _open_look
 var paint_look                 # Surfaces: the texture a click paints (texture_look.gd)
@@ -383,7 +384,6 @@ var name_note := ""            # said when the scene is saved: its name isn't qu
 var undo_stack: Array = []     # [{scene, logic}] before each edit, newest last
 var redo_stack: Array = []
 var undo_pending = null        # snapshot taken when an edit began (dropped if nothing changed)
-var look_none: Button          # in the texture window: no texture (pick_texture)
 var stamp = null               # a generated building waiting to be placed (scene data)
 var stamp_turns := 0           # quarter turns for it
 var stamp_node: MeshInstance3D # its outline under the mouse
@@ -1205,6 +1205,7 @@ func _build_inspect_ui() -> void:
 	var script = load(INSPECTOR)
 	if script is GDScript and script.can_instantiate():
 		inspect_ui = script.new()
+		load("res://texture_field.gd").declare(self)
 		inspect_ui.set_search_enabled(false)
 		inspect_ui.set_category_enabled(false)
 		inspect_ui.set_fit_content(true)
@@ -1343,7 +1344,7 @@ func _inspect_fill(r: Dictionary) -> void:
 	elif str(r.get("t", "")) == "prop":
 		var o: Dictionary = view.props[r["i"]]
 		var tex: String = (o["spec"] as Dictionary).get("t", "")
-		made = "prop:%d:%s:%s:%s:%d:%s" % [r["i"], tex != "", o.get("far", false), int(o.get("p", 0)) != 0, tex_files.size(), tex if tex.begins_with("file:") else ""]
+		made = "prop:%d:%s:%s:%s" % [r["i"], tex != "", o.get("far", false), int(o.get("p", 0)) != 0]
 	elif not r.is_empty():
 		made = _inspect_shape(r)
 		if r["t"] == "zone" and triggers[r["i"]].has("f"):
@@ -1471,24 +1472,13 @@ func _inspect_object(id: int):
 	add.call("Height", TYPE_FLOAT, "v", func(): return snappedf(_own_height(kind) * float(o.call().get("size", 1.0)) * float(o.call().get("v", 1.0)) * Models.SQUARE, 0.01),
 			"In metres. Makes it taller or flatter without making it wider. No upper limit.")
 	if Models.Pic.is_pic(kind):
-		pictures_ui.fields(p, add, o)
+		pictures_ui.fields(add, o)
 	elif not Props.is_sprite_kind(kind):  # plants made of flat pictures have no surface to texture
 		var spec := func() -> Dictionary: return _inspect_object_spec(o.call())
-		var ids: Array = [""]
-		ids.append_array(Textures.BUILT_IN.keys())
-		ids.append_array(Textures.library_ids())
-		for f in tex_files:
-			if f is String and Textures.is_valid_file(f):
-				ids.append("file:" + f)
 		var now: String = (view.props[id]["spec"] as Dictionary).get("t", "")
-		if not now in ids:
-			ids.append(now)
-		var titles := PackedStringArray()
-		for k in ids.size():
-			titles.append("%s:%d" % [Textures.label(ids[k]).replace(",", " ").replace(":", " ") if k > 0 else ("Same as the cave wall" if Props.is_stone(kind) else "Original look"), k])
-		add.call("Texture", TYPE_INT, "t", func(): return maxi(0, ids.find((o.call().get("spec", {}) as Dictionary).get("t", ""))),
-				"What its surface looks like. Your own pictures: Library > From my computer.", PROPERTY_HINT_ENUM, ",".join(titles))
-		p.set_meta("textures", ids)
+		add.call("Texture", TYPE_STRING, "t", func(): return str((o.call().get("spec", {}) as Dictionary).get("t", "")),
+				"What its surface looks like: opens the textures as pictures. Your own: Library > From my computer.", PROPERTY_HINT_NONE,
+				"texture:" + ("Same as the cave wall" if Props.is_stone(kind) else "Original look"))
 		if now != "" or Props.KINDS.has(kind):  # an imported model's own look has no scale, turn or tint
 			add.call("Texture scale", TYPE_FLOAT, "s", func(): return float(spec.call().get("s", 1.0)), "How many metres one copy of the picture covers.")
 			add.call("Texture turn", TYPE_INT, "r", func(): return int(spec.call().get("r", 0)), "Turns the picture.", PROPERTY_HINT_ENUM, "0°:0,90°:1,180°:2,270°:3")
@@ -1536,7 +1526,6 @@ func _inspect_object_set(id: int, key: String, v) -> void:
 	var titles := {"name": "object name", "pos": "object position", "rot": "object rotation", "size": "object size", "t": "object texture",
 		"s": "texture scale", "r": "texture turn", "c": "object tint", "b": "object blocking", "ground": "object on ground", "m": "surface side", "seed": "object shape", "v": "object height", "far": "always visible", "fa": "fog on it", "sit": "on uneven ground",
 		"pt": "picture", "pn": "picture repeat", "pbend": "picture bend", "pface": "picture turning", "pc": "picture tint"}
-	var ids: Array = inspect_props.get_meta("textures", [])
 	_inspect_edit(titles[key], "prop:%d:%s" % [id, key], func():
 		var o: Dictionary = view.props[id]
 		match key:
@@ -1563,7 +1552,7 @@ func _inspect_object_set(id: int, key: String, v) -> void:
 			"t", "s", "r", "c":
 				var spec := _inspect_object_spec(o)
 				if key == "t":
-					spec["t"] = ids[int(v)] if int(v) < ids.size() else ""
+					spec["t"] = str(v)
 				elif key == "s":
 					spec["s"] = maxf(0.01, snappedf(v, 0.01))
 				elif key == "r":
@@ -1572,7 +1561,7 @@ func _inspect_object_set(id: int, key: String, v) -> void:
 					spec["c"] = (v as Color).to_html(false)
 				view.paint_prop(id, spec if spec["t"] != "" else {})
 			"pt", "pn", "pbend", "pface", "pc":
-				pictures_ui.set_field(id, key, v, ids)
+				pictures_ui.set_field(id, key, v)
 			"b":
 				view.set_prop_block(id, v)
 			"far":
@@ -1838,7 +1827,7 @@ func _inspect_thing(r: Dictionary):
 
 # What decides which fields a thing has: they are made again when this changes. "" = no fields.
 func _inspect_shape(r: Dictionary) -> String:
-	var out: Array = [r["t"], r["i"], r.get("e", ""), tex_files.size()]
+	var out: Array = [r["t"], r["i"], r.get("e", "")]
 	match r["t"]:
 		"room":
 			var m: Dictionary = view.rooms[r["i"]]
@@ -1887,22 +1876,14 @@ func _inspect_enum(labels: Array) -> String:
 # A texture and, when there is one, its scale, turn and tint. get_spec gives its settings ({} = none), set_spec keeps them.
 func _inspect_texture(add: Callable, title: String, none: String, get_spec: Callable, set_spec: Callable) -> void:
 	var now: String = get_spec.call().get("t", "")
-	var ids: Array = [""]
-	ids.append_array(Textures.BUILT_IN.keys())
-	ids.append_array(Textures.library_ids())
-	for f in tex_files:
-		if f is String and Textures.is_valid_file(f):
-			ids.append("file:" + f)
-	if not now in ids:
-		ids.append(now)
 	var change := func(k: String, v) -> void:
 		var spec: Dictionary = get_spec.call().duplicate()
 		if spec.is_empty():
 			spec = {"t": "", "s": 1.0, "r": 0, "c": "ffffff"}
 		spec[k] = v
 		set_spec.call(spec if spec["t"] != "" else {})
-	add.call(title, TYPE_INT, func(): return maxi(0, ids.find(get_spec.call().get("t", ""))), func(v): change.call("t", ids[clampi(int(v), 0, ids.size() - 1)]),
-			"Your own pictures: Library > From my computer.", PROPERTY_HINT_ENUM, _inspect_enum(ids.map(func(id): return Textures.label(id) if id != "" else none)))
+	add.call(title, TYPE_STRING, func(): return str(get_spec.call().get("t", "")), func(v): change.call("t", str(v)),
+			"Opens the textures as pictures. Your own: Library > From my computer.", PROPERTY_HINT_NONE, "texture:" + none)
 	if now == "":
 		return
 	add.call(title + " scale", TYPE_FLOAT, func(): return float(get_spec.call().get("s", 1.0)), func(v): change.call("s", maxf(0.01, snappedf(v, 0.01))),
@@ -4734,6 +4715,7 @@ func _build_play_ui() -> void:
 	content.open_npc = _open_npc_dialog
 	content.open_fill = open_fill
 	content.open_looks = _open_looks
+	content.browse = browse
 	content.build(library_parts[false])
 	tool_parts["play:select"] = _part(tool_box)
 	var part := _part(tool_box)
@@ -7300,9 +7282,12 @@ func _fill_textures(files) -> void:
 	library.set_items(list, "texture")
 	if look_browser != null:
 		look_browser.set_items(list)
+	for what in ["texture", "sky"]:
+		if _browsers.has(what):
+			_browse_items(what)
 	view.tex.failed.clear()  # a new list retries files that failed before
 	if builder != null:
-		builder.set_sky_pictures()
+		builder.sync_sky()
 	if pending_texture in tex_ids:  # just uploaded
 		match pending_slot:
 			"sticker":
@@ -7401,24 +7386,44 @@ func _open_look(slot: String) -> void:
 	_popup_look(look_buttons[slot])
 
 
-# The same window for just a texture (the Generator): `done` gets the picked one's id.
-# none: what a button for "" is called ("" = no such button).
-func pick_texture(from: Control, title: String, now: String, done: Callable, none := "") -> void:
-	_make_look_popup()
-	look_edit.visible = false
-	look_none.visible = none != ""
-	look_none.text = none
-	look_title.text = title
-	look_browser.set_current(now)
-	look_done = done
-	_popup_look(from)
+# Opens the picture browser (asset_viewer.gd) to choose for `title`: what = "texture", "object"
+# or "sky"; now = what it has. done gets the id, "" for none (what that is called; "" = no such
+# button). several: more than one can be used, done gets a list of ids.
+func browse(what: String, title: String, now: String, done: Callable, none := "", several := false) -> void:
+	if not _browsers.has(what):
+		var b := AssetBrowser.new()
+		b.visible = false
+		add_child(b)
+		b.setup("object" if what == "object" else "texture", "")
+		b.picked.connect(func(id: String): _browse_done.call(b.picked_ids() if b.several else id))
+		b.none_picked.connect(func(): _browse_done.call(""))
+		b._group.select(1 if what == "sky" else 0)  # (skies have no tags)
+		_browsers[what] = b
+		_browse_items(what)
+	var list = _browsers[what]
+	list.asked = title
+	list.none = none
+	list.several = several
+	list.set_current(now)
+	_browse_done = done
+	list.browse()
+
+
+func _browse_items(what: String) -> void:
+	match what:
+		"texture":
+			_browsers[what].set_items(tex_list, "", true)
+		"object":
+			_browsers[what].set_items(ObjectPicker.all(), "", true)
+		"sky":
+			var lib := Textures.library()
+			var skies: Array = lib.keys().filter(func(id): return lib[id]["category"] == "sky")
+			_browsers[what].set_items(skies.map(func(id): return {"id": id, "name": id.get_file().get_basename(), "label": id.get_file().get_basename(), "pack": "Skies"})
+					+ tex_list.filter(func(t): return t["pack"] == "Your files"), "", true)
 
 
 func _make_look_popup() -> void:
 	look_of = ""
-	look_done = Callable()
-	if look_none != null:
-		look_none.visible = false
 	if look_popup == null:
 		look_popup = PopupPanel.new()
 		add_child(look_popup)
@@ -7437,17 +7442,11 @@ func _make_look_popup() -> void:
 		look_browser.setup("texture", "Search textures (name, tag or pack)", 260.0)
 		look_browser.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		look_browser.set_items(tex_list)
-		look_none = _button(box, "", func(): look_done.call(""))
-		look_none.tooltip_text = "No texture of yours: as it comes."
-		look_none.visible = false
 		look_edit = TextureLook.new()
 		box.add_child(look_edit)
 		look_edit.setup(self, "", "No texture", "New things come without a texture; objects and village walls keep the look they come with.", func(): _upload_for(look_of))
 		look_browser.picked.connect(func(id: String):
-			if look_done.is_valid():
-				look_done.call(id)
-			else:
-				look_edit.use(id))
+			look_edit.use(id))
 		look_edit.changed.connect(func():
 			if look_of != "":
 				looks[look_of] = look_edit.spec()
@@ -7491,6 +7490,8 @@ func _on_tex_icon(id: String) -> void:
 	library.icon_ready(id)
 	stickers_ui.icon_ready(id)
 	pictures_ui.icon_ready(id)
+	if builder != null and id == str(view.sky.get("t", "")):
+		builder.show_sky()
 	if tool == "pictures" and prop_preview_kind == _prop_kind() and prop_preview_kind.ends_with("|" + id):
 		prop_preview_kind = ""  # what is at the mouse was made without it
 		_update_preview(get_viewport().get_mouse_position())

@@ -2038,6 +2038,11 @@ function isObjectKind(m) {
     || /^model:[0-9a-f]{16}$/.test(m) || /^[a-z0-9_]{1,30}$/.test(m));
 }
 
+// What a laid item looks like: an object of the game, or a model of the asset library.
+function laidLook(k) {
+  return PROP_KINDS.includes(k) || (isObjectKind(k) && k.startsWith("asset:")) ? k : "chest";
+}
+
 function cleanText(t, max, multiline) {
   const re = multiline ? /[\u0000-\u0009\u000b-\u001f]/g : /[\u0000-\u001f]/g;
   return typeof t === "string" ? t.replace(re, "").trim().slice(0, max) : "";
@@ -2081,7 +2086,7 @@ async function readLoot(fileName) {
     const ref = cleanRef(l && l.ref), money = l && typeof l.money === "string" ? l.money : ""; // money: where it goes on a character
     if (!(ref || money) || !Number.isFinite(l.x) || !Number.isFinite(l.z)) continue;
     list.push({ id: String(nextLootId++), ...(money ? { money } : { ref }), name: cleanText(l.name, 200) || "Item", count: Math.max(1, Math.round(Number(l.count) || 1)),
-      x: l.x, z: l.z, y: Number.isFinite(l.y) ? l.y : 0, look: PROP_KINDS.includes(l.look) ? l.look : "chest", ...(typeof l.join === "string" ? { join: l.join } : {}) });
+      x: l.x, z: l.z, y: Number.isFinite(l.y) ? l.y : 0, look: laidLook(l.look), ...(typeof l.join === "string" ? { join: l.join } : {}) });
   }
   return list;
 }
@@ -2727,7 +2732,7 @@ async function fillPlace(from, msg) {
   const loot = await lootOf(scene);
   const lay = (at, what, count, look) => {
     const l = { id: String(nextLootId++), ...what, count, x: Math.round(Number(at.x) * 100) / 100, z: Math.round(Number(at.z) * 100) / 100,
-      y: Math.max(0, Math.round((Number(at.y) || 0) * 100) / 100), look: PROP_KINDS.includes(look) ? look : "chest" };
+      y: Math.max(0, Math.round((Number(at.y) || 0) * 100) / 100), look: laidLook(look) };
     loot.push(l);
     lootIds.push(l.id);
   };
@@ -5067,7 +5072,7 @@ async function handle(from, msg) {
           count: Math.max(1, Math.round(Number(msg.count) || 1)),
           x: Math.round(x * 100) / 100, z: Math.round(z * 100) / 100,
           y: Math.round((Number(msg.y) || 0) * 100) / 100, // (below 0 in dug-out ground)
-          look: PROP_KINDS.includes(msg.look) ? msg.look : "chest",
+          look: laidLook(msg.look),
         });
         send({ to: from, type: "loot-laid", scene: sceneName, id }); // (so that the GM's game can undo it)
         await lootChanged(sceneName);
@@ -8863,7 +8868,7 @@ async function importPlaced(raw, fileName, folder) {
   if (lay.length) {
     const items = await lootOf(fileName);
     for (const l of lay)
-      items.push({ id: String(nextLootId++), ref: { src: "world", id: had.items[l.item].id }, name: had.items[l.item].name, count: l.count, x: l.x, z: l.z, y: l.y, look: PROP_KINDS.includes(l.look) ? l.look : "chest" });
+      items.push({ id: String(nextLootId++), ref: { src: "world", id: had.items[l.item].id }, name: had.items[l.item].name, count: l.count, x: l.x, z: l.z, y: l.y, look: laidLook(l.look) });
     await lootChanged(fileName);
   }
   if (placeNow.length || lay.length) await foundry(Campaign.remember, { fileName, done: [...had.done, ...[...creatures, ...loot].filter(isNew).map((e) => e.mark)] });
