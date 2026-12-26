@@ -3682,7 +3682,7 @@ func _update_enemies(list: Array, all := true) -> void:
 				en_node.position = Vector3(target.x, view.floor_under(Vector2(target.x, target.z), elev), target.z)
 		en["elev"] = elev
 		en["name"] = str(e.get("name", ""))
-		en["unknown"] = bool(e.get("u", false))  # its name is hidden from us: this is "Unknown creature 2"
+		en["unknown"] = bool(e.get("u", false))  # its name is hidden from us: this is "Unknown Creature"
 		en["shown"] = bool(e.get("ns", false))   # GM: players see its name
 		en["attitude"] = int(e.get("dp", -1))    # GM: 1 friendly, 0 neutral, -1 enemy
 		var path: Array = en.get("path", [])
@@ -3984,7 +3984,8 @@ func _label_enemy(en: Dictionary) -> void:
 	# Our target stands out by its label.
 	var key = enemies.find_key(en)
 	var mine: bool = _playing() and key != null and my_targets.has("e:" + str(key))
-	var said := "" if bool(en.get("unknown", false)) or _names_off() else str(en["name"])
+	# The dead have none, but for the one we aim at.
+	var said := "" if bool(en.get("unknown", false)) or _names_off() or (en["dead"] and not mine) else str(en["name"])
 	label.text = "> %s <" % said if mine else said
 	label.modulate = Color(0.6, 0.6, 0.6) if en["dead"] else Color(1, 0.9, 0.2) if mine else Color(1, 0.75, 0.7)
 	(en["node"] as Avatar).show_effects([] if en["dead"] else en.get("effects", []))
@@ -3994,7 +3995,7 @@ func _label_enemy(en: Dictionary) -> void:
 func _label_player(id: String) -> void:
 	var label: Label3D = others[id]["node"].label
 	var mine := _playing() and my_targets.has("p:" + id)
-	label.text = "" if _names_off() else ("> %s <" if mine else "%s") % str(others[id]["name"]) + ("\n(disconnected)" if bool(others[id].get("away", false)) else "") \
+	label.text = "" if _names_off() or (str(others[id].get("down", "")) == "dead" and not mine) else ("> %s <" if mine else "%s") % str(others[id]["name"]) + ("\n(disconnected)" if bool(others[id].get("away", false)) else "") \
 			+ ("\n(dead)" if str(others[id].get("down", "")) == "dead" else "\n(down)" if str(others[id].get("down", "")) != "" else "")
 	label.modulate = Color(0.3, 0.9, 1.0) if mine else Color.WHITE
 	(others[id]["node"] as Avatar).show_effects(others[id].get("effects", []))

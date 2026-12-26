@@ -583,7 +583,7 @@ func _name_controls(all: VBoxContainer) -> void:
 	var row := HFlowContainer.new()
 	box.add_child(row)
 	for b in [["Show all names", true, "Players see the names of all creatures that are in this scene now. New ones start hidden."],
-			["Hide all names", false, "Players see no creature's name in this scene, only \"Unknown creature\" with a number where one is needed."]]:
+			["Hide all names", false, "Players see no creature's name in this scene, only \"Unknown Creature\" where one is needed."]]:
 		dm._button(row, b[0], func(): dm._send_here({"type": "enemy-names", "on": b[1]})).tooltip_text = b[2]
 
 

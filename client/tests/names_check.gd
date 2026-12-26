@@ -157,6 +157,32 @@ func _player(steps: Array) -> void:
 			_check(not _label("a").contains("nknown") and _label("a").contains(">"), "  and is marked, without a name")
 			m.my_targets = []
 			m._label_targets()
+	_dead_ones("player", _shown_name(), true)
+
+
+func _shown_name() -> String:
+	return "" if m.enemies["a"]["unknown"] else str(m.enemies["a"]["name"])
+
+
+# Nothing stands above the dead, but for a body a player aims at.
+func _dead_ones(who: String, name: String, aims: bool) -> void:
+	var other: Dictionary = m.others.values()[0] if not m.others.is_empty() else {}
+	m.enemies["a"]["dead"] = true
+	if not other.is_empty():
+		other["down"] = "dead"
+	m._label_targets()
+	_check(_label("a") == "" and (other.is_empty() or other["node"].label.text == ""), "%s: nothing stands above the dead" % who)
+	if aims:
+		m.my_targets = ["e:a"] + ([] if other.is_empty() else ["p:" + str(m.others.keys()[0])])
+		m._label_targets()
+		_check(name != "" and _label("a") == "> %s <" % name, "%s: aimed at, a body has the name that was shown: %s" % [who, _label("a")])
+		_check(other.is_empty() or str(other["node"].label.text).contains(str(other["name"])), "%s: a dead character too" % who)
+		m.my_targets = []
+	m.enemies["a"]["dead"] = false
+	if not other.is_empty():
+		other["down"] = ""
+	m._label_targets()
+
 
 
 func _gm_screen(steps: Array) -> void:
@@ -168,6 +194,7 @@ func _gm_screen(steps: Array) -> void:
 		await _wait(8)
 		for id in step["labels"]:
 			_check(_label(id) == str(step["labels"][id]), "GM, %s: above %s stands \"%s\"" % [step["step"], id, _label(id)])
+	_dead_ones("GM", "Skeleton Minion 1", false)
 	_check(not steps[0]["labels"].keys().any(func(id): return hp.search(_label(id)) != null), "GM: no hit points above creatures")
 	dm._set_selection(["a"])
 	await _wait()

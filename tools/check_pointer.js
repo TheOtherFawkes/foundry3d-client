@@ -25,7 +25,7 @@ if (!shots) { console.log("Needs a screen: set SHOTS=<folder>."); process.exit(1
   await wait(1500);
   const gm = await enter("gm", bot);
   await until(() => gm.see("m.joined"), "the GM is in");
-  await gm.ask({ size: [1280, 800] });
+  await gm.ask({ size: [1920, 1080] }); // (smaller, the windows cover the spots it clicks)
   const mike = await enter("p1", bot);
   await until(() => mike.see("m.joined and m.load_state == ''"), "a player is in", 30);
   await mike.ask({ size: [1280, 800] });
@@ -106,7 +106,7 @@ if (!shots) { console.log("Needs a screen: set SHOTS=<folder>."); process.exit(1
   await pingAs({ tokenId: goblin.id }, "Goblin", "the GM plays a creature whose name players know");
   await show(false);
   await until(() => mike.see("m.enemies.values()[0]['name'].begins_with('Unknown')"), "the GM hides its name", 5);
-  await pingAs({ tokenId: goblin.id }, "Unknown creature 1", "the GM plays it again");
+  await pingAs({ tokenId: goblin.id }, "Unknown Creature", "the GM plays it again");
   await gm.ask({ mouse: { at: [spot], up: false } });
   await until(async () => (await pings(mike))[0]?.[3] === "GM", "and back above the map it is the GM", 4);
   await gm.ask({ mouse: { at: [spot], held: true } });

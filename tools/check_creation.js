@@ -93,6 +93,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   check((await you(annGame)) === "You are Ann the Bold" && !(await annGame.see("m.char_creator.is_open()")), "... as " + (await you(annGame)));
   check(await annGame.see("m.others.has('p1') and m.looks.has('p1')"), "... and sees how the others look");
   leave("p2", bot);
+  await annGame.see("m._leave_game('')"); // (or it goes on saying "here", and they are back)
   const long = "Grimwald Aethelred von Schattenburg zu Untergrund the Thrice Cursed";
   await mike.see("m.hud.change('downloads', {'hidden': true})"); // (the stand-in has no library files, so it would stay)
   const order = ["Grimwald", "Skeleton Minion 1", "Skeleton Minion 2", "Skeleton Warrior 1", "Ann the Bold", "Skeleton Mage 1"];

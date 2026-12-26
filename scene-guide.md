@@ -82,12 +82,14 @@ Moving characters as the GM (Play mode, Select): drag a player's character, a cr
 
 ### Names and hit points of creatures
 
-- Players see nothing above a creature until the GM shows its name. This goes for friendly ones too, for new ones, and for all that were placed before. In texts such as the turn order it is "Unknown creature 2".
+- Players see nothing above a creature until the GM shows its name. This goes for friendly ones too, for new ones, and for all that were placed before. In texts such as the turn order it is "Unknown Creature".
 - One or several: pick them in Play mode, then Selection > **Name shown to players**. All in the scene: World window in Play mode, **Show all names** / **Hide all names**. It can be switched back at any time and stays as set after a restart.
 - It is Foundry's own setting of the token ("Display Name"): "Hovered by Anyone" and "Always for Everyone" show it in the game too.
 - **Names** in the bottom line only switches the names on the GM's own screen. While the GM plays a character, they see what its player sees.
 - Hit points of creatures are never shown above them or told to players. The GM finds them in Selection.
 - Players' characters always show their names.
+- Nothing stands above the dead. Click a body to aim at it, and its name shows, if it was ever shown to players.
+- **Light** in Selection (Play mode) says how well lit the picked ones are: fully lit (within a light's bright range), low light (within its dim range) or darkness. Walls, shut doors and floors stop light; furniture doesn't. The scene's Base light counts as well: above 10 % it is low light everywhere, above 50 % fully lit. Without Lighting everything is fully lit.
 
 ### What a kind of creature looks like
 

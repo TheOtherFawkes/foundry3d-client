@@ -153,7 +153,8 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await until(async () => Math.abs((await other("p2", mike))[2] - sat[2] - 0.5) < 0.03, "she sits as before");
   await ann.ask({ key: "V" }); await wait(300);
   await ann.ask({ do: "m.look_editor.seat_sliders[0].value = 3" }); await wait(200);
-  await ann.press("Cancel"); await wait(500);
+  await ann.press("Cancel"); await wait(200);
+  await ann.press("Don't save"); await wait(500);
   check(Math.abs((await other("p2", mike))[2] - sat[2] - 0.5) < 0.03 && (await ann.see("m.riding.trial == null")), "Cancel leaves it");
 
   // ---------- Too much ----------

@@ -3,7 +3,7 @@
 //
 // Foundry's own "Display Name" of the token is the state (foundry.js getPositions `ns`): for
 // everyone = shown, anything else = hidden. Until a name is shown, players read
-// "Unknown creature 2"; the number stays with the creature (token flag foundry3d.unknown).
+// "Unknown Creature".
 // Everything the bot sends goes through view() (bot.js send), so texts of the rules modules
 // need nothing for it. Nothing in this file knows a game system.
 
@@ -13,13 +13,11 @@ const TYPES = new Set(["positions", "bodies", "turn-state", "attack-result", "hp
 // Texts in them in which a creature's name can stand.
 const TEXTS = new Set(["name", "names", "title", "text", "note", "notes", "message", "what", "vs", "result", "label", "how"]);
 const HP = ["hp", "maxHp", "hpBefore"];
-const UNKNOWN = "Unknown creature";
+const UNKNOWN = "Unknown Creature";
 
 // folk: () => the names of the players' characters, which are never hidden.
 module.exports = (folk = () => []) => {
-  const known = new Map(); // token id -> { name, base, scene, n, shown, body, gone, old: Set of earlier names }
-
-  const alias = (k) => (k?.n ? `${UNKNOWN} ${k.n}` : UNKNOWN);
+  const known = new Map(); // token id -> { name, base, scene, shown, body, gone, old: Set of earlier names }
 
   // Brings a scene's creatures up to date (getPositions). True if players have to be told anew.
   function learn(list, scene) {
@@ -28,7 +26,7 @@ module.exports = (folk = () => []) => {
     for (const e of list) {
       here.add(e.id);
       const k = known.get(e.id);
-      const now = { name: e.name, base: e.bn || "", scene, n: e.nn || 0, shown: !!e.ns, body: !!e.body, gone: false, old: k?.old || new Set() };
+      const now = { name: e.name, base: e.bn || "", scene, shown: !!e.ns, body: !!e.body, gone: false, old: k?.old || new Set() };
       if (k && !k.gone && (k.shown !== now.shown || k.name !== now.name)) changed = true;
       if (k && k.name !== now.name) now.old.add(k.name);
       known.set(e.id, now);
@@ -37,10 +35,10 @@ module.exports = (folk = () => []) => {
     return changed;
   }
 
-  // Creatures that a line of the dice log is about: [[id, name, base, n, shown]]. They may be gone.
+  // Creatures that a line of the dice log is about: [[id, name, base, (a number, no longer used), shown]]. They may be gone.
   function remember(list) {
-    for (const [id, name, base, n, shown] of list || []) {
-      if (!known.has(id)) known.set(id, { name, base, scene: null, n, shown: !!shown, body: false, gone: true, old: new Set() });
+    for (const [id, name, base, , shown] of list || []) {
+      if (!known.has(id)) known.set(id, { name, base, scene: null, shown: !!shown, body: false, gone: true, old: new Set() });
     }
   }
 
@@ -69,8 +67,7 @@ module.exports = (folk = () => []) => {
     const out = new Map();
     for (const [name, { ids }] of names) {
       // (shown ones stand for themselves, or "Goblin" would be found in "Goblin 2")
-      const one = known.get(ids[0]);
-      out.set(name, !ids.some((id) => hidden(id, own)) ? name : ids.length === 1 && one.name === name ? alias(one) : UNKNOWN);
+      out.set(name, ids.some((id) => hidden(id, own)) ? UNKNOWN : name);
     }
     return out;
   }
@@ -100,7 +97,7 @@ module.exports = (folk = () => []) => {
         if (v.chat && key !== "name") { out[key] = x; continue; } // what people write is theirs
         if (id && known.has(id) && !own.has(id) && HP.includes(key)) continue;
         if (key === "name" && id && known.has(id)) {
-          out.name = hidden(id, own) ? alias(known.get(id)) : x;
+          out.name = hidden(id, own) ? UNKNOWN : x;
           if (hidden(id, own)) out.u = 1; // not to be shown above it
         } else if (key === "name" && v.userId) out.name = x; // a player's character
         else if (!TEXTS.has(key)) out[key] = walk(x);
