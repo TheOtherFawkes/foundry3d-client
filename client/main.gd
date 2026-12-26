@@ -2098,6 +2098,8 @@ func _on_module_message(msg: Dictionary) -> void:
 				if not path.is_empty():
 					en["way_end"] = path[-1]
 					en["target"] = path[-1]  # (a short way ends before the next "positions")
+					en["elev"] = heights[-1]
+				en["path_ms"] = Time.get_ticks_msec()
 				en["leg"] = (en["node"] as Node3D).position
 				en["speed"] = maxf(float(msg.get("speed", ENEMY_SPEED)), 0.01)
 		"travel":
@@ -3667,13 +3669,16 @@ func _update_enemies(list: Array, all := true) -> void:
 			# A killing blow still on its way plays the death itself when it lands.
 			if not dead or int(en.get("pending", 0)) == 0:
 				(en["node"] as Node3D).set_dead(dead, false)
-		# Moved to another level (the DM, a script): jump there instead of following the ground
-		# (not while walking an ordered path there: stairs carry it up or down).
+		# It is somewhere else than here, and nobody told us a way (the DM, a script): it is put
+		# there. Walking there straight would lead through walls and rock.
 		var walking: Array = en.get("path", [])
-		if absf(float(en.get("elev", elev)) - elev) > 0.05 \
-				and (walking.is_empty() or (walking[-1] as Vector3).distance_to(target) > 0.05):
-			var en_node: Node3D = en["node"]
-			en_node.position.y = view.ground_at(Vector2(en_node.position.x, en_node.position.z), elev)
+		var en_node: Node3D = en["node"]
+		if (walking.is_empty() or (walking[-1] as Vector3).distance_to(target) > 0.05) and not riding.moves(id) \
+				and Time.get_ticks_msec() - int(en.get("path_ms", -10000)) > 2500:
+			var off := Vector2(en_node.position.x, en_node.position.z).distance_to(Vector2(target.x, target.z))
+			if (off > 1.5 and there == null) or absf(en_node.position.y - view.floor_under(Vector2(target.x, target.z), elev)) > 0.6 + off:
+				en["path"] = []
+				en_node.position = Vector3(target.x, view.floor_under(Vector2(target.x, target.z), elev), target.z)
 		en["elev"] = elev
 		en["name"] = str(e.get("name", ""))
 		en["unknown"] = bool(e.get("u", false))  # its name is hidden from us: this is "Unknown creature 2"

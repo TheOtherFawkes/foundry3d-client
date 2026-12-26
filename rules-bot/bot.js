@@ -5202,13 +5202,8 @@ async function handle(from, msg) {
         if (msg.turn && b?.walk) ({ x, z, y } = behave.where(b)); // only turned: it stays where it is seen
         const its = await foundry(F.enemyMove, { sceneId: syncSceneId, id, x, z, rot, y });
         // It stays there, and the area it wanders in goes along.
-        if (b && !msg.turn) {
-          fallsOff(enemyKey(id), home.name);
-          riders.unhook(home, id, false);
-          const driver = riders.driverOf(home, id);
-          if (driver) await placeBeing(home, driver, { x, z, y: y ?? b.at.y });
-        }
         const own = b && (msg.turn ? behave.held(home, id) && null : behave.moved(home, id, { x, z, y: y ?? b.at.y }));
+        if (b && !msg.turn) creatureJumped(home, id, { x, z, y: y ?? b.at.y }); // it stands there at once: nobody sees it walk
         if (own) await foundry(F.behaveSet, { sceneId: syncSceneId, list: [{ id, behave: JSON.stringify(own) }] });
         stateNow(its).movedFrom.delete(String(msg.id || "")); // the GM's own place for it counts now
         await broadcastPositions();
