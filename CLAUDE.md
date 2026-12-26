@@ -1401,3 +1401,10 @@ Build order (set 2026-12-12; one step per build):
 - Below 3 squares a second models walk instead of jog (`avatar.gd STROLL_SPEED`).
 - Not changed: distances in fights, animals and vehicles that are driven (their own speed), drifting within the group on travel scenes, and creatures.
 - Check: `node tools/check_walk.js`.
+
+### Opened scenes start over what is built (owner report, built 2026-12-26, awaiting the owner's test)
+
+- **Owner's words:** "Loading scenes regularly throws the camera in a completely random location." Nothing had ever moved it: it stayed where the last scene left it, and on travel scenes it goes along with the party, thousands of squares away.
+- `dm_mode.gd look_at_built()` = the view of every scene that is opened or new (not Reload scene); the build level starts at 0 again. `_built_box` leaves out a few things far from all others. A new kind of thing one builds with needs its line there.
+- Shift+Home, or F with nothing picked, goes there at any time.
+- Check: `tests/view_check.tscn` (`xvfb-run`).

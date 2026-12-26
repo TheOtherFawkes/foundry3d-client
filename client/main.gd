@@ -2133,6 +2133,9 @@ func _on_module_message(msg: Dictionary) -> void:
 			view.road.trip = {"p": bool(msg.get("p", false)), "on": bool(msg.get("on", false)), "s": float(msg.get("s", 0.0)), "v": maxf(0.0, float(msg.get("v", 0.0)))}
 			if is_dm:
 				dm.travel_ui.sync()
+				if dm.await_party:
+					dm.look_at_built()
+					dm.await_party = false
 		"route-get":
 			_answer_route(msg)
 		"place-get":
