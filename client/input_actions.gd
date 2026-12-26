@@ -238,6 +238,19 @@ static func is_typing(from: Node) -> bool:
 	return from.is_inside_tree() and _text_focused(from.get_tree().root)
 
 
+# A field one is done typing in (Enter, Esc) gives the keyboard back. Godot leaves it with the
+# focus, and then no hotkey worked any more, Esc neither, until the map was clicked.
+static func let_go_when_done(c: Control) -> void:
+	if not c is LineEdit or c.has_meta("lets_go"):
+		return
+	c.set_meta("lets_go", true)
+	(c as LineEdit).editing_toggled.connect(func(on: bool):
+		if not on:
+			(func():
+				if is_instance_valid(c) and c.has_focus() and not (c as LineEdit).is_editing():
+					c.release_focus()).call_deferred())
+
+
 # True if a text field has focus in vp or in a visible window embedded in it.
 static func _text_focused(vp: Viewport) -> bool:
 	var f := vp.gui_get_focus_owner()

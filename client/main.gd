@@ -316,6 +316,7 @@ var roll_label                 # rolls and answers, a line in the messages (hud.
 func _ready() -> void:
 	add_child(DebugLog.new())  # first: the debug log (user://debug/<session>/) catches everything after it
 	InputActions.setup()  # named key actions first: every panel and hotkey uses them
+	get_viewport().gui_focus_changed.connect(InputActions.let_go_when_done)
 	get_tree().set_auto_accept_quit(false)  # closing the window asks first when the GM has unsaved changes (_notification)
 	link = FoundryLink.new()
 	add_child(link)
