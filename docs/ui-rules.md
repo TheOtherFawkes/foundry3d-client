@@ -322,7 +322,7 @@ window managers take Alt. While Alt is held in Scene mode the game holds the poi
 | 1-0 | Hotkey slots (more slots get their keys in Settings > Controls) |
 | C / V / M | Character window / its tab Look / Macros |
 | T / N | Chat and dice / Handouts |
-| L | Light or douse the torch |
+| L | Take the torch in the hand / put it away |
 | Q | Animations of your own character (wave, bow, sit ...) |
 | R, F, G, H, J, K | The choices of a roll that waits for an answer |
 | X / Shift+X | Your next / previous character (in a fight: the one whose turn it is) |

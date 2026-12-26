@@ -2079,6 +2079,18 @@ async function listContent({ kind, query, source, rules }) {
   };
 }
 
+// The light of an item in the world or a compendium (core.js lightSettings) and what it counts under; light null: it can't be held. light: from now on
+// the light of every item of its name, wherever it is, but for those that were given another one by themselves.
+async function itemLight({ src, id, light = null }) {
+  const item = src === "world" ? game.items.get(id) : await game.packs.get(src)?.getDocument(id);
+  if (!item || item.documentName !== "Item") throw new Error("That item is no longer in Foundry.");
+  if (light && foundry3dCore.lightSettings(item)) {
+    await game.user.setFlag("foundry3d", "itemLights", JSON.stringify({ ...foundry3dCore.lightsByName(), [foundry3dCore.nameKey(item)]: light }));
+    if (src === "world" && item.getFlag("foundry3d", "light")) await item.unsetFlag("foundry3d", "light");
+  }
+  return { name: foundry3dCore.nameKey(item), light: foundry3dCore.lightSettings(item) };
+}
+
 // A creature for placing: a world actor as it is, or a compendium one imported
 // once into the "3D Enemies" folder (found again by its source). Returns its id.
 async function contentEnemy({ src, id }) {
@@ -2612,6 +2624,7 @@ module.exports = {
   tokenVision,
   getPositions,
   hideToken,
+  itemLight,
   tokenTorch,
   rollAbility,
   installCards,

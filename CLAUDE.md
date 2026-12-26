@@ -1246,7 +1246,7 @@ Build order (set 2026-12-12; one step per build):
 - Messages: `ride-set {ids, change}` from the GM or its owner, `haul-set {scene, id, by, gap}` (by "" = let go); positions carry `hl`.
 - **Objects from Scene mode (owner ask, 2026-12-25):** "Vehicle or mount" on picked objects (`client/dm_object_ride.gd`) makes a creature of each (GM `object-ride {scene, objects}` -> `object-rode {scene, ids, objects}`), because objects can't move or hold anything. Same place, size, turn and texture (look key `spec`); the object goes as one undo step (snapshot key `ride`), and Undo deletes the creature. Actor type: `companions.vehicleType`. The vehicle settings show in both modes. Check: `tools/check_object_ride.js`.
 - `vehicle_box.gd` is one set of controls for Selection and the sheet: never make a second one.
-- **Torches:** the module's rule `torch` and `data/hands.json`. `foundry.js toggleTorch` asks only for the module's own torch; a light set on the token in Foundry (lanterns) stays as it was. `bot.js torchesOut` puts it out whenever the actor changed and no torch is held.
+- **Torches:** see "Every item its own light".
 - **Own seats (owner ask, 2026-12-25):** V > Seat while riding (`look_editor.gd _build_seat`), `seat-set {at: [right, up, back, turn]}`, kept in the vehicle's token flag `foundry3d.seats` by who they are, so it is remembered for each animal or vehicle; positions `rv.p`. While the character editor is open the camera is its own: nothing else may call `main._update_camera()` then (riding.gd did, and the picture jumped).
 - **Weight:** a warning only, it never refuses anything ("the entire party mount an ultra-strong baby monkey"). `bot.js weigh` asks the module's rule `load` (riders' bodies, all they have, the cargo); the GM's "Carries up to" (`ride.c`) goes first. Positions `ld` [weight, most, unit]. Mörk Borg has no weights for bodies: those in `data/load.json` are ours.
 - **Either hand (owner, 2026-12-25: "They should be mirrored and allowed in any hand"):** nothing may tie an item to one hand. Item flag `foundry3d.hand`, else the usual one; two one-handed weapons are fine. `character_parts.gd in_hand` mirrors the mesh itself (Godot doesn't light a mirrored transform); `mirror_clip.gd` makes the left-handed attack from the usual one, on any skeleton. Check: `tests/either_hand_check.tscn`.
@@ -1313,3 +1313,12 @@ Build order (set 2026-12-12; one step per build):
 - Selection > Breathes and walks, only for those that move by `whole_moves.gd`; Set for its kind = all of the same actor, new ones too. `rules-bot/core.js lively` decides: token flag `foundry3d.lively`, else the kind's actor flag, else on, but off for vehicles that are pulled or look like an object. Only what differs from the kind is kept on the token.
 - Off = no breathing, no steps or hops, whatever "Gets along" says; attacks, falling over and Animate still show. Positions carry `nb: 1`. Messages (GM): `lively-set {ids, on, kind?}`; `enemy-place` entries may carry `lively`.
 - Check: `node tools/check_vehicles.js`.
+
+### Every item its own light, L equips the torch (owner report, built 2026-12-26, awaiting the owner's test)
+
+- **Owner's words:** "The light players shed should be based on the item that sheds it"; "Pressing L should automatically equip/unequip the torch, not just turn it on and off. By default, it should replace the left-hand item, with the player able to change this on the equip screen"; "Items that shed light should always display their light settings on the item select menu."
+- Held or worn = lit; there is no lighting apart from that. `core.js lightSettings` is the one answer to what light an item gives (item flag, the GM's setting for that name, the module's `itemLight`, the plain torch); `foundry.js tokenTorch` puts it on the token (flag `foundry3d.itemLight` = given by the game), `bot.js heldLights` whenever an actor changed.
+- By name: flag `foundry3d.itemLights` of the bot's user. Which torch and which hand: actor flag `foundry3d.torch`.
+- Metres in items and messages, squares in `positions` (`lt`).
+- Objects of the scene: `clutter_editor.gd keep_lights`, for the Clutter window and Selection.
+- Checks: `node tools/check_hauling.js`, `tools/check_laid.js`.

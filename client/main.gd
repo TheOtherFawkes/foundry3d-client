@@ -2045,7 +2045,7 @@ func _on_module_message(msg: Dictionary) -> void:
 				sheet.edit.on_message(msg)
 				if bool(msg.get("changed", false)):
 					dm.stats_changed()
-		"turn-rules", "enemy-types", "enemy-sheet", "enemy-ranges", "orders-done", "content-list", "content-created", "content-result", "loot-laid", "fill-info", "fill-list", "fill-placed", "shop-stock",\
+		"turn-rules", "enemy-types", "enemy-sheet", "enemy-ranges", "orders-done", "content-list", "content-created", "content-result", "item-light", "loot-laid", "fill-info", "fill-list", "fill-placed", "shop-stock",\
 				"texture-list", "asset-saved", "asset-failed", "music-list", "music-changed", "music-added", "music-made", "sound-files":
 			if str(msg.get("kind", "")) in ["picture", "handout", "splash"]:
 				if msg["type"] == "asset-failed":

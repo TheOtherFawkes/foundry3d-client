@@ -256,6 +256,11 @@ func _control(parent: Node, f: Dictionary, at: String) -> Control:
 		"bool":
 			c = CheckBox.new()
 			c.focus_mode = Control.FOCUS_NONE
+		"color":
+			c = ColorPickerButton.new()
+			c.focus_mode = Control.FOCUS_NONE
+			c.edit_alpha = false
+			c.custom_minimum_size.y = 26
 		"choice":
 			c = OptionButton.new()
 			c.focus_mode = Control.FOCUS_NONE
@@ -282,7 +287,11 @@ func _control(parent: Node, f: Dictionary, at: String) -> Control:
 		c.set("editable", false)
 		c.tooltip_text = "This text is too long for the game: edit it in Foundry."
 		return c
-	if c is CheckBox:
+	if c is ColorPickerButton:
+		c.popup_closed.connect(func():
+			if c.color.to_html(false) != str(c.get_meta("was")):
+				_set_value(e, c.color.to_html(false)))
+	elif c is CheckBox:
 		c.toggled.connect(func(on: bool): _set_value(e, on))
 	elif c is OptionButton:
 		c.item_selected.connect(func(i: int): _set_value(e, e["field"]["c"][i][0]))
@@ -309,7 +318,11 @@ func _rebuild() -> void:
 func _put(c: Control, f: Dictionary) -> void:
 	var differs := int(f.get("m", 0)) == 1
 	var v = f.get("v")
-	if c is CheckBox:
+	if c is ColorPickerButton:
+		if not c.get_popup().visible:
+			c.color = Color.from_string(_text(v), Color.WHITE)
+			c.set_meta("was", "" if differs else c.color.to_html(false))
+	elif c is CheckBox:
 		c.set_pressed_no_signal(not differs and _text(v) in ["true", "1"])
 		c.text = DIFFERS if differs else ""
 	elif c is OptionButton:

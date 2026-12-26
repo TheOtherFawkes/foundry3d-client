@@ -75,6 +75,18 @@ async function stats({ who, all, item: wanted, change, METRES = 1.5 }) {
       const p = foundry3dCore.moneyAt(doc, m.path);
       if (p !== m.path) add({ p, l: m.label, k: "number", h: "What it carries: it can be traded, and taken from its body." });
     }
+    // The light it gives while it is held or worn (core.js lightSettings): what counts now, wherever that was set.
+    const light = doc.documentName === "Item" ? foundry3dCore.lightSettings(doc) : null;
+    if (light) {
+      const at = (k) => "flags.foundry3d.light." + k;
+      for (const k in light) foundry.utils.setProperty(source, at(k), light[k]);
+      add({ p: at("on"), l: "Gives light", g: "Light", k: "bool", h: "Whoever holds or wears it lights up the place." });
+      if (light.on) {
+        add({ p: at("bright"), l: "Bright (m)", g: "Light", k: "number", h: "Bright light up to this far from whoever holds it." });
+        add({ p: at("dim"), l: "Dim (m)", g: "Light", k: "number", h: "From there the light is dim, and gone this far from whoever holds it." });
+        add({ p: at("color"), l: "Colour", g: "Light", k: "color", h: "The light's colour." });
+      }
+    }
     // What they have in a turn of a fight (turns.js), as text: "12", "+3", "x2".
     const T = globalThis.foundry3dTurns;
     if (T) {
@@ -147,6 +159,7 @@ async function stats({ who, all, item: wanted, change, METRES = 1.5 }) {
       return n;
     }
     if (f.k === "bool") return !!v;
+    if (f.k === "color" && !/^[0-9a-f]{6}$/i.test(v)) throw new Error(`${f.l} is six digits or letters, such as ffa04a.`);
     if (f.k === "json") {
       try { return JSON.parse(v); } catch { throw new Error(`${f.l}: that isn't valid JSON.`); }
     }

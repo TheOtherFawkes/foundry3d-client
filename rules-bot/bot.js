@@ -5062,6 +5062,20 @@ async function handle(from, msg) {
         send({ to: from, type: "content-result", text: `Gave ${count > 1 ? count + " x " : ""}${r.name} to ${target.character.name}.` });
         break;
       }
+      case "item-light-get":
+      case "item-light-set": {
+        // How far an item of this name lights up the place when it is held, in metres.
+        requireDm(from);
+        const laid = msg.item?.laid && sceneOf(msg.item) ? (await lootOf(sceneOf(msg.item))).find((i) => i.id === String(msg.item.laid)) : null;
+        const ref = cleanRef(laid ? laid.ref : msg.item?.ref), l = msg.type === "item-light-set" && isRecord(msg.light) ? msg.light : null;
+        if (!ref) break; // (such as silver, which is no item)
+        const far = (v) => Math.max(0, Math.round((Number(v) || 0) * 100) / 100);
+        if (l && !/^[0-9a-f]{6}$/i.test(l.color)) throw new Error("That is no colour.");
+        const { name, light } = await foundry(F.itemLight, { ...ref, light: l && { on: l.on === true, bright: far(l.bright), dim: Math.max(far(l.bright), far(l.dim)), color: l.color.toLowerCase() } });
+        for (const to of l ? dms.keys() : [from]) send({ to, type: "item-light", item: msg.item, name, light });
+        if (l) await lightsChanged();
+        break;
+      }
       case "loot-place": {
         requireDm(from);
         const sceneName = sceneOf(msg);
@@ -7008,6 +7022,12 @@ async function heldLights(keys) {
     const r = s && await foundry(F.tokenTorch, { sceneId: s.sceneId, tokenId: s.tokenId, metres: Systems.METRES }).catch(() => null);
     if (r?.changed && sessions.get(key) === s) await showLight(s, key, "", r);
   }
+}
+
+// The GM changed what gives how much light.
+async function lightsChanged() {
+  await heldLights([...sessions.keys()]);
+  for (const key of sessions.keys()) await sendSheets(key);
 }
 
 async function showLight(s, key, from, { light, name }) {

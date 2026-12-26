@@ -53,7 +53,9 @@ Updates never touch that folder. Changes count from the next start of the bot.
       loot({ actor }) { ... },
       async hands({ actor, free, itemId }) { ... },
       load({ actor, riders }) { ... },
-      torch({ actor }) { ... },
+      itemLight({ item }) { ... },
+      lights({ actor }) { ... },
+      async hold({ actor, item, hand, ifRoom }) { ... },
       testPenalty({ actor, ability, place }) { ... },
       effects({ actor }) { ... },
       turn({ actor, kind, used, place }) { ... },
@@ -260,6 +262,9 @@ shows its description from Foundry and all its buttons. `note` stands beside the
 is equipped, `groups: ["Weapons"]` are the filters above the list (shown with `search: true`, together with a search field),
 `row` the buttons on its line and `more` the rarer ones that only show once it is clicked (both as in a `row` below).
 
+A tab may have `top`, a row above its list made of the parts below. An item in the list may have `color` ("rrggbb"): a
+dot in the colour of the light it gives.
+
 `left` and `right` are columns, lists of blocks (`{ left, right }` without `tabs` is a sheet with one tab):
 
 - `{ line: true }`, `{ section: "WEAPONS" }`, `{ text, size, tone: "head" | "warn" | "soft", wrap, tip }`
@@ -273,7 +278,7 @@ is equipped, `groups: ["Weapons"]` are the filters above the list (shown with `s
 
 **act** does what a button says and returns `{ text }` (with `rolled: true` if dice decided it, so that it can be
 hidden from players), or null for what the game does itself: `hp` (`delta`), `use` (one of `quantity` less). The kinds
-`test`, `attack`, `macro`, `torch` and those in `useKinds` never come here. Players keep buttons on hotkeys: don't rename kinds.
+`test`, `attack`, `macro`, `torch`, `torch-item` (`itemId`), `torch-hand` (`hand`) and those in `useKinds` never come here. Players keep buttons on hotkeys: don't rename kinds.
 
 ### Importing sheets
 
@@ -512,13 +517,24 @@ warning. The GM's own "Carries up to" goes before `most`. Without this rule the 
 (`usual`, or `byName` with a word of the name), `most` by such a word, else the container's own capacity or
 Strength + `strengthPlus`. It counts in the system's own item spaces.
 
-**torch** (at once) returns why this one can't light a torch now, or "". The torch goes out as soon as it returns
-a reason. Without this rule anybody can light one. A light that was set on the token in Foundry is no torch and
-isn't asked about.
-
-For Mörk Borg `data/hands.json`: `torches` = words that make an item a torch, `byName` = `{ "<item>": hands }` where it
-isn't what the item says (weapons have their own "Hands" in Foundry; all else takes one). How many hands there are is
+For Mörk Borg `data/hands.json`: `byName` = `{ "<item>": hands }` where it isn't what the item says (weapons have their own "Hands" in Foundry; all else takes one). How many hands there are is
 `hands` in `data/turn.json`.
+
+### Light
+
+What somebody has in their hands or wears lights up the place while it is there: the core puts the light on the token
+and takes it off again (`core.js`). What counts for an item: its own flag `foundry3d.light` `{ on, bright, dim, color }`
+(metres; `dim` = how far it reaches at all), else what the GM set for all items of that name, else the rule below,
+else the plain torch. A light that was set on the token in Foundry by hand stays until L is pressed.
+
+**itemLight** (at once) returns `{ on, bright, dim, color }` for an item, as far as it knows (`{}` = it gives none, but
+could be set to), or null when it can't be held or worn. Mörk Borg: `data/lights.json`, `kinds` by words of the name.
+**lights** (at once) returns what this actor has that gives light, `[{ item, on, hand }]`: `on` = it is held or worn,
+`hand` = it can be their torch. The first one is the torch until the player picks another. null = nobody asks (creatures).
+**hold** takes such an item in `hand` ("left" or "right"), putting away what is in its way, and returns the ids of
+that; `hand` "" puts it away; `ifRoom` = only if nothing has to go for it. The key L uses it: it takes the torch and
+puts it away, and takes up again what had to go.
+Without `lights` and `hold`, L gives the token a plain torch and takes it off.
 
 ## A module for another system
 
