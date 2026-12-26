@@ -309,7 +309,7 @@ Esc (with no window open and no target) opens the Game menu: Character, Look, Ch
 - **C opens the Character window.** The figure is on the left (drag turns it, the wheel comes closer); on the right are the tabs Character, Items, Abilities, Story and Look. What stands on the first three comes from the game system's module.
 - **Items:** click one to read what Foundry says about it, with all its buttons below. Search and the filters above the list narrow it down. Any button can be dragged to a hotkey.
 - **Story:** "Who I am" is the character's description in Foundry, "My notes" are the player's own. Both save by themselves and stay with the character in Foundry, where the GM can read them. A text with formatting (headings, pictures) is shown as it is; **Edit as plain text** keeps only its words once something is changed. If the GM changed the same text meanwhile, the player is asked which one stays.
-- **Look** (V goes straight there) changes how the character looks. Going to another tab or closing it doesn't lose what you changed: "Look *" means that it isn't saved yet. Save keeps it, Cancel drops it.
+- **Look** (V goes straight there) changes how the character looks. If you leave it with changes that aren't saved, it asks: Save (everyone sees it), Don't save (your changes are lost) or Keep editing.
 - The sheet translator imports Foundry characters or PDFs, including PDFs from online character generators. Scanned sheets aren't supported.
 - It guesses what each field is (HP and so on). Reassign any field it gets wrong.
 - Each finished mapping is saved. A PDF with exactly the same structure reuses it; anything else starts from the closest saved mapping.

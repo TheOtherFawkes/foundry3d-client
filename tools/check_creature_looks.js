@@ -166,6 +166,8 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   check((await gm.see(`${E}.look["tip"] == 90 and ${E}.look["lift"] == 1`)), "another kind of look keeps what is its kind's");
   check((await gm.see(`${E}.without_kind(${E}.look).has("tip")`)) === false, "... which isn't remembered for that object");
   await gm.press("Cancel");
+  await until(() => gm.see(`${E}._ask.visible`), "Cancel asks first");
+  await gm.press("Don't save");
   await wait(200);
   check((await now(a, "tip")) > 1.5, "cancelled: as before");
   await dress(a);

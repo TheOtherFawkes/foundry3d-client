@@ -117,6 +117,7 @@ var look_camera: LookCamera    # circles whoever is being dressed
 var preview_pending = null     # the newest look to show (applied a few times a second)
 var preview_timer := 0.0
 var look_saving := false
+var look_next := Callable()       # what comes once the look is saved (another tab)
 var look_drafts := {}              # changes on the Look tab that wait to be saved: _whose() -> {look, touched, seat}
 var my_char := ""                  # the Foundry actor (or placed creature) we are in
 var my_body: Avatar            # our own body in first person: no head, no shadow (avatar.gd view_mode 1)
@@ -487,10 +488,8 @@ func _ready() -> void:
 		if id != LookEditor.CharacterTabs.LOOK:
 			_look_to_sheet(id))
 	look_editor.character_tabs.closed.connect(func():
-		if look_editor.own:
-			_leave_look()
-		else:
-			look_editor.cancelled.emit())
+		_ask_leave_look())
+	look_editor.leave = _ask_leave_look
 	look_camera = LookCamera.new()
 	look_camera.main = self
 	look_editor.add_child(look_camera)
@@ -516,6 +515,7 @@ func _ready() -> void:
 		Avatar.ObjectFigure.remember(look_editor.without_kind(l))
 		if possessing:
 			look_saving = false
+			roll_label.text = "Look saved: everyone sees it now."
 			call_deferred("_close_look_editor")  # Play as: no answer comes to us; the character changes for everyone
 		var model := _model_file(l)
 		if model == "":
@@ -2331,6 +2331,7 @@ func _on_module_message(msg: Dictionary) -> void:
 					char_creator.on_error(text)
 				if look_saving:
 					look_saving = false
+					look_next = Callable()
 					look_editor.set_status(text)
 			elif making:
 				char_creator.on_error(text)
@@ -4207,7 +4208,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if look_editor.is_open():
 		if event.is_action_pressed("look") or event.is_action_pressed("cancel"):
-			_leave_look()
+			_ask_leave_look()
 			get_viewport().set_input_as_handled()
 		elif event.is_action_pressed("sheet"):
 			_look_to_sheet(sheet.tab)
@@ -4999,7 +5000,7 @@ func _open_look_editor() -> void:
 	_update_preview(0.0)
 
 
-# Away from the Look tab without Save or Cancel: what was changed waits there.
+# Something else closes the Look tab (another character is played): what was changed waits there.
 func _leave_look() -> void:
 	if not look_saving:
 		var look_draft: Dictionary = look_editor.draft()
@@ -5013,8 +5014,32 @@ func _leave_look() -> void:
 	_close_look_editor()
 
 
+# The player or GM closes the editor: what isn't saved is saved or lost, as they say. then: what comes after.
+func _ask_leave_look(then := Callable()) -> void:
+	if look_saving:
+		return  # (it closes when it is saved)
+	var go := func(yes: bool):
+		if not look_editor.is_open():
+			return
+		if yes:
+			look_next = then
+			if not look_editor.save():
+				look_next = Callable()
+		else:
+			look_editor.cancelled.emit()
+			if then.is_valid():
+				then.call()
+	if look_editor.draft().is_empty() and riding.trial == null:
+		go.call(false)
+	else:
+		look_editor.ask(go)
+
+
 func _look_to_sheet(id: String) -> void:
-	_leave_look()
+	_ask_leave_look(_show_sheet.bind(id))
+
+
+func _show_sheet(id: String) -> void:
 	sheet.show_tab(id)
 	if not sheet.is_open():
 		sheet.toggle()
@@ -5025,6 +5050,9 @@ func _close_look_editor() -> void:
 	look_editor.close()
 	riding.trial = null
 	look_saving = false
+	if look_next.is_valid():
+		look_next.call_deferred()
+		look_next = Callable()
 	if look_then.is_valid():
 		look_then = Callable()
 		dm.looks_window.back()
@@ -5487,7 +5515,7 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if not npc_edit.is_empty() and event.is_action_pressed("cancel"):
-		_close_npc_edit()  # the GM was dressing an NPC: Esc closes without saving
+		_ask_leave_look()  # the GM was dressing an NPC
 		get_viewport().set_input_as_handled()
 		return
 	if not joined or not _playing() or look_editor.is_open() or not event.is_action_pressed("free_mouse"):
