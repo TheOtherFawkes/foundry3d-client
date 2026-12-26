@@ -472,6 +472,14 @@ func set_gameplay(msg: Dictionary) -> void:
 			continue
 		var tip := str(s.get("hint", ""))
 		_row_label(_switches, str(s.get("label", "")), tip)
+		if s.has("number"):
+			var n := SpinBox.new()
+			n.allow_greater = true
+			n.set_value_no_signal(float(s["number"]))
+			n.tooltip_text = tip
+			n.value_changed.connect(func(v: float): send.call({"type": "gameplay-set", "switches": {str(s.get("id", "")): int(v)}}))
+			_switches.add_child(n)
+			continue
 		var t := CheckBox.new()
 		t.tooltip_text = tip
 		t.set_pressed_no_signal(bool(s.get("on", false)))

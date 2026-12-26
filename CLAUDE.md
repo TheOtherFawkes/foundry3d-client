@@ -1367,3 +1367,12 @@ Build order (set 2026-12-12; one step per build):
 - **Owner's words:** "I need to be able to decide what the different skies are for the 3 times, night, dusk, and day." World > Sky (the day), Sky at dusk, Sky at night; the two show only with a fixed hour or the world clock.
 - Per scene: scene JSON `sky.dusk`, `sky.night` = "file:..."; missing = the usual ones (`scene_sky.gd NAMED`, `at_time`). Whatever picture is used at night is evened out around the horizon (`_evened`).
 - Check: `SHOTS=<folder> node tools/check_sky.js`.
+
+### Getting Better is given by the GM (owner ask, built 2026-12-26, awaiting the owner's test)
+
+- **Owner's words:** "Get Better's should work similarly to Omens. Characters or entire parties can be given them by the GM, and the GM can set how many any given, or all character start with." The rolls are the Foundry system's own script (`actor/get-better.js`), never rules of our own.
+- All of it is in the rules module (`getBetter`, `giveBetter`, words in `data/better.json`). Count: actor flag `foundry3d.counts.better`; missing = the number at the start (flag `foundry3d.betterAtStart` of the bot's user), so changing that also counts for characters nobody has touched.
+- A scroll the script draws is only shown in chat by the system; `getBetter` listens to the table's `draw` meanwhile and gives it to the character.
+- GM: Selection > Gets better (all picked), Combat > Party gets better, the exact number in Stats and items, the start in Settings > Gameplay.
+- For any rules module: `gmRolls` with `party`, `creatureRolls` with `many`, numbers in `switches`, and `foundry3d.counts` = numbers that Reset turn puts back.
+- Check: `node tools/check_better.js` (`MB=<source of the Foundry system>` = with its real script).

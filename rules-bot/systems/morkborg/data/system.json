@@ -19,11 +19,13 @@
     "hint": "Click to switch. Party d6: one roll each round for which side starts it; the first player to press the button makes it. Individual d20: every player rolls d20 + Agility for their own character once, when the fight starts. Counts from the next fight on."
   },
   "gmRolls": [
-    { "rule": "misery", "name": "Misery check", "hint": "Foundry's daily misery roll, kept on the world's misery tracker (its die is set there)." }
+    { "rule": "misery", "name": "Misery check", "hint": "Foundry's daily misery roll, kept on the world's misery tracker (its die is set there)." },
+    { "rule": "giveBetter", "name": "Party gets better", "hint": "Gives every living character of the players one more Getting Better. They use it on their character sheet (C) when they like. For one character: Selection.", "party": true }
   ],
   "creatureRolls": [
     { "rule": "morale", "name": "Morale check", "hint": "Rolls whether the picked creature flees or gives up." },
-    { "rule": "reaction", "name": "Reaction", "hint": "Rolls how the picked creature takes to the players." }
+    { "rule": "reaction", "name": "Reaction", "hint": "Rolls how the picked creature takes to the players." },
+    { "rule": "giveBetter", "name": "Gets better", "hint": "Gives each picked character one more Getting Better. They use it on their character sheet (C) when they like. The exact number: Stats and items...", "many": true }
   ],
   "macroExample": [
     "# Summon allies (an example: change anything)",

@@ -5059,7 +5059,7 @@ async function handle(from, msg) {
       case "gameplay-set": {
         // Settings > Gameplay: { set: { newCharacter, rerolls } or null (the usual) } or { player, on } (one more roll).
         requireDm(from);
-        // Also { switches: { id: on } }: those of the game system's rules.
+        // Also { switches: { id: on or a number } }: those of the game system's rules.
         await newChars.gm(from, msg.type === "gameplay-set" ? { ...msg, switches: isRecord(msg.switches) ? msg.switches : undefined } : {});
         if (msg.switches || msg.set === null) for (const key of sessions.keys()) await sendSheets(key);
         break;
@@ -6038,10 +6038,11 @@ async function handle(from, msg) {
         requireDm(from);
         const { gmRolls, creatureRolls } = systemMessage();
         const rule = String(msg.rule || "");
-        const own = creatureRolls.some((r) => r.rule === rule);
-        if (!own && !gmRolls.some((r) => r.rule === rule)) throw new Error("There is no such rule for this game system.");
-        if (own && !msg.id) throw new Error("Select a creature first.");
-        const r = await withDice(F.runRule, own ? { rule, sceneId: syncSceneId, id: String(msg.id) } : { rule });
+        // who (or id): for whom the GM picked; without them it is one of Combat's: "party" = for all the players' characters.
+        const picked = msg.who || msg.id, r0 = (picked ? creatureRolls : gmRolls).find((r) => r.rule === rule);
+        if (!r0) throw new Error(creatureRolls.some((r) => r.rule === rule) ? "Select a creature first." : "There is no such rule for this game system.");
+        const party = () => [...new Set([...sessions.values()].filter((s) => !s.enemy).map((s) => s.actorId))].map((actorId) => ({ actorId }));
+        const r = await withDice(F.runRule, r0.many || r0.party ? { rule, who: r0.party ? party() : statusRefs(msg.who) } : picked ? { rule, sceneId: syncSceneId, id: String(msg.id) } : { rule });
         send({ to: from, type: "orders-done", notes: [r.text.replace(/\n/g, ", ")] });
         break;
       }

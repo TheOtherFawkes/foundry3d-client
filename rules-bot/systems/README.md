@@ -66,6 +66,7 @@ Updates never touch that folder. Changes count from the next start of the bot.
       async omens({ actor }) { ... },
       async broken({ actor }) { ... },
       async getBetter({ actor }) { ... },
+      async giveBetter({ actors }) { ... },
       async morale({ actor }) { ... },
       async reaction({ actor }) { ... },
       async partyInitiative({ combat }) { ... },
@@ -241,6 +242,7 @@ character sheet does: `{ kind: "attack", itemId }`, `{ kind: "test", ability }`,
   the usual names are tried; a system that has none keeps it in the flag `foundry3d.story`.
 - `useKinds`: sheet buttons that start the flow `use` (their action's `kind`).
 - `gmRolls`, `creatureRolls`: `[{ rule, name, hint }]`, buttons in Combat and Selection that run a rule of this module.
+  With `"party": true` (Combat) or `"many": true` (Selection) the rule gets `actors`: the players' characters, or everybody picked.
 - `initiative`: `{ party, individual, hint }`, the words of that button. `macroExample`: lines of a macro.
 
 `data/creatures.json`: what the game's own creatures are when they are first placed, by their id
@@ -249,9 +251,13 @@ exist already stay as they are.
 `data/characters.json`: which actor types are players' characters, and the system's own generator, as `rules-bot/characters.json`.
 `"rerolls": false` in it = players' first random character stands, unless the GM allows re-rolls (Settings > Gameplay).
 
-**switches** returns the ticks this system adds to Settings > Gameplay: `[{ id, label, hint, on }]`. `set` = what the GM
-changed, `{ id: on }`, or null for back to the usual. Mörk Borg has one, "Track ammo", which is Foundry's own setting
-`morkborg.trackAmmo`; `data/ammo.json` says which weapon takes which ammo by words of their names, and the texts.
+**switches** returns the settings this system adds to Settings > Gameplay: `[{ id, label, hint, on }]` for a tick,
+`{ id, label, hint, number }` for a number. `set` = what the GM changed, `{ id: on or number }`, or null for back to the usual.
+Mörk Borg has "Track ammo", which is Foundry's own setting `morkborg.trackAmmo` (`data/ammo.json` says which weapon takes
+which ammo by words of their names, and the texts), and "Getting Better at the start" (`data/better.json`).
+
+Numbers a module keeps on a character itself go into the flag `foundry3d.counts` (`{ better: 1 }`): Reset turn puts them back.
+In **fields** they are a field with that path; `value` = what it shows while the flag isn't there yet.
 
 **test** rolls an ability test the system's own way and returns `{ ability, total, text }`; null = d20 and the score.
 `passed` (true / false) may say how it went, for macros that press the test's button; without it, passed = `total` is at least `testDR`.
@@ -479,7 +485,8 @@ same weapon strikes once), or a fixed number with `"attacks": { "character": 1, 
 trigger or a macro (0 = nothing).
 
 **rest** (`length` "short" or "long"; `food` "eat", "donteat" or "starve"),
-**omens**, **broken** and **getBetter** are buttons on the character sheet.
+**omens**, **broken** and **getBetter** are buttons on the character sheet. **getBetter** runs the system's own script for one
+of the Getting Betters the GM gave (**giveBetter**) and puts a scroll it finds among the character's things.
 **morale**, **reaction** and **misery** are the GM's. All of them return `{ text }`:
 what the screen shows. A button is hidden when the module doesn't have its rule.
 `globalThis.foundry3dCards(actor, run)` runs a function of the Foundry system

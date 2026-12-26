@@ -81,6 +81,12 @@ Moving characters as the GM (Play mode, Select): drag a player's character, a cr
 - It counts for weapons with "Uses ammo" ticked (Stats and items). Nobody counts the ammo of creatures.
 - **The GM can switch it off:** Settings > Gameplay > Track ammo. It is the same setting as Foundry's own "Track ammo".
 
+### Getting Better (Mörk Borg)
+
+- A character gets better only when the GM says so. The GM picks one or several characters in Play mode and presses **Gets better** in Selection, or **Party gets better** in Combat for all living ones. Each press gives one.
+- The player opens their character (C) and presses **Get better...** when they like. It rolls hit points, abilities and what is left in the debris with the Foundry system's own rules, and uses one up. A scroll that turns up is put among their things.
+- **At the start:** Settings > Gameplay > Getting Better at the start = how many each character has from the beginning. It also counts for existing characters who were never given or used one. The exact number of one character: Selection > Stats and items.
+
 ### Bodies
 
 - The dead stay where they fell, creatures and characters, also when the players come back to the scene later. Only the GM removes one: pick it in Play mode and press Delete.

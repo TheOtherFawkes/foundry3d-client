@@ -1243,7 +1243,8 @@ async function enemySheet({ sceneId, id }) {
 
 // Runs one of the system's rules (systems/<id>/rules.js) for the GM: on a creature
 // (sceneId + id), on a fight (combatId), or on nothing in particular.
-async function runRule({ rule, sceneId, id, combatId }) {
+// who: whom the GM picked for it, or the whole party: [{ actorId } or { sceneId, tokenId }].
+async function runRule({ rule, sceneId, id, combatId, who }) {
   const run = globalThis.foundry3dRules?.[rule];
   if (!run) throw new Error("There is no such rule for this game system.");
   let actor = null;
@@ -1252,7 +1253,8 @@ async function runRule({ rule, sceneId, id, combatId }) {
     if (!t || !t.flags?.foundry3d?.enemy) throw new Error("That enemy no longer exists.");
     actor = t.actor;
   }
-  return run({ actor, combat: combatId ? game.combats.get(combatId) : null });
+  const actors = who?.map((w) => (w.tokenId ? game.scenes.get(w.sceneId)?.tokens.get(w.tokenId)?.actor : game.actors.get(w.actorId))).filter(Boolean);
+  return globalThis.foundry3dRules[rule]({ actor, actors, combat: combatId ? game.combats.get(combatId) : null });
 }
 
 async function enemySetHp({ sceneId, id, hp, max: most = null }) {
@@ -1598,7 +1600,7 @@ async function actorSnapshot({ actorId }) {
   // Money kept in a flag (core.js moneyAt) stands where a character has it, so whatever works on this finds it there.
   const purse = foundry3dCore.loot(actor).money.map((m) => m.path).filter((p) => foundry3dCore.moneyAt(actor, p) !== p);
   for (const p of purse) foundry.utils.setProperty(data, p, foundry3dCore.moneyOf(actor, p));
-  return { system: data.system, items: data.items, purse };
+  return { system: data.system, items: data.items, purse, counts: { ...actor.flags?.foundry3d?.counts } };
 }
 
 // story: what was written about them since then stays (story.js).
@@ -1620,6 +1622,11 @@ async function actorRestore({ actorId, snap, story }) {
     const keys = p.split("."), last = keys.pop(), o = keys.reduce((x, k) => x?.[k], back);
     back[foundry3dCore.moneyAt(actor, p)] = Number(o?.[last]) || 0;
     if (o) delete o[last];
+  }
+  // Numbers the rules module keeps on them (flag foundry3d.counts).
+  if (snap.counts) {
+    if (Object.keys(actor.flags?.foundry3d?.counts || {}).some((k) => !(k in snap.counts))) await actor.unsetFlag("foundry3d", "counts");
+    for (const [k, n] of Object.entries(snap.counts)) back["flags.foundry3d.counts." + k] = n;
   }
   const path = story ? foundry3dStory.path(actor) : "";
   if (path.startsWith("system.")) {

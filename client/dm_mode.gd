@@ -1339,7 +1339,7 @@ func _show_selection_parts() -> void:
 	attack_button.disabled = not alive
 	for b in roll_buttons:
 		if b.has_meta("creature"):
-			b.disabled = ids.is_empty()
+			b.disabled = ids.is_empty() and not b.get_meta("creature")
 	creature_buttons["play"].disabled = ids.size() + folk.size() > 1
 	creature_buttons["copy"].disabled = ids.is_empty()
 	creature_buttons["look"].disabled = ids.is_empty()
@@ -4831,15 +4831,18 @@ func set_rules(names: Array, system: Dictionary) -> void:
 			if not e is Dictionary:
 				continue
 			var rule := str(e.get("rule", ""))
+			var many := own and bool(e.get("many", false))  # for all picked creatures and characters
 			var b := _button(list[1], str(e.get("name", rule)), func():
-				if not own:
+				if many:
+					send.call({"type": "gm-roll", "rule": rule, "who": _picked_characters()})
+				elif not own:
 					send.call({"type": "gm-roll", "rule": rule})
 				elif selected_id != "":
 					send.call({"type": "gm-roll", "rule": rule, "id": selected_id}))
 			b.tooltip_text = str(e.get("hint", ""))
 			if own:
-				b.set_meta("creature", true)
-				b.disabled = selection.is_empty()
+				b.set_meta("creature", many)
+				b.disabled = selection.is_empty() and not many
 				list[1].move_child(b, attack_button.get_index() + 1 + roll_buttons.filter(func(o): return o.has_meta("creature")).size())
 			roll_buttons.append(b)
 	can_defend = rule_names.has("attack")
