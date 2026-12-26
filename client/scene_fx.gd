@@ -72,7 +72,7 @@ void light() {
 			float l_shadow = clamp(ATTENUATION / max((1.0 - l_x4) * (1.0 - l_x4), 0.0001), 0.0, 1.0);
 			vec3 l_share = vec3(1.0);
 			int l_others = int(texelFetch(lamps_info, ivec2(l_me, 2), 0).r);
-			if (l_others > 0) {
+			if (l_others > 0 && l_shadow > 0.0) {
 				// How bright each lamp looks here, in even steps for the eye (hence no pow 2.2).
 				vec3 l_own = l_look.rgb * lamp_even(l_x, l_look.w) * sqrt(l_side);
 				vec3 l_sum = l_own;
@@ -86,13 +86,20 @@ void light() {
 					int l_k = l_four[l_i % 4];
 					vec4 l_its = texelFetch(lamps_info, ivec2(l_k, 0), 0);
 					vec3 l_d = lamp_spot - l_its.xyz;
+					if (dot(l_d, l_d) >= l_its.w * l_its.w) {
+						continue;
+					}
 					float l_far = length(l_d);
 					float l_face = max(smoothstep(0.0, 0.15, dot(l_normal, -l_d) / max(l_far, 0.001)), l_all_sides);
-					if (l_far >= l_its.w || l_face <= 0.0) {
+					if (l_face <= 0.0) {
 						continue;
 					}
 					vec4 l_shine = texelFetch(lamps_info, ivec2(l_k, 1), 0);
-					vec3 l_gives = l_shine.rgb * lamp_even(l_far / l_its.w, l_shine.w) * sqrt(l_face * lamp_seen(l_k, l_d + l_normal * 0.2));
+					vec3 l_gives = l_shine.rgb * lamp_even(l_far / l_its.w, l_shine.w) * sqrt(l_face);
+					if (max(l_gives.r, max(l_gives.g, l_gives.b)) < 0.004) {
+						continue;  // (too little to see; what follows is the slow part)
+					}
+					l_gives *= sqrt(lamp_seen(l_k, l_d + l_normal * 0.2));
 					l_sum += l_gives;
 					l_most = max(l_most, l_gives);
 				}
