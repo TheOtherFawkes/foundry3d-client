@@ -89,7 +89,7 @@ const long = "The deserter kept nothing but the blade. ".repeat(12).trim();
   await click(row("Grace of a Dead Saint"));
   await until(async () => /Heals d4 creatures/.test(await texts()), "a click on an item shows what it is");
   await mike.shot("items");
-  check(await mike.see(`m.sheet.lists["items"]._buttons.get_children().map(func(b): return b.text) == ["Read", "Edit..."]`), "with its buttons");
+  check(await mike.see(`m.sheet.lists["items"]._buttons.get_children().filter(func(b): return b is Button).map(func(b): return b.text) == ["Read", "Place", "Throw", "Edit..."]`), "with its buttons");
   await mike.press("Armor");
   check(!(await has("Flail")) && (await has("Medium armor")), "the filter leaves the armor");
   await mike.press("All");
