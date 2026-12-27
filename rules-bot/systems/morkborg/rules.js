@@ -850,6 +850,29 @@ module.exports = (data) => {
     await post(x.target, t("MB.Omens"), uses.soak.die, roll, [`${t("MB.Take")} ${leftNow(x.s)} ${t("MB.Damage")}`]);
   }
 
+  // ---- What somebody carries, as the Foundry system counts it ----
+  // Whether too much makes tests harder is the Foundry system's own setting.
+  const countsLoad = () => game.settings.settings.has("morkborg.trackCarryingCapacity") && !!game.settings.get("morkborg", "trackCarryingCapacity");
+  const tidy = (n) => Math.round((Number(n) || 0) * 100) / 100;
+  // { has, most, over: how much too much }; null = this system version doesn't count it.
+  function loadOf(actor) {
+    if (typeof actor.carryingWeight !== "function" || typeof actor.normalCarryingCapacity !== "function") return null;
+    const has = tidy(actor.carryingWeight()), most = tidy(actor.normalCarryingCapacity());
+    return { has, most, over: Math.max(0, tidy(has - most)) };
+  }
+  const hasWeight = (i) => CONFIG.MB.itemEquipmentTypes.includes(i.type);
+  const oneWeighs = (i) => Number(i.system?.carryWeight) || 0;
+  // How an item counts, in words: "weight 10 (20 x 0.5)". What is in a bag counts with the bag, and a bag that weighs 0
+  // counts as not carried, with all that is in it.
+  function weightText(i) {
+    if (!hasWeight(i)) return "";
+    if (i.system?.carried === false) return "not carried, doesn't count";
+    const n = Number(i.system?.quantity) || 1, all = tidy(i.totalCarryWeight ?? Math.ceil(oneWeighs(i) * n));
+    if (i.type === "container") return oneWeighs(i) ? `weight ${all}` + (i.system?.items?.length ? " with what is in it" : "") : "weight 0 with all in it";
+    if (i.container?.carried === false) return `weight 0, in ${i.container.name}`;
+    return `weight ${all}` + (n !== 1 ? ` (${n} x ${tidy(oneWeighs(i))})` : "") + (i.container ? `, in ${i.container.name}` : "");
+  }
+
   // ---- Ammo (data/ammo.json) ----
   // Whether it is counted is the Foundry system's own setting.
   const tracksAmmo = () => game.settings.settings.has("morkborg.trackAmmo") && !!game.settings.get("morkborg", "trackAmmo");
@@ -1039,10 +1062,16 @@ module.exports = (data) => {
       // For what is held in one hand: the other one, please.
       const hand = (i) => (isHeld(i) && handsFor(i) === 1 ? [button(`To ${otherHand(handOf(i))} hand`, { kind: "hand", itemId: i.id }, "Other hand " + i.name)] : []);
       const held = (i) => (isHeld(i) ? (handsFor(i) === 1 ? handOf(i) + " hand" : "both hands") : "");
+      // What it weighs, to change.
+      const weigh = (i) => (hasWeight(i) ? [{ number: String(oneWeighs(i)), label: Number(i.system?.quantity) > 1 ? "Weight of one" : "Weight", action: { kind: "weight", itemId: i.id }, field: "value",
+        tip: i.type === "container" ? "What it weighs empty. 0 = neither it nor what is in it counts." : "It counts this much for what you carry, times its quantity, rounded up. 0 = nothing." }] : []);
+      const load = loadOf(actor);
+      const carrying = load && `Carrying ${load.has} of ${load.most}`;
+      const penalty = !load?.over ? "" : `${load.over} too much: ` + (countsLoad() ? "Strength and Agility tests DR +2" : "no penalty, the GM switched it off");
       // One thing in a list: "note" beside its name, "row" its buttons there, "more" those that only show once it is clicked.
       // What gives light always says how much, held or not.
       const shines = (i) => { const l = foundry3dCore.lightOf(i); return l ? `light ${metresOf(l.bright)} m, dim ${metresOf(l.dim)} m` : ""; };
-      const thing = (i, note, groups, row, more = []) => ({ id: i.id, name: i.name, note: [...note, shines(i)].filter(Boolean).join(", "), color: foundry3dCore.lightOf(i)?.color || "", on: !!i.system?.equipped, groups, row, more });
+      const thing = (i, note, groups, row, more = []) => ({ id: i.id, name: i.name, note: [...note, weightText(i), shines(i)].filter(Boolean).join(", "), color: foundry3dCore.lightOf(i)?.color || "", on: !!i.system?.equipped, groups, row, more: [...more, ...weigh(i)] });
 
       // ---- Under the figure ----
       const omens = `${num(sys.omens?.value)} / ${num(sys.omens?.max)}`, hp = `${num(sys.hp?.value)} / ${num(sys.hp?.max)}`;
@@ -1062,7 +1091,7 @@ module.exports = (data) => {
       left.push({ row: [{ choice: [["short", "Short rest"], ["long", "Long rest"]], form: "rest", field: "length" },
         { choice: [["eat", "Eat and drink"], ["donteat", "No food or drink"], ["starve", "Starving"]], form: "rest", field: "food" }] });
       left.push({ row: [{ tick: "Infected", form: "rest", field: "infected" }, { ...button("Rest", { kind: "rest", length: "short", food: "eat", infected: false }, "Rest"), form: "rest" }] });
-      if (typeof actor.isEncumbered === "function" && actor.isEncumbered()) left.push({ text: "Encumbered (Strength and Agility tests DR +2)", size: 14, tone: "warn" });
+      if (load) left.push({ line: true }, { text: carrying, size: 16, tip: "What each thing weighs, and changing it: tab Items." }, ...(penalty ? [{ text: penalty, size: 14, tone: countsLoad() ? "warn" : "soft", wrap: true }] : []));
       const right = cls && openText(cls.system?.description) ? [{ section: cls.name.toUpperCase() }, { text: openText(cls.system.description), size: 15, wrap: true }] : [];
 
       // ---- Items ----
@@ -1088,6 +1117,8 @@ module.exports = (data) => {
         { choice: torch.all.map((i) => [i.id, i.name]), value: torch.item.id, action: { kind: "torch-item" }, field: "itemId" },
         { choice: [["left", "Left hand"], ["right", "Right hand"]], value: torch.hand, action: { kind: "torch-hand" }, field: "hand" },
         button(torch.on ? "Put away" : "Take in hand", { kind: "torch" }, "Torch")] }];
+      if (load) top.unshift({ row: [{ text: carrying, size: 18, width: 180, tone: penalty && countsLoad() ? "warn" : "" }, ...(penalty ? [{ text: penalty, size: 15, tone: countsLoad() ? "warn" : "soft" }] : [])] },
+        { text: "You can carry Strength + 8. Each thing counts its weight times its quantity. Click one to change its weight.", size: 13, tone: "soft", wrap: true });
       const scrolls = mine("scroll").map((i) => thing(i, [i.system?.scrollType ? i.system.scrollType + " scroll" : "scroll"], [U], [button("Read", { kind: "power", itemId: i.id }, i.name)]));
       items.push(...scrolls);
       for (const i of mine("misc", "ammo", "container")) {
@@ -1149,6 +1180,13 @@ module.exports = (data) => {
           await item.update({ "system.tier.value": v });
           return { text: `${item.name}: tier ${v}/${max}.` };
         }
+        case "weight": {
+          if (!item || !hasWeight(item)) throw new Error("That has no weight.");
+          const typed = String(action.value ?? "").trim().replace(",", "."), n = Number(typed);
+          if (!typed || !Number.isFinite(n)) throw new Error("Write the weight as a number, such as 1 or 0.5.");
+          await item.update({ "system.carryWeight": n });
+          return { text: `${item.name}: weight ${n}.` };
+        }
         case "ammo": {
           if (item?.type !== "weapon") throw new Error("Pick a weapon.");
           const ammo = action.ammoId ? actor.items.get(String(action.ammoId)) : null;
@@ -1178,7 +1216,8 @@ module.exports = (data) => {
     about({ actor }) {
       const sys = actor.system || {};
       const held = actor.items.contents.filter((i) => i.system?.equipped).map((i) => i.name).join(", ");
-      return [["Armour", ownText(actor, "armor")], ["Attack", ownText(actor, "attack")], ["Holds and wears", held], ["Morale", sys.morale ?? "?"], ["Special", plainText(sys.special).slice(0, 400)]]
+      const load = loadOf(actor);
+      return [["Armour", ownText(actor, "armor")], ["Attack", ownText(actor, "attack")], ["Holds and wears", held], ["Carrying", load ? `${load.has} of ${load.most}` : ""], ["Morale", sys.morale ?? "?"], ["Special", plainText(sys.special).slice(0, 400)]]
         .filter(([, v]) => String(v || "") !== "" || v === 0).map(([k, v]) => `${k}: ${v}`);
     },
 
@@ -1314,6 +1353,7 @@ module.exports = (data) => {
         if (type === "scroll") add("scrollType", "Kind of scroll", { choices: of(CONFIG.MB.scrollTypes) });
         if (type === "feat" || type === "scroll" || type === "misc") range();
         if (type !== "feat" && type !== "class") add("quantity", "Quantity", { kind: "number", quick: ["ammo", "misc"].includes(type) });
+        if (hasWeight(doc)) add("carryWeight", "Weight of one", { kind: "number", hint: "It counts this much for what somebody carries, times its quantity. They can carry Strength + 8." });
         add("description", t("MB.Description"), { kind: "html", hint: ["feat", "scroll", "misc"].includes(type) ? "Dice in this text can be rolled when it is used." : "" });
         return out;
       }
@@ -1517,6 +1557,12 @@ module.exports = (data) => {
         const to = set === null ? own.default !== false : set?.ammo;
         if (typeof to === "boolean" && to !== tracksAmmo()) await game.settings.set("morkborg", "trackAmmo", to);
         out.push({ id: "ammo", ...data.ammo.setting, on: tracksAmmo() });
+      }
+      const load = game.settings.settings.get("morkborg.trackCarryingCapacity");
+      if (load) {
+        const to = set === null ? load.default !== false : set?.load;
+        if (typeof to === "boolean" && to !== countsLoad()) await game.settings.set("morkborg", "trackCarryingCapacity", to);
+        out.push({ id: "load", ...data.load.setting, on: countsLoad() });
       }
       const n = set === null ? 0 : Math.floor(Number(set?.better));
       if (n >= 0 && n !== betterAtStart()) await game.user.setFlag("foundry3d", "betterAtStart", n);

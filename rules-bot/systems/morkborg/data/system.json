@@ -13,6 +13,7 @@
   "plainItem": "misc",
   "itemTypes": ["ammo", "armor", "container", "misc", "scroll", "shield", "weapon"],
   "useKinds": ["power", "feat", "use"],
+  "anytimeKinds": ["weight"],
   "initiative": {
     "party": "party d6",
     "individual": "individual d20",

@@ -1486,3 +1486,11 @@ Build order (set 2026-12-12; one step per build):
 - While the party walks along a road (`main.gd _travels`), no window stops one's own character: only its own keys rest. A new window that ends `_process` early has to let the walk through, as `dressing` does.
 - The figure in the editor walks too, facing as the others see it.
 - Check: `node tools/check_travel.js` opens every player window on the way; add new ones there.
+
+### Weights and carrying too much (owner report, built 2026-12-27, awaiting the owner's test)
+
+- **Owner's words:** "I don't see anywhere to set the weight of items, or determine how or why they are overweight." Every warning about a rule needs its numbers and the way to change them beside it, in the game.
+- All of it is in the rules module: `rules.js` `loadOf`, `weightText`, `weigh`; the Foundry system does the counting (`carryingWeight`, `totalCarryWeight`), never our own sum. The switch is Foundry's own `morkborg.trackCarryingCapacity`, through the rule `switches`.
+- Sheet blocks can have a `number` to type (`sheet.gd _number`); a fresh sheet never sends or loses what is half typed (`item_list.gd _typing`). `anytimeKinds` in `data/system.json` = sheet buttons that aren't bound to turns.
+- "Thrown as" (`item_weight_box.gd`) is only how far something flies, not this weight.
+- Check: `node tools/check_weight.js` (`MB=<source of the Foundry system>` = with its real code).

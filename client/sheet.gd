@@ -481,6 +481,8 @@ func _add_part(row: Node, p: Dictionary) -> void:
 			_choice(row, options, str(form.get(field, "")), func(v): form[field] = v)
 		else:
 			_choice(row, options, str(p.get("value", "")), func(v): run_action.call(action.merged({field: v}, true)))
+	elif p.has("number"):
+		_number(row, p, action, field)
 	elif p.has("tick"):
 		var c := CheckBox.new()
 		c.text = str(p["tick"])
@@ -518,6 +520,31 @@ func _choice(parent: Node, options: Array, current: String, picked: Callable) ->
 			o.select(i)
 	o.item_selected.connect(func(i: int): picked.call(options[i][0]))
 	parent.add_child(o)
+
+
+# A number to type. It counts when the field is left or with Enter; Esc puts back what it was.
+func _number(parent: Node, p: Dictionary, action: Dictionary, field: String) -> void:
+	var box := HBoxContainer.new()
+	parent.add_child(box)
+	_label(box, str(p.get("label", "")), 15)
+	var e := LineEdit.new()
+	e.text = str(p["number"])
+	e.custom_minimum_size.x = 64
+	e.select_all_on_focus = true
+	e.set_meta("was", e.text)
+	e.set_meta("action", action)
+	e.text_submitted.connect(func(_t): e.release_focus())
+	e.gui_input.connect(func(ev: InputEvent):
+		if ev.is_action_pressed("ui_cancel"):
+			e.text = str(e.get_meta("was")))
+	e.focus_exited.connect(func():
+		if e.text.strip_edges() != str(e.get_meta("was")):
+			e.set_meta("was", e.text)
+			run_action.call(action.merged({field: e.text}, true)))
+	box.add_child(e)
+	for c in box.get_children():
+		c.tooltip_text = str(p.get("tip", ""))
+	box.get_child(0).mouse_filter = Control.MOUSE_FILTER_PASS
 
 
 # A sheet button: click to do it, or drag it onto the hotbar.

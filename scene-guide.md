@@ -92,6 +92,13 @@ Moving characters as the GM (Play mode, Select): drag a player's character, a cr
 - It counts for weapons with "Uses ammo" ticked (Stats and items). Nobody counts the ammo of creatures.
 - **The GM can switch it off:** Settings > Gameplay > Track ammo. It is the same setting as Foundry's own "Track ammo".
 
+### Carrying too much (Mörk Borg)
+
+- A character can carry Strength + 8. Whoever carries more has DR +2 on Strength and Agility tests, melee attacks and dodging included.
+- The character window (C) says "Carrying 15 of 9" on the tabs Character and Items, and how much is too much. On the tab Items each thing shows what it counts: its weight times its quantity, rounded up, so 20 arrows of 0.5 count 10. What is in a container counts with the container; a container that weighs 0 counts for nothing, nor does what is in it.
+- **Changing a weight:** click the thing on the tab Items and type the number at **Weight** (for several: **Weight of one**). Players can do that for their own things at any time, also in a fight. The GM does it in Selection > Stats and items. It changes that one item in Foundry, and also how far it can be thrown when that goes by its weight.
+- **The GM can switch the penalty off:** Settings > Gameplay > Penalty for carrying too much. It is the same setting as Foundry's own "Apply Overcapacity Penalty". The window still shows how much they carry.
+
 ### Getting Better (Mörk Borg)
 
 - A character gets better only when the GM says so. The GM picks one or several characters in Play mode and presses **Gets better** in Selection, or **Party gets better** in Combat for all living ones. Each press gives one.

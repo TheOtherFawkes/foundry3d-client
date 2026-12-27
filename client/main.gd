@@ -264,6 +264,7 @@ var enemies := {}              # token id -> {node, name, kind, target, rot, hp,
 var my_targets: Array = []     # whom we clicked, "p:<user id>" or "e:<enemy id>": what the sheet's buttons aim at
 var attack_wait := 0.0         # > 0 while an attack is on its way or cooling down
 var use_kinds: Array = ["use"] # the sheet's buttons that use something on somebody (bot "system")
+var anytime_kinds: Array = []  # ... and those that also work when it is somebody else's turn
 var can_attack := true         # the game system has attack rules (bot "system")
 
 # Turn-based mode (the rules bot runs it through Foundry's combat tracker)
@@ -2126,6 +2127,7 @@ func _on_module_message(msg: Dictionary) -> void:
 			sheet.set_importable(rule_names.has("import"))
 			use_kinds = msg["useKinds"] if msg.get("useKinds") is Array else ["use"]
 			sheet.use_kinds = use_kinds
+			anytime_kinds = msg["anytimeKinds"] if msg.get("anytimeKinds") is Array else []
 			macro_editor.set_abilities(msg.get("abilities"))
 			hud.set_system(str(msg.get("id", "")), msg.get("hud"))
 		"attack-result":
@@ -5730,7 +5732,7 @@ func _run_action(action: Dictionary) -> void:
 	if str(action.get("kind", "")) == "place":
 		placing.ask(str(action.get("itemId", "")))
 		return
-	if turn_active and not my_turn:
+	if turn_active and not my_turn and not str(action.get("kind", "")) in anytime_kinds:
 		roll_label.text = "Wait for your turn."
 		sheet.set_status("Wait for your turn.")
 		return

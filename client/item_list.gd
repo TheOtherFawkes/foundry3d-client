@@ -253,6 +253,7 @@ func _show_detail() -> void:
 	_name.text = str(i.get("name", ""))
 	_name.add_theme_color_override("font_color", sheet.tone("head"))
 	_dim(_note, str(i.get("note", "")))
+	var typing := _typing(i)
 	_empty(_buttons)
 	for part in sheet._blocks(i, "row") + sheet._blocks(i, "more"):
 		sheet._add_part(_buttons, part)
@@ -268,7 +269,23 @@ func _show_detail() -> void:
 	change.tooltip_text = "Everything Foundry keeps of it: its name, its text, its numbers."
 	change.pressed.connect(func(): sheet.open_own_edit(picked))
 	_buttons.add_child(change)
+	if not typing.is_empty():
+		for e in _buttons.find_children("*", "LineEdit", true, false):
+			if e.get_meta("action") == typing["action"]:
+				e.grab_focus()
+				e.text = typing["text"]
+				e.caret_column = typing["at"]
 	_show_text()
+
+
+# The number of this item that is being typed right now, as its field is about to be made anew: it isn't sent half-written.
+func _typing(i: Dictionary) -> Dictionary:
+	var e := get_viewport().gui_get_focus_owner() as LineEdit
+	if e == null or not _buttons.is_ancestor_of(e) or str(e.get_meta("action").get("itemId", "")) != str(i.get("id", "")):
+		return {}
+	var out := {"action": e.get_meta("action"), "text": e.text, "at": e.caret_column}
+	e.set_meta("was", e.text.strip_edges())
+	return out
 
 
 func _show_text() -> void:

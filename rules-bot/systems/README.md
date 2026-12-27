@@ -257,6 +257,7 @@ character sheet does: `{ kind: "attack", itemId }`, `{ kind: "test", ability }`,
 - `story`: the actor's field for who the character is, shown and written on the tab Story ("system.description"). Without it
   the usual names are tried; a system that has none keeps it in the flag `foundry3d.story`.
 - `useKinds`: sheet buttons that start the flow `use` (their action's `kind`).
+- `anytimeKinds`: sheet buttons that also work in a fight while it is somebody else's turn (Mörk Borg: what an item weighs).
 - `gmRolls`, `creatureRolls`: `[{ rule, name, hint }]`, buttons in Combat and Selection that run a rule of this module.
   With `"party": true` (Combat) or `"many": true` (Selection) the rule gets `actors`: the players' characters, or everybody picked.
 - `initiative`: `{ party, individual, hint }`, the words of that button. `macroExample`: lines of a macro.
@@ -270,7 +271,8 @@ exist already stay as they are.
 **switches** returns the settings this system adds to Settings > Gameplay: `[{ id, label, hint, on }]` for a tick,
 `{ id, label, hint, number }` for a number. `set` = what the GM changed, `{ id: on or number }`, or null for back to the usual.
 Mörk Borg has "Track ammo", which is Foundry's own setting `morkborg.trackAmmo` (`data/ammo.json` says which weapon takes
-which ammo by words of their names, and the texts), and "Getting Better at the start" (`data/better.json`).
+which ammo by words of their names, and the texts), "Penalty for carrying too much", which is Foundry's own
+`morkborg.trackCarryingCapacity` (the texts are in `data/load.json`), and "Getting Better at the start" (`data/better.json`).
 
 Numbers a module keeps on a character itself go into the flag `foundry3d.counts` (`{ better: 1 }`): Reset turn puts them back.
 In **fields** they are a field with that path; `value` = what it shows while the flag isn't there yet.
@@ -300,6 +302,7 @@ dot in the colour of the light it gives.
   - `{ button: "Wear", action: { kind: "equip", itemId }, key: "Wear Leather" }`; `key` = its name on a hotkey. `ask: { title, text }` asks first.
   - `{ choice: [[value, text], ...], value, action, field }`: runs `action` with `field` set to what is picked. `key`: its name for
     `PRESS "Ammo of Bow" WITH "Arrows"` in macros. Buttons are pressed by their `key` too (else their `button`), so give each its own.
+  - `{ number: "0.5", label: "Weight", tip, action, field }`: a number to type; runs `action` with `field` set to the text, when the field is left or with Enter.
   - with `form: "rest"` a choice or `{ tick: "Infected" }` only sets `field` in the action of the button with the same `form`.
 
 `weapons: [{ id, name, equipped, range }]` and `unarmed: { name, range }` say what they attack with and how far it reaches.

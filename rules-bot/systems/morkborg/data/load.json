@@ -1,4 +1,5 @@
 {
+  "setting": { "label": "Penalty for carrying too much", "hint": "On: whoever carries more than Strength + 8 has DR +2 on Strength and Agility tests, melee attacks and dodging included.\nOff: everybody carries as much as they like. The character sheet still shows how much it is." },
   "unit": "",
   "strengthPlus": 8,
   "body": {

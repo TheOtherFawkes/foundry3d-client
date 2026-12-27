@@ -796,13 +796,14 @@ async function learnSystem(tab) {
 }
 const isRecord = (v) => !!v && typeof v === "object" && !Array.isArray(v);
 const useKinds = () => gameSystem.data.system?.useKinds || ["use"]; // the sheet's buttons that use something on somebody
+const anytimeKinds = () => gameSystem.data.system?.anytimeKinds || []; // ... and those that also work when it is somebody else's turn
 const macroExample = () => [gameSystem.data.system?.macroExample || Mac.EXAMPLE].flat().join("\n");
 // The message "system": what a client has to know of the game system.
 function systemMessage() {
   const own = gameSystem.data.system || {};
   const rolls = (list) => (Array.isArray(list) ? list : []).filter((r) => gameSystem.can.includes(r.rule));
   return { type: "system", id: gameSystem.id, title: gameSystem.title, can: gameSystem.importer ? [...gameSystem.can, "import"] : gameSystem.can, hud: isRecord(gameSystem.data.hud) ? gameSystem.data.hud : null,
-    initiative, hideRolls, abilities, testDR: Number(own.testDR) || 12, useKinds: useKinds(), initiativeWords: own.initiative || null, gmRolls: rolls(own.gmRolls), creatureRolls: rolls(own.creatureRolls) };
+    initiative, hideRolls, abilities, testDR: Number(own.testDR) || 12, useKinds: useKinds(), anytimeKinds: anytimeKinds(), initiativeWords: own.initiative || null, gmRolls: rolls(own.gmRolls), creatureRolls: rolls(own.creatureRolls) };
 }
 
 // The light of a plain torch: radii in grid squares. Editable data: put "torch": {...} in
@@ -4704,8 +4705,8 @@ async function handle(from, msg) {
         // A button on the character sheet (or the hotbar). Locked off-turn.
         const s = actingSession(from);
         if (!s) throw new Error("Join first.");
-        if (!mayAct(from)) throw new Error("Wait for your turn.");
         const a = msg.action && typeof msg.action === "object" ? msg.action : {};
+        if (!mayAct(from) && !anytimeKinds().includes(String(a.kind))) throw new Error("Wait for your turn.");
         if (useKinds().includes(String(a.kind)) && gameSystem.can.includes("use")) {
           if (msg.area) {
             await startArea({ scene: s.scene, by: from, kind: "use", itemId: String(a.itemId || ""), msg, attacker: refOf(from, s), turnPlayer: turnOneOf(from) });
@@ -7525,6 +7526,7 @@ async function sheetButton(from, ref, a, one = null, free = false) {
     delta: Number(a.delta) || 0,
     ammoId: String(a.ammoId || ""),
     hand: String(a.hand || ""),
+    value: String(a.value ?? "").slice(0, 40), // what was typed in a field of numbers
     length: String(a.length || ""), food: String(a.food || ""), infected: a.infected === true, // a rest
   };
   let result;
