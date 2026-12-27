@@ -108,7 +108,7 @@ function throwing(on) {
       const caught = r.ok && !t.hurt && t.who && other?.key === t.who.key;
       const ms = Math.max(250, Math.round(1000 * Math.hypot(to[0] - t.from[0], to[1] - t.from[1], to[2] - t.from[2]) / SPEED));
       const fly = (id) => on.send({ to: "all", type: "thrown", scene, by: { userId: attacker.userId || "", id: attacker.enemy ? attacker.tokenId : "" },
-        look: info.look, lt: i.lit ? info.lt : null, to, id, ms, ...(caught ? { caught: { userId: other.userId || "", id: other.enemy ? other.tokenId : "" } } : {}),
+        look: info.look, lt: i.lit ? info.lt : null, down: to, id, ms, ...(caught ? { caught: { userId: other.userId || "", id: other.enemy ? other.tokenId : "" } } : {}),
         ...(!r.ok && t.hurt ? { missed: meant } : {}) });
       if (caught) {
         const sides = [on.side(scene, attacker), on.side(scene, other)];

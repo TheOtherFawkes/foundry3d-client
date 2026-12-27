@@ -143,7 +143,6 @@ const rolled = [];
   const last = async () => (await loot()).at(-1);
   const hint = (g = mike) => g.see("m.hud.hint_label.text");
   const flat = (a, b) => Math.hypot(a.x - b[0], a.z - b[2]);
-  const key = (g, k) => g.ask({ key: k });
   const it = (a, n) => a.items.find((i) => i.name === n);
   const aim = async (name, p) => {
     await look(mike, p);
@@ -171,6 +170,8 @@ const rolled = [];
       await mike.ask({ do: `m.roll_prompt._pick(m.roll_prompt.HERE, 1, '${what}')` });
     }
     await until(() => relay.filter((r) => r.d.type === "thrown").length > n, name + " flies (d20 = " + die + "): " + errors.join(" | "), 6);
+    const sent = relay.findLast((r) => r.d.type === "thrown");
+    check(sent.d.to === "all" && ["p1", "p2"].every((u) => sent.to.includes(u)), name + ": everybody sees it fly: " + JSON.stringify(sent.to));
     await settle(1800);
     return thrown();
   };
@@ -281,7 +282,6 @@ const rolled = [];
   check(vark.system.hp.value === 6, "a stone for the ground comes down on Ann: she had to dodge, and is hurt: " + vark.system.hp.value);
 
   // ---------- The GM's settings ----------
-  const weight = "m.dm.content.weight_box";
   await gm.ask({ do: `m._send({'type': 'item-weight-set', 'item': {'laid': '${(await loot()).find((x) => x.name === "Barrel").id}', 'scene': 'hall'}, 'size': 'none'})` });
   await wait(400);
   await gm.ask({ do: `m.dm.laid.pick('${(await loot()).find((x) => x.name === "Barrel").id}')` });
