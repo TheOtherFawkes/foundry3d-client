@@ -4425,7 +4425,7 @@ func set_loot(list: Array) -> void:
 	laid = {}
 	for v in list:
 		var old: int = was.get(str(v.get("id", "")), -1) if v is Dictionary else -1
-		if old >= 0 and (props[old].get("told") == v and not props[old].get("moved", false) or held.has(props[old]["laid"])):
+		if old >= 0 and (props[old].get("told") == v and not props[old].get("moved", false) and _is_current(props[old], str(v.get("look", "chest"))) or held.has(props[old]["laid"])):
 			laid[props[old]["laid"]] = old  # nothing about it is new (the GM may be moving it just now)
 			was.erase(props[old]["laid"])
 	for id in was.values():
@@ -4445,7 +4445,13 @@ func set_loot(list: Array) -> void:
 			props[id]["laid"] = str(v.get("id", ""))
 			laid[props[id]["laid"]] = id
 			props[id]["told"] = v
+			props[id]["reading"] = Models.reading(model[0])
 			lay_loot(id, v)
+
+
+# False: its model, or a picture of it, is here only now, so what stands there goes.
+func _is_current(o: Dictionary, look: String) -> bool:
+	return o["kind"] == laid_model(look)[0] and o.get("reading", 0) == Models.reading(o["kind"])
 
 
 func lay_loot(id: int, v: Dictionary) -> void:

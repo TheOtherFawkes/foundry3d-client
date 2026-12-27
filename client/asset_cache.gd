@@ -409,6 +409,13 @@ func _done(result: int, code: int, headers: PackedStringArray, _body: PackedByte
 	var path := local_path(key)
 	if _head.has(key):
 		_head.erase(key)
+		# No answer says nothing about the file: ask once more, then play with the copy that is here.
+		if (result != HTTPRequest.RESULT_SUCCESS or code >= 500 or code == 408 or code == 429) and _again(key, not _tries.has(key)):
+			_check_jobs()
+			_pump()
+			return
+		_tries.erase(key)
+		_retry_at.erase(key)
 		_checked[key] = true
 		if result == HTTPRequest.RESULT_SUCCESS and code == 200 and _meta(headers) != FileAccess.get_file_as_string(path + ".meta"):
 			DirAccess.remove_absolute(path)  # changed on the server: download it again
@@ -433,7 +440,10 @@ func _done(result: int, code: int, headers: PackedStringArray, _body: PackedByte
 		if expect >= 0 and _header(headers, "content-encoding") == "" and got != expect:
 			why = "size %d of %d bytes" % [got, expect]
 	if why == "":
-		DirAccess.rename_absolute(path + ".part", path)
+		var err := DirAccess.rename_absolute(path + ".part", path)
+		if err != OK:
+			why = "could not be stored: " + error_string(err)
+	if why == "":
 		if _is_picture(key):
 			_sides[key] = http.get_meta("side")
 			_sides_new = true
@@ -454,12 +464,9 @@ func _done(result: int, code: int, headers: PackedStringArray, _body: PackedByte
 		if gone and not key.begins_with("files/") and not key.begins_with("web/"):
 			_absent[key] = true  # not on the server yet: the rules bot is asked for it (_check_jobs)
 		else:
-			var n: int = int(_tries.get(key, 0)) + 1
-			_tries[key] = n
-			if n < TRIES and not gone:
-				var wait: float = BACKOFF[mini(n - 1, BACKOFF.size() - 1)]
-				_retry_at[key] = Time.get_ticks_msec() + int(wait * randf_range(1.0, 1.5) * 1000.0)
-				_queue.append(key)
+			var again := _again(key, not gone)
+			var n: int = _tries[key]
+			if again:
 				push_warning("Asset download try %d of %d failed (%s), trying again: %s" % [n, TRIES, why, key])
 			else:
 				_errors[key] = why
@@ -468,6 +475,18 @@ func _done(result: int, code: int, headers: PackedStringArray, _body: PackedByte
 				failed_changed.emit(_errors.size())
 	_check_jobs()
 	_pump()
+
+
+# Counts a failed try. True: it is in the queue again, after a wait.
+func _again(key: String, may := true) -> bool:
+	var n: int = int(_tries.get(key, 0)) + 1
+	_tries[key] = n
+	if n >= TRIES or not may:
+		return false
+	var wait: float = BACKOFF[mini(n - 1, BACKOFF.size() - 1)]
+	_retry_at[key] = Time.get_ticks_msec() + int(wait * randf_range(1.0, 1.5) * 1000.0)
+	_queue.append(key)
+	return true
 
 
 func _check_jobs() -> void:
