@@ -45,7 +45,6 @@ func _servers() -> void:
 
 func _storeys() -> void:
 	dm._set_tool("select")
-	var sq := PackedVector2Array([Vector2(-2, -2), Vector2(2, -2), Vector2(2, 2), Vector2(-2, 2)])
 	v.apply_data(v.to_data(), v.to_data().merged({"rooms": [{"p": [[-2, -2], [2, -2], [2, 2], [-2, 2]], "h": 2.0, "f": 0, "w": 0, "b": [0, 1]}]}, true), true)
 	await _wait(10)
 	var id: int = v.add_prop("table", 0.0, 0.0, 0.0, 1.0, {})

@@ -1288,7 +1288,6 @@ static func _gen_town(o: Dictionary) -> Dictionary:
 	var want: int = o["rooms"]
 	var spacing: float = maxf(2.0, float(o["hall_len"]))
 	var pw: float = o["hall_w"]
-	var h: float = o["height"]
 	var plaza_r := 3.0 + pw
 	# Houses: placed at random in a growing circle, clear of each other and the square.
 	var houses: Array = []  # [{r: Rect2, door: Vector2, out: Vector2 (step outside the door)}]

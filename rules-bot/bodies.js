@@ -10,7 +10,6 @@
 // Characters that leave their scene: list [{ actorId, tokenId, scene, x, z, y, rot, look }]. The dead ones
 // leave a body, unless they have one or the GM took it away. Returns the actor ids of all that are dead.
 async function leaveBodies({ sceneId, list }) {
-  const rule = globalThis.foundry3dRules?.fallen;
   const { isDead } = foundry3dCore;
   const scene = game.scenes.get(sceneId);
   const { size } = scene.grid, d = scene.dimensions;
@@ -45,7 +44,6 @@ async function removeBody({ actorId }) {
 
 // Bodies of characters that live again: [{ tokenId, actorId, scene, x, z, y }].
 async function risen({ sceneId }) {
-  const rule = globalThis.foundry3dRules?.fallen;
   const { isDead } = foundry3dCore;
   const scene = game.scenes.get(sceneId);
   const { size } = scene.grid, d = scene.dimensions;

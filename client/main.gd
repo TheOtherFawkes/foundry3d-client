@@ -4836,12 +4836,6 @@ func _may_act_now() -> bool:
 	return not (turn_active and not my_turn)
 
 
-# The laid item (index in `loot`) within reach on our level, or -1.
-func _loot_near() -> int:
-	var all := _loots_near()
-	return all[0] if not all.is_empty() else -1
-
-
 # ... all of them, the nearest first.
 func _loots_near() -> Array:
 	var list: Array = []

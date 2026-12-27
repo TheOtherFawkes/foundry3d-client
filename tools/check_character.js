@@ -2,7 +2,7 @@
 // (kept in Foundry, never written to somebody else, never over what is being typed), and the way to the Look tab
 // and back with changes that aren't saved yet. The whole rules bot and the real game around a stand-in for Foundry.
 //   node tools/check_character.js        (SHOTS=<folder> under xvfb-run: with pictures; LOG=1: what they say)
-const { wait, check, until, Actor, Doc, relay, newWorld, files, server, startBot, startGame, problems } = require("./stand_in");
+const { wait, check, until, Actor, Doc, relay, newWorld, server, startBot, startGame, problems } = require("./stand_in");
 if (!process.env.LOG) console.warn = console.error = () => {};
 
 const long = "The deserter kept nothing but the blade. ".repeat(12).trim();

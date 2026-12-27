@@ -511,7 +511,7 @@ func _cut(c: Chunk, near: Array, i: int, j: int, box: Rect2, holed: bool) -> Arr
 	return out
 
 
-# Sets the cells whose middle is inside s (even-odd, row by row, as areas.gd shape_mask).
+# Sets the cells whose middle is inside s (even-odd, row by row).
 func _fill(state: PackedInt32Array, s: Dictionary, value: int, corner: Vector2, todo: Rect2i) -> void:
 	var cell: float = terrain.cell
 	var bb := Areas.bbox(s["outer"])

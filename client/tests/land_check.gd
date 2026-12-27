@@ -41,7 +41,6 @@ func _check() -> void:
 	# Through the window, with undo.
 	for preset in ["Forest", "Lake and hills", "Dead marsh"]:
 		await v.load_data({"format": 1})
-		var empty := JSON.stringify(v.to_data())
 		g._apply(Gen.PRESETS[preset])
 		g._seed.value = 3
 		await _wait(3)

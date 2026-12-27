@@ -6,7 +6,6 @@ extends Node3D
 # area() asks the same functions as the tools themselves (dm_mode.gd _apply, _paint).
 
 const SceneView := preload("res://scene_view.gd")
-const Models := preload("res://models.gd")
 const Areas := preload("res://areas.gd")
 const Rooms := preload("res://rooms.gd")
 const COLOR := Color(0.3, 0.8, 1.0, 0.4)
@@ -678,7 +677,7 @@ func _lay(mi: MeshInstance3D, f: Dictionary) -> void:
 	mi.visible = true
 
 
-# Row by row, like areas.gd shape_mask, but straight into the picture.
+# Row by row, straight into the picture.
 static func _fill(im: Image, s: Dictionary, g: float, from: Vector2i) -> void:
 	var bb: Rect2 = Areas.bbox(s["outer"])
 	var rings: Array = [s["outer"]]

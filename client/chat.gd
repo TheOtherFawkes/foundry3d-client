@@ -4,7 +4,6 @@ extends VBoxContainer
 # The rules bot makes Foundry chat messages of it all (rules-bot/chat.js); what comes back shows in
 # the log. Nothing here knows a game system.
 
-const InputActions := preload("res://input_actions.gd")
 const DICE := [4, 6, 8, 10, 12, 20, 100]
 # Who sees a roll: [for bot.js, label].
 const SHOW := [["all", "Everyone sees it"], ["gm", "Only you and the GM"], ["blind", "Only the GM"]]

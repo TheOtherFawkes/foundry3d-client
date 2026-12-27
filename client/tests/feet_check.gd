@@ -71,7 +71,6 @@ func _player() -> void:
 	e.pressed = true
 	Input.parse_input_event(e)
 	var cam := []
-	var worst := 0.0
 	var steps := []
 	var sunk := []
 	var last: float = m.camera.position.y
@@ -208,7 +207,6 @@ func _place(kind: String, at: Vector2, size := 1.0, turns := 0.0) -> Dictionary:
 func _objects() -> void:
 	await _open(HALL)
 	dm.free_place = false
-	var spec := {}
 	var bench: Dictionary = await _place("table", MID, 2.0)
 	_is("a big table is placed", not bench.is_empty())
 	var ups := []

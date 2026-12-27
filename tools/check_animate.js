@@ -5,7 +5,7 @@
 //   node tools/check_animate.js        (LOG=1: what they say)
 const fs = require("fs");
 const path = require("path");
-const { root, wait, check, until, newId, Actor, relay, newWorld, files, server, startBot, startGame, problems } = require("./stand_in");
+const { root, wait, check, until, Actor, relay, newWorld, files, server, startBot, startGame, problems } = require("./stand_in");
 
 // Two kinds of message with one name: the bot's switch quietly takes the first.
 const source = fs.readFileSync(path.join(root, "rules-bot/bot.js"), "utf8").replace(/\r\n/g, "\n");

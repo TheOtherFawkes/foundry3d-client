@@ -155,15 +155,6 @@ async function tokenVision({ sceneId, tokenId }) {
       pierce: Math.round(pierce * 100) / 100,
     };
   };
-  const lightOf = (tk, sc) => {
-    const per = Number(sc?.grid?.distance) || 1;
-    const l = tk?.light || {};
-    const b = Math.max(0, Number(l.bright) || 0) / per;
-    const d = Math.max(0, Number(l.dim) || 0) / per;
-    if (b <= 0 && d <= 0) return null;
-    const c = typeof l.color === "string" && /^#[0-9a-f]{6}$/i.test(l.color) ? l.color.slice(1).toLowerCase() : (l.color?.css || "").replace("#", "") || "ffcc88";
-    return [Math.round(b * 100) / 100, Math.round(Math.max(b, d) * 100) / 100, /^[0-9a-f]{6}$/i.test(c) ? c : "ffcc88", Number(l.negative ? 1 : 0) || (Number(l.luminosity) < 0 ? 1 : 0)];
-  };
   const scene = game.scenes.get(sceneId);
   const t = scene?.tokens.get(tokenId);
   return t ? visionOf(t, scene) : { mode: "basic", range: 0, senses: 0, pierce: 0 };
@@ -2373,7 +2364,6 @@ async function charDrop({ userId = "", keep = "", finished = false }) {
 async function parties({ sceneId, sceneTags, rules }) {
   const r = { ...(rules?.default || {}), ...(rules?.[game.system.id] || {}) };
   const own = (doc, user) => Number(doc?.ownership?.[user.id] ?? -1);
-  const rule = globalThis.foundry3dRules?.fallen;
   const dead = foundry3dCore.isDead;
   const flag = (a, k) => a.getFlag("foundry3d", k);
   // (the same list as in ownCharacter)

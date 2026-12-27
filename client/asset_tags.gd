@@ -188,22 +188,6 @@ func members(id: String) -> Dictionary:
 	return _deep[id]
 
 
-# The tags an item has itself (not the ones around them), by path.
-func tags_of(key: String) -> Array:
-	var out := []
-	for id in sorted_ids():
-		if direct(id).has(key):
-			out.append(id)
-	return out
-
-
-func untagged(type: String) -> Array:
-	var tagged := {}
-	for id in tags:
-		tagged.merge(direct(id))
-	return _known.keys().filter(func(key): return _known[key]["type"] == type and not tagged.has(key))
-
-
 # ---------------- The tag tree ----------------
 
 # Tags inside a tag ("" = the outermost ones), by name.

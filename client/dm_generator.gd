@@ -16,7 +16,6 @@ const STYLE_NAMES := {"theme": "By clutter style", "plain": "Plain", "kit_plaste
 		"kit_brick": "Brick", "kit_brick_arch": "Brick, round doors"}
 const Models := preload("res://models.gd")
 const Textures := preload("res://textures.gd")
-const SceneView := preload("res://scene_view.gd")
 const PRESET_FILE := "user://generator_presets.json"
 
 # key: [label, tooltip, shows as]

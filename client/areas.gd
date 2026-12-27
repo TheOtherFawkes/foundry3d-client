@@ -8,29 +8,12 @@ extends RefCounted
 #   * empty_cells(): the squares of a dragged box that hold no floor yet
 #     ("Fill empty ground").
 #   * trace(): grid cells -> outline polygons {outer, holes}.
-#   * partition(): splits floor triangles between stacked layers (later layers
-#     win), so one merged room can show several floor textures.
 #
 # Shapes use the same convention as rooms.gd: {outer: counter-clockwise points,
 # holes: [clockwise or any-way points]}.
 
 
 # ---------------- Masks ----------------
-
-# Cells (Vector2i, cell size g, cell i covers i*g..(i+1)*g) whose centre is
-# inside any of the shapes, as a Dictionary set, within the cell box `box`
-# (Rect2i of cells). Even-odd scanline per shape (outer + holes).
-static func shape_mask(shapes: Array, g: float, box: Rect2i) -> Dictionary:
-	var out := {}
-	for s in shapes:
-		var bb := _bbox(s["outer"])
-		var j0 := maxi(box.position.y, floori(bb.position.y / g) - 1)
-		var j1 := mini(box.end.y, ceili(bb.end.y / g) + 1)
-		for j in range(j0, j1):
-			for r in _row(s, j, g):
-				for i in range(maxi(box.position.x, r[0]), mini(box.end.x - 1, r[1]) + 1):
-					out[Vector2i(i, j)] = true
-	return out
 
 
 # The cells of row j whose centre is inside a shape: [[first, last], ...].
@@ -303,128 +286,6 @@ static func _inner_point(ring: PackedVector2Array) -> Vector2:
 	var a := ring[0]
 	var b := ring[1 % ring.size()]
 	return (a + b) / 2.0 + (b - a).normalized().orthogonal() * 0.01
-
-
-# ---------------- Partition ----------------
-
-# Splits a floor's triangles (flat list, three points each) between layers:
-# each layer {outer, holes, key, bb: Rect2}; later layers win where they
-# overlap. Returns {key: PackedVector2Array of triangles}; what no layer covers
-# goes to default_key ("" with drop = true drops it).
-static func partition(tris: PackedVector2Array, layers: Array, default_key: String) -> Dictionary:
-	var pending: Array = []
-	for i in range(0, tris.size() - 2, 3):
-		pending.append(PackedVector2Array([tris[i], tris[i + 1], tris[i + 2]]))
-	var polys := {}  # key -> [polygons]
-	for li in range(layers.size() - 1, -1, -1):
-		var layer: Dictionary = layers[li]
-		var bb: Rect2 = layer["bb"]
-		var rest: Array = []
-		for poly in pending:
-			if not _bbox(poly).intersects(bb):
-				rest.append(poly)
-				continue
-			var res := _split(poly, layer, 0)
-			if not res[0].is_empty():
-				if not polys.has(layer["key"]):
-					polys[layer["key"]] = []
-				polys[layer["key"]].append_array(res[0])
-			rest.append_array(res[1])
-		pending = rest
-	if not pending.is_empty():
-		if not polys.has(default_key):
-			polys[default_key] = []
-		polys[default_key].append_array(pending)
-	var out := {}
-	for k in polys:
-		var t := PackedVector2Array()
-		for poly in polys[k]:
-			t.append_array(_tris_of(poly))
-		if not t.is_empty():
-			out[k] = t
-	return out
-
-
-# [inside pieces, outside pieces] of a simple polygon against a layer.
-static func _split(poly: PackedVector2Array, layer: Dictionary, depth: int) -> Array:
-	# Untyped: the hole loop below swaps in a plain Array.
-	var ins: Array = Geometry2D.intersect_polygons(poly, layer["outer"])
-	var outs: Array = Geometry2D.clip_polygons(poly, layer["outer"])
-	var odd := ins.any(func(q): return Geometry2D.is_polygon_clockwise(q)) or outs.any(func(q): return Geometry2D.is_polygon_clockwise(q))
-	if not odd:
-		for h in layer.get("holes", []):
-			var keep: Array = []
-			for q in ins:
-				var hin := Geometry2D.intersect_polygons(q, h)
-				var hout := Geometry2D.clip_polygons(q, h)
-				if hin.any(func(x): return Geometry2D.is_polygon_clockwise(x)) or hout.any(func(x): return Geometry2D.is_polygon_clockwise(x)):
-					odd = true
-					break
-				keep.append_array(hout)
-				outs.append_array(hin)
-			if odd:
-				break
-			ins = keep
-	if not odd:
-		return [ins, outs]
-	# A piece with a hole in it: cut the triangle smaller and try again.
-	if depth < 3:
-		var a: Array = []
-		var b: Array = []
-		for t in _quarter(poly):
-			var r := _split(t, layer, depth + 1)
-			a.append_array(r[0])
-			b.append_array(r[1])
-		return [a, b]
-	var c := Vector2.ZERO
-	for q in poly:
-		c += q
-	c /= poly.size()
-	var inside := Geometry2D.is_point_in_polygon(c, layer["outer"])
-	for h in layer.get("holes", []):
-		if Geometry2D.is_point_in_polygon(c, h):
-			inside = false
-	return [[poly], []] if inside else [[], [poly]]
-
-
-# A polygon cut into smaller triangles (each triangle split in four).
-static func _quarter(poly: PackedVector2Array) -> Array:
-	var out: Array = []
-	var t := _tris_of(poly)
-	for i in range(0, t.size() - 2, 3):
-		var a := t[i]
-		var b := t[i + 1]
-		var c := t[i + 2]
-		var ab := (a + b) / 2.0
-		var bc := (b + c) / 2.0
-		var ca := (c + a) / 2.0
-		out.append(PackedVector2Array([a, ab, ca]))
-		out.append(PackedVector2Array([ab, b, bc]))
-		out.append(PackedVector2Array([ca, bc, c]))
-		out.append(PackedVector2Array([ab, bc, ca]))
-	return out
-
-
-# Triangles of a simple polygon as a flat list (fixing doubled points first).
-static func _tris_of(poly: PackedVector2Array) -> PackedVector2Array:
-	var p := PackedVector2Array()
-	for q in poly:
-		if p.is_empty() or p[p.size() - 1].distance_squared_to(q) > 1e-10:
-			p.append(q)
-	if p.size() > 1 and p[0].distance_squared_to(p[p.size() - 1]) <= 1e-10:
-		p.remove_at(p.size() - 1)
-	var out := PackedVector2Array()
-	if p.size() < 3:
-		return out
-	var idx := Geometry2D.triangulate_polygon(p)
-	if idx.is_empty():
-		# Odd (nearly flat) piece: a fan from the first point is good enough.
-		for i in range(1, p.size() - 1):
-			out.append_array([p[0], p[i], p[i + 1]])
-		return out
-	for i in idx:
-		out.append(p[i])
-	return out
 
 
 static func _bbox(p: PackedVector2Array) -> Rect2:

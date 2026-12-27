@@ -99,7 +99,6 @@ func _check(what: String, look: Dictionary) -> void:
 	for k in Head.NUMBERS:
 		var l := look.duplicate(true)
 		l["head"] = {k: 1.0}
-		var t := Time.get_ticks_usec()
 		m = Parts.build(Parts.clean(l))
 		var now := _points(m)
 		m.free()

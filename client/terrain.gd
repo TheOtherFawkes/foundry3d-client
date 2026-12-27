@@ -11,7 +11,6 @@ extends RefCounted
 # it away inside them. Whatever changes heights says where (_changed), so that only that
 # part is drawn anew.
 
-const Areas := preload("res://areas.gd")
 const MAX_HEIGHT := 1000000000.0  # no limit, as scene_view MAX_LEVEL
 const BLOCK := 32
 const RUN_OUT := 24.0           # squares in which hills at the edge of an older or generated map run out to 0

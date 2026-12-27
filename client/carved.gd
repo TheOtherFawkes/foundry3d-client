@@ -33,7 +33,6 @@ const ROUND: Array[Vector3] = [Vector3(1, 0, 0), Vector3(0.924, 0, 0.383), Vecto
 		Vector3(0, 0, -1), Vector3(0.383, 0, -0.924), Vector3(0.707, 0, -0.707), Vector3(0.924, 0, -0.383)]
 const FLAT := 0.6               # normals steeper up than this are floor: openings leave it
 const SHEETS := 1.0e7           # pathfind.gd: levels from here on are floors of a cave
-const Areas := preload("res://areas.gd")
 
 var view
 var blocks := {}                # Vector3i -> PackedByteArray, N * N * N samples
@@ -197,7 +196,6 @@ func at(p: Vector3) -> float:
 	var u := q.x - x
 	var v := q.y - y
 	var t := q.z - z
-	var c: PackedInt32Array
 	if (x & 15) < 15 and (y & 15) < 15 and (z & 15) < 15:
 		var b = blocks.get(Vector3i(_blk(x), _blk(y), _blk(z)))
 		if b == null:

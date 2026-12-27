@@ -26,7 +26,6 @@ function game(part, file) {
 }
 
 // ---------- Foundry ----------
-const get = (o, k) => k.split(".").reduce((x, p) => x?.[p], o);
 const put = (o, set) => { for (const [k, v] of Object.entries(set)) { const ks = k.split("."), last = ks.pop(); ks.reduce((x, p) => (x[p] ??= {}), o)[last] = v; } };
 const actor = { id: "actor", name: "Skeleton Minion", type: "creature", system: { hp: { value: 4, max: 4 } }, getFlag: (s, k) => ({ enemyType: "skeleton-minion" })[k],
   async getTokenDocument(d) { const t = { width: 1, displayName: 50, ...d }; return { updateSource() {}, toObject: () => t }; } };

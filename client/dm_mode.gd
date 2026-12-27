@@ -24,7 +24,6 @@ const CAM_PITCH_MIN := 0.15    # nearly level with the ground
 const CAM_PITCH_MAX := 1.55    # straight down
 const Pointer := preload("res://pointer.gd")
 const PLACING := ["objects", "pictures"]  # tools that put down objects
-const BRUSH_TOOLS := ["floor", "roof", "trigger", "hard", "objects"]
 const ORBIT_SPEED := 0.008     # radians per pixel dragged
 const CAM_DIST_PER_ZOOM := 1.044  # camera distance from the focus per unit of zoom
 const CAM_TURN_STEP := PI / 4.0  # Q / E turn the camera 45 degrees
@@ -76,7 +75,6 @@ const BuildGrid := preload("res://build_grid.gd")
 const DmStickers := preload("res://dm_stickers.gd")
 const DmPictures := preload("res://dm_pictures.gd")
 const SoundMixer := preload("res://sound_mixer.gd")
-const Areas := preload("res://areas.gd")
 const TextureLook := preload("res://texture_look.gd")
 const DmHardGround := preload("res://dm_hard_ground.gd")
 const TriggerReset := preload("res://trigger_reset.gd")
@@ -6349,18 +6347,6 @@ func _set_selection(ids: Array, folk: Array = []) -> void:
 		_ask_abilities()
 
 
-func _player_near(p: Vector3) -> String:
-	var best := ""
-	var best_d := 0.7
-	for id in others:
-		var q: Vector3 = (others[id]["node"] as Node3D).position
-		var d := Vector2(p.x - q.x, p.z - q.z).length()
-		if d < best_d:
-			best_d = d
-			best = id
-	return best
-
-
 # The floor seen at a screen point: the highest one that shows there, else the ground.
 # seen: the ground itself, also while the build level is higher up.
 func _floor_point(screen: Vector2, seen := false):
@@ -6735,18 +6721,6 @@ func _send_move(id: String, cell: Vector2, rot: float, y := -1.0, turn := false)
 	if y < 0.0:
 		y = snappedf((enemies[id]["node"] as Node3D).position.y, 0.05) if enemies.has(id) else view.edit_level
 	send.call({"type": "enemy-move", "id": id, "x": cell.x, "z": cell.y, "rot": rot, "y": y, "turn": turn})
-
-
-func _enemy_near(p: Vector3) -> String:
-	var best := ""
-	var best_d := 0.6
-	for id in enemies:
-		var d := Vector2(p.x, p.z).distance_to(Vector2(
-			(enemies[id]["node"] as Node3D).position.x, (enemies[id]["node"] as Node3D).position.z))
-		if d < best_d:
-			best_d = d
-			best = id
-	return best
 
 
 func _select(id: String) -> void:

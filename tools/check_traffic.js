@@ -21,8 +21,8 @@ const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   }
   for (const id of ids) game.users.get(id).character = await Actor.create({ name: "Hero " + id, type: "hero", ownership: { default: 0, [id]: 3 }, system: { hp: { value: 5, max: 5 } } });
   const kind = await Actor.create({ id: "A".repeat(16), name: "Rat", type: "monster", ownership: { default: 0 }, system: { hp: { value: 4, max: 4 } } });
-  const rats = (await sync.createEmbeddedDocuments("Token", Array.from({ length: 150 }, () => ({ name: "Rat", actorId: kind.id, width: 1, x: 4950 + (rnd() - 0.5) * SIZE * 100, y: 4950 + (rnd() - 0.5) * SIZE * 100, elevation: 0, disposition: -1, displayName: 20,
-    flags: { foundry3d: { enemy: true, type: "actor:" + kind.id, model: "skeleton-minion", scene: "big", rot: 0, behave: JSON.stringify({ move: "wander", radius: 12 }) } } })))).map((t) => t.id);
+  await sync.createEmbeddedDocuments("Token", Array.from({ length: 150 }, () => ({ name: "Rat", actorId: kind.id, width: 1, x: 4950 + (rnd() - 0.5) * SIZE * 100, y: 4950 + (rnd() - 0.5) * SIZE * 100, elevation: 0, disposition: -1, displayName: 20,
+    flags: { foundry3d: { enemy: true, type: "actor:" + kind.id, model: "skeleton-minion", scene: "big", rot: 0, behave: JSON.stringify({ move: "wander", radius: 12 }) } } })));
   require(path.join(root, "rules-bot/core.js")).install({});
   globalThis.foundry3dRolls = { job: (_how, f) => f(), now: null };
   const bot = startBot("", { exposeFunction: async (n, f) => { globalThis[n] = f; } });

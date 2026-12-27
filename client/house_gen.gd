@@ -11,13 +11,11 @@ extends RefCounted
 
 const Models := preload("res://models.gd")
 const AR := preload("res://asset_roles.gd")
-const Rooms := preload("res://rooms.gd")
 
 const U := Models.UNIT           # squares per metre
 const KIT := Models.KIT_DIR
 # The kit's gable roofs: width of the house -> its lengths (metres).
 const ROOFS := {4: [4, 6, 8], 6: [4, 6, 8, 10, 12, 14], 8: [8, 10, 12, 14]}
-const ROOF_END := 0.84           # metres a roof reaches past the house at both ends
 const ROOF_SINK := 0.1           # metres the roof sits below the top of the walls
 const RISE := {4: 3.73, 6: 4.89, 8: 6.0}  # metres from the walls' top to the ridge
 const STAIR_W := 0.85            # squares
@@ -242,7 +240,6 @@ static func build(scene: Dictionary, o: Dictionary, p: Dictionary, at: Vector2, 
 	var count := 0
 	var flight := _flight(p)     # where the stairs are along z: [from, to] and the way the first one goes
 	var stair_side: int = -int(p["wing"]["s"]) if wing else (-1 if p["front"] == "side" or rng.randf() < 0.5 else 1)
-	var had_first: int = scene["props"].size()
 	for k in n:
 		var r := _main(p, k)
 		var y := s.y(k)

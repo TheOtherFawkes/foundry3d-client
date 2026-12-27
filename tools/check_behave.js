@@ -3,7 +3,7 @@
 // The whole rules bot and two real games around a small stand-in for Foundry:
 //   node tools/check_behave.js        (LOG=1: what they say; ONLY=script|controls|crowd; SHOTS=<folder>: pictures, in a window)
 const path = require("path");
-const { root, wait, check, until, Actor, relay, newWorld, files, server, startBot, startGame, problems, shots } = require("./stand_in");
+const { root, wait, check, until, Actor, relay, newWorld, files, server, startBot, startGame, problems } = require("./stand_in");
 const T = require(path.join(root, "rules-bot/triggers.js"));
 const only = process.env.ONLY || "";
 const crowd = Number(process.env.CROWD || 150);
@@ -208,13 +208,11 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   }
 
   // ---------- The GM's controls ----------
-  const own = (id) => bot.run(`stateNow("hall").beings.get("${id}")?.own || null`);
   const saved = (id) => JSON.parse(sync.tokens.get(id).flags.foundry3d.behave || "null");
   const ui = (code) => gm.ask({ do: code });
   const pick = async (...ids) => { await ui(`m.dm._set_selection(${JSON.stringify(ids)})`); await wait(150); };
   const choose = (what, value) => ui(`for i in m.dm.behave.${what}.item_count: if str(m.dm.behave.${what}.get_item_metadata(i)) == "${value}": m.dm.behave.${what}.select(i); m.dm.behave.${what}.item_selected.emit(i)`);
   const number = async (id, v) => { await ui(`m.dm.behave.spins["${id}"].value = ${v}`); await wait(500); };
-  const tick = (id) => gm.press(id);
   const seen = (what) => gm.see(`m.dm.behave.${what}.is_visible_in_tree()`);
   const click = async (x, z, button = "") => { const p = await gm.see(`(func(p): return [p.x, p.y]).call(m.dm.camera.unproject_position(Vector3(${x}, 0, ${z})))`); await gm.ask({ mouse: { at: [p], ...(button ? { button } : {}) } }); await wait(100); };
   if (!only || only === "controls") {

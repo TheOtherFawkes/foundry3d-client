@@ -8,7 +8,6 @@ extends RefCounted
 # could answer the same messages.
 
 const Avatar := preload("res://avatar.gd")
-const Props := preload("res://props.gd")
 const LookKind := preload("res://look_kind.gd")
 const LightBox := preload("res://item_light_box.gd")
 const LookBox := preload("res://item_look_box.gd")

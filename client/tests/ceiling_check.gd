@@ -3,7 +3,6 @@ extends "res://tests/place_check.gd"
 #   xvfb-run -a godot --rendering-method gl_compatibility --path client res://tests/ceiling_check.tscn
 # SHOTS=<folder> for pictures.
 
-const WOOD := "planks"
 
 
 func _ready() -> void:
