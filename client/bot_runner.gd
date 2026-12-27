@@ -105,6 +105,7 @@ func _launch(log_mode: FileAccess.ModeFlags) -> void:
 	OS.set_environment("FOUNDRY3D_CHILD", "1")
 	if DebugLog.folder_path() != "":
 		OS.set_environment("FOUNDRY3D_LOGS", DebugLog.folder_path().path_join("from players"))  # rules-bot/player_logs.js
+	OS.set_environment("FOUNDRY3D_MODELS", ProjectSettings.globalize_path("user://models"))  # rules-bot/models.js: it reads big ones itself
 	# The asset library this game has, which the bot shares with players (rules-bot/library.js).
 	var roots := Textures.library_roots()
 	for i in roots.size():

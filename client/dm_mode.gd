@@ -34,6 +34,7 @@ const CLICK_SLOP := 5.0        # pixels a right click may move and still give or
 # The File menu: [id, label, key action ("" = none), tooltip]. Labels show the key from the registry.
 const FILE_ITEMS := [
 	[0, "New", "scene_new", "Start a new, empty scene (asks for its name)."],
+	[10, "New from 3D model...", "", "A new scene that is a 3D model from this computer: a building, a cave, a whole landscape. Its floors, stairs and walls work as they are; size, turn and height are in the World window."],
 	[1, "Open...", "scene_open", "Open a saved scene, rename one, or delete one (asks first)."],
 	[6, "Add a saved scene...", "", "Lay a whole saved scene into the open one, turned as you like: rooms, ground, objects, lights, sounds, triggers and creatures. The saved scene stays as it is."],
 	[3, "Save as...", "scene_save_as", "Save the whole scene under a new name (asks before replacing a saved scene). Changes save by themselves."],
@@ -54,6 +55,7 @@ const STOP_EARLY := 3.0    # squares: a creature reaching farther attacks from w
 const Pathfind := preload("res://pathfind.gd")
 const Behave := preload("res://dm_behave.gd")
 const DmTravel := preload("res://dm_travel.gd")
+const DmModel := preload("res://dm_model.gd")
 const Scatter := preload("res://scatter.gd")
 const DmBuilder := preload("res://dm_builder.gd")
 const DmGround := preload("res://dm_ground.gd")
@@ -208,6 +210,9 @@ var save_pending := ""          # the scene being saved, until the rules bot ans
 var save_source := ""           # the scene it was when that save began (another name: Save as)
 var save_pending_state := {}    # the scene as it was sent
 var save_upload_id := ""        # its upload (scene_upload.gd); the bot's answers carry it
+var model_waits := {}           # 3D model on its way to Foundry -> what is saved once it is there
+var model_failed := {}          # one that couldn't be stored -> when to try again
+var note_dialog: AcceptDialog
 var scene_uploader              # scene_upload.gd: scenes go to the rules bot in pieces
 var show_after_save := false    # File > Show to players: show once the save is confirmed
 var show_pending := ""          # the scene asked to be shown, until the rules bot answers
@@ -405,6 +410,7 @@ var stamp_turns := 0           # quarter turns for it
 var stamp_node: MeshInstance3D # its outline under the mouse
 var turn_label: Label
 var turn_button: Button
+var model_ui := DmModel.new()    # World: the 3D model that is the scene
 var travel_ui := DmTravel.new()  # World: the road of travel scenes, and the walk along it
 var generator                  # dm_generator.gd: the Map generator panel
 var trade_window               # main's: open when we answer for a character nobody plays
@@ -2927,6 +2933,8 @@ func _on_file_menu(id: int) -> void:
 			_on_rename()
 		0:
 			_on_new()
+		10:
+			model_ui.new_scene()
 		1:
 			_on_open()
 		2:
@@ -3332,6 +3340,8 @@ func _live_push() -> void:
 			or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
 		return
 	var now := now_state
+	if _model_first(now["scene"], _live_push):
+		return
 	var body := {"live": true, "base": live_base}
 	if live_base == "":
 		body["scene"] = now["scene"]
@@ -3900,6 +3910,42 @@ func _push_assets(data: Dictionary) -> void:
 		ac.push(ac.scene_files(data))
 
 
+# The scene's 3D model goes to Foundry before the scene does, or players would look for it in vain.
+# True: it isn't there yet; `then` is called once it is. If it can't be stored, the scene is saved without
+# it and the GM is told; every new save tries again.
+func _model_first(scene: Dictionary, then: Callable) -> bool:
+	var id := SceneView.SceneModel.file_of(scene)
+	var models = Avatar.Parts.CustomModels.instance
+	if id == "" or models == null or models.saved_on_server.has(id) or Time.get_ticks_msec() < int(model_failed.get(id, 0)) \
+			or not FileAccess.file_exists(models.CACHE_DIR.path_join(id + ".glb")):
+		return false
+	if not model_waits.has(id):
+		model_waits[id] = []
+		var go := func():
+			var waiting: Array = model_waits.get(id, [])
+			model_waits.erase(id)
+			for f in waiting:
+				f.call()
+		models.upload(id, go, func(why: String):
+			model_failed[id] = Time.get_ticks_msec() + 60000
+			_fail_text("3D model", "The scene's 3D model couldn't be stored in Foundry, so players don't see it yet. %s\nEverything else is saved. The next change tries again." % why)
+			go.call())
+	if model_waits[id].is_empty() or then.get_method() != "_live_push":
+		model_waits[id] = [then]  # (it sends the scene as it is then; Save as goes first)
+	return true
+
+
+func _fail_text(title: String, text: String) -> void:
+	_status(text.replace("\n", " "))
+	if note_dialog == null:
+		note_dialog = AcceptDialog.new()
+		note_dialog.dialog_autowrap = true
+		ui.add_child(note_dialog)
+	note_dialog.title = title
+	note_dialog.dialog_text = text
+	note_dialog.popup_centered(Vector2i(460, 160))
+
+
 # Ctrl+S: changes save by themselves; a scene without a name asks for one.
 func _on_save() -> void:
 	if loaded_scene == "":
@@ -3913,6 +3959,8 @@ func _on_save() -> void:
 # players once the bot confirms the save ("scene-saved").
 func _save_named(n: String, then_show := false) -> void:
 	var data := view.to_data()
+	if _model_first(data, _save_named.bind(n, then_show)):
+		return
 	save_pending = n
 	save_source = loaded_scene
 	save_pending_state = {"scene": data, "logic": _logic_data()}  # the same form as _snapshot()
@@ -4567,7 +4615,7 @@ func _process(delta: float) -> void:
 		_sync_view_switches()
 		_update_chip()  # shown_scene also arrives with the rules bot's positions
 	if live_action.is_valid():
-		live_left -= delta
+		live_left -= delta if model_waits.is_empty() else 0.0
 		if live_left <= 0.0:
 			var waiting := live_action
 			live_action = Callable()

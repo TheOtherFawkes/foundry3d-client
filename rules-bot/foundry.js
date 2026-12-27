@@ -793,21 +793,21 @@ async function browseSounds(folders) {
   return out;
 }
 
-// Imported character models: rigged GLB files in Foundry's data folder under
-// foundry3d-models/<id>.glb (shared by all worlds; the id is the file's hash, so
-// the same file is never stored twice).
-async function saveModel({ id, base64 }) {
-  if (!/^[0-9a-f]{16}$/.test(id)) throw new Error("Bad model id.");
+// Imported 3D models in Foundry's data folder under foundry3d-models/ (shared by all worlds; models.js
+// says what the files are called). Which ones there are of a model:
+async function modelFiles({ id }) {
+  const FP = foundry.applications?.apps?.FilePicker?.implementation ?? globalThis.FilePicker;
+  const r = await FP.browse("data", "foundry3d-models").catch(() => null); // (no folder yet)
+  return (r?.files || []).map((f) => String(f).split("/").pop()).filter((n) => n.startsWith(id + "."));
+}
+
+async function saveModel({ name, base64 }) {
+  if (!/^[0-9a-f]{16}(\.\d{3,})?\.(glb|json)$/.test(name)) throw new Error("Bad model name.");
   const FP = foundry.applications?.apps?.FilePicker?.implementation ?? globalThis.FilePicker;
   const dir = "foundry3d-models";
-  try {
-    const r = await FP.browse("data", dir);
-    if ((r?.files || []).some((f) => String(f).endsWith("/" + id + ".glb"))) return true; // already there
-  } catch {
-    await FP.createDirectory("data", dir).catch(() => {});
-  }
+  await FP.browse("data", dir).catch(() => FP.createDirectory("data", dir).catch(() => {}));
   const bin = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-  const file = new File([bin], id + ".glb", { type: "model/gltf-binary" });
+  const file = new File([bin], name, { type: name.endsWith(".json") ? "application/json" : "model/gltf-binary" });
   const r = await FP.upload("data", dir, file, {}, { notify: false });
   if (!r?.path) throw new Error("Foundry refused to save the model" + (r?.message ? ": " + r.message : "."));
   return true;
@@ -2653,6 +2653,7 @@ module.exports = {
   listSounds,
   browseSounds,
   saveModel,
+  modelFiles,
   getMacros,
   setMacros,
   actorAbilities,

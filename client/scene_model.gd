@@ -126,6 +126,10 @@ func _drop_file() -> void:
 
 # ---------------- In the scene ----------------
 
+static func file_of(scene: Dictionary) -> String:
+	return str(clean(scene.get("model")).get("id", ""))
+
+
 static func clean(d) -> Dictionary:
 	if not d is Dictionary or not CustomModels.is_valid_id(str(d.get("id", ""))):
 		return {}
@@ -282,7 +286,9 @@ static func _read(path: String) -> Dictionary:
 	if parts.is_empty():
 		root.free()
 		return {"error": "There is nothing in the scene's 3D model"}
-	return {"id_of": id, "root": root, "parts": parts, "doors": _find_leaves(parts, root)}
+	var out := {"id_of": id, "root": root, "parts": parts, "doors": _find_leaves(parts, root)}
+	box_of(out)
+	return out
 
 
 # Pictures at twice the size of those of objects: a whole scene is seen from close by.
@@ -575,6 +581,37 @@ func _show(got: Dictionary) -> void:
 
 
 # The doors in the file: their names.
+# Its file is read: how big it is, and its doors, are known.
+func is_read() -> bool:
+	return not spec.is_empty() and _file.get("id") == spec["id"]
+
+
+# Around all of it, in the file's own space (metres).
+func file_box() -> AABB:
+	return box_of(_file)
+
+
+static func box_of(file: Dictionary) -> AABB:
+	if not file.has("box"):
+		var b := AABB()
+		var first := true
+		for p in file["parts"]:
+			for f: PackedVector3Array in p["faces"]:
+				for v in f:
+					b = AABB(v, Vector3.ZERO) if first else b.expand(v)
+					first = false
+		file["box"] = b
+	return file["box"]
+
+
+# The file of the model that is wanted now, read already (_read).
+func give(file: Dictionary) -> void:
+	if _task >= 0:
+		(file["root"] as Node).free()  # it is being read here too
+		return
+	_take(file)
+
+
 func found_doors() -> Array:
 	return _file["doors"].keys() if _file.has("doors") else []
 

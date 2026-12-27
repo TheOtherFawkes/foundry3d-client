@@ -157,7 +157,8 @@ func _ways() -> void:
 	var loft := Vector3(2, 2.02, -1.5)
 	v.set_door_open(v.door_key(0), true, false)
 	for g in [["onto the porch", outside, Vector3(-1.5, 0.35, 3)], ["into the hall", outside, hall], ["up to the loft", outside, loft],
-			["down and out again", loft, outside], ["round the house", outside, Vector3(1, 0, -6)]]:
+			["down and out again", loft, outside], ["round the house", outside, Vector3(1, 0, -6)],
+			["up the slope", outside, Vector3(3.1, 0.69, -1.3)]]:
 		var way: Dictionary = pf.find(g[1], g[2])
 		var end := _along(g[1], way["points"])
 		ok(g[0], way["reached"] and end.distance_to(g[2]) < 0.6, "reached %s, length %.1f, a body gets to %s %s" % [way["reached"], way["length"], end, way["points"]])

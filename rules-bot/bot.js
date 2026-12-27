@@ -41,6 +41,7 @@ const Mac = require("./macros.js");
 const Buttons = require("./buttons.js");
 const Imp = require("./sheet_import.js");
 const { Library } = require("./library.js");
+const Models = require("./models");
 const { PlayerLogs } = require("./player_logs.js");
 const Systems = require("./systems.js");
 const { Music, cleanMix, cleanCombat } = require("./music.js");
@@ -553,6 +554,7 @@ function tellHidden(userId) {
 }
 
 // The asset library players download from (library.js).
+const models = new Models.Models((arg) => foundryLong(F.saveModel, arg, 300000), (arg) => foundry(F.modelFiles, arg));
 const library = new Library(config.foundryUrl, (arg) => foundryLong(F.uploadLibraryFile, arg, 300000));
 
 // Music and ambience (music.js): everyone hears the mix, GMs see the playlists.
@@ -893,8 +895,6 @@ const left = new Map(); // user id -> { dm, playing } of those who left: a late 
 // copied to rules-bot/scenes/ on the host.
 const localScenesDir = path.join(__dirname, "scenes");
 const MAX_SCENE_BYTES = 256 * 1024 * 1024; // a safety limit only (client/scene_upload.gd MAX_BYTES)
-const MAX_MODEL_BYTES = 256 * 1024 * 1024; // a safety limit only: imported models (client/custom_models.gd MAX_BYTES)
-const MAX_ASSET_BYTES = 256 * 1024 * 1024; // a safety limit only: the DM's own textures and sounds (client/asset_upload.gd MAX_BYTES)
 // What each kind of file must start with (a renamed file of another kind is refused).
 const ASSET_TYPES = {
   png: { kind: "texture", mime: "image/png", ok: (b) => b.toString("latin1", 0, 4) === "\x89PNG" },
@@ -1749,6 +1749,9 @@ function cleanScene(scene) {
       const y = lvl(q[5]);
       // A kit door's own look (client models.gd door_style): "shape.frame.leaf".
       const kd = typeof q[6] === "string" && /^[a-z0-9]{1,12}\.[a-z0-9]{1,12}\.[a-z0-9]{1,12}$/.test(q[6]) ? q[6] : "";
+      // A door of the scene's 3D model: its part there (client scene_model.gd).
+      const leaf = typeof q[7] === "string" ? q[7].replace(/[\u0000-\u001f]/g, "").trim() : "";
+      if (leaf) return [coord(q[0]), coord(q[1]), kind, lock, name, y, kd, leaf];
       if (kd) return [coord(q[0]), coord(q[1]), kind, lock, name, y, kd];
       return kind === 0 && !lock && !name && !y ? [coord(q[0]), coord(q[1])] : [coord(q[0]), coord(q[1]), kind, lock, name, y];
     });
@@ -1934,6 +1937,13 @@ function cleanScene(scene) {
   if (water.length) out.water = water;
   // Caves dug out of solid rock (client carved.gd): blocks "i,j,k" of 16 * 16 * 16 bytes, deflated;
   // textures w (walls, ceilings) and f (floors); open: [x, y, z, radius] where the crust is open.
+  // A 3D model that is the scene (client scene_model.gd): its file, name, size, place and turn.
+  const hull = scene.model;
+  if (hull && typeof hull === "object" && Models.valid(String(hull.id))) {
+    const n4 = (v, d) => (num(v) ? Math.round(v * 1e4) / 1e4 : d);
+    out.model = { id: String(hull.id), n: String(hull.n || "").replace(/[\u0000-\u001f]/g, ""), s: num(hull.s) && hull.s > 0 ? hull.s : 1,
+      x: n4(hull.x, 0), y: n4(hull.y, 0), z: n4(hull.z, 0), r: n4(hull.r, 0) };
+  }
   if (scene.rock && typeof scene.rock === "object" && scene.rock.blocks && typeof scene.rock.blocks === "object") {
     const blocks = {};
     for (const [k, v] of Object.entries(scene.rock.blocks)) if (/^-?\d{1,6},-?\d{1,6},-?\d{1,6}$/.test(k) && rockBlock(v)) blocks[k] = v;
@@ -5976,36 +5986,53 @@ async function handle(from, msg) {
           .catch((e) => send({ to: from, type: "asset-ready", req, ok: 0, missing: [], missingCount: files.length, note: e.message }));
         break;
       }
+      case "model-save":
       case "model-chunk": {
-        // An imported character model (rigged GLB) arrives in 30 KB pieces; it is
-        // saved in Foundry's data folder (foundry3d-models/<id>.glb), where every
-        // client downloads it from. id = first 16 hex digits of its SHA-256.
-        const s = sessions.get(from) || dms.get(from); // (a GM: for a creature)
-        if (!s) throw new Error("Join first.");
-        const total = Math.round(Number(msg.total));
-        const index = Math.round(Number(msg.index));
+        // An imported model, however big (models.js): "model-save" asks for it to be in Foundry.
+        // From the game beside this bot it is read from its file; else "model-want" asks for it
+        // in 30 KB pieces. Answers: model-progress, model-saved or model-failed.
         const id = String(msg.id || "");
-        if (!/^[0-9a-f]{16}$/.test(id)) throw new Error("That model has a bad name.");
-        if (!(total >= 1 && total <= Math.ceil(MAX_MODEL_BYTES / 30000) && index >= 0 && index < total)) throw new Error("That model is too big.");
-        if (index === 0) s.modelUpload = { id: String(msg.uploadId || ""), model: id, total, parts: [], bytes: 0 };
-        const up = s.modelUpload;
-        if (!up || up.id !== String(msg.uploadId || "") || up.model !== id || index !== up.parts.length) {
+        const failed = (e) => { console.error("Model " + id + ": " + e.message); send({ to: from, type: "model-failed", id, message: pageError(e) }); };
+        try {
+          const s = sessions.get(from) || dms.get(from); // (a GM: for a creature or a scene)
+          if (!s) throw new Error("Join first.");
+          if (!Models.valid(id)) throw new Error("That model has a bad name.");
+          // Not waited for: other messages go on meanwhile.
+          const store = (file, temp) => {
+            let last = 0;
+            const tell = (part) => { if (part >= 1 || Date.now() - last > 300) { last = Date.now(); send({ to: from, type: "model-progress", id, part }); } };
+            tell(0);
+            models.store(id, file, tell).then((bytes) => {
+              console.log(`${s.character?.name || "The GM"} shared an imported model (${id}, ${Math.round(bytes / 1024)} KB)`);
+              send({ to: from, type: "model-saved", id });
+            }).catch(failed).finally(() => { if (temp) fs.rm(file, { force: true }, () => {}); });
+          };
+          if (msg.type === "model-save") {
+            const file = models.local(id);
+            if (await models.has(id)) send({ to: from, type: "model-saved", id });
+            else if (file) store(file, false);
+            else send({ to: from, type: "model-want", id });
+            break;
+          }
+          const total = Math.round(Number(msg.total));
+          const index = Math.round(Number(msg.index));
+          const file = models.tempFile(id, from);
+          if (index === 0) {
+            fs.writeFileSync(file, "");
+            s.modelUpload = { id: String(msg.uploadId || ""), model: id, next: 0 };
+          }
+          const up = s.modelUpload;
+          if (!up || up.id !== String(msg.uploadId || "") || up.model !== id || index !== up.next || !(index < total)) {
+            s.modelUpload = null;
+            throw new Error("Part of the model got lost. Try again.");
+          }
+          fs.appendFileSync(file, Buffer.from(String(msg.data || ""), "base64"));
+          if (++up.next < total) break;
           s.modelUpload = null;
-          throw new Error("Part of the model got lost. Try saving again.");
+          store(file, true);
+        } catch (e) {
+          failed(e);
         }
-        const part = Buffer.from(String(msg.data || ""), "base64");
-        up.bytes += part.length;
-        if (up.bytes > MAX_MODEL_BYTES) { s.modelUpload = null; throw new Error("That model is too big (256 MB at most)."); }
-        up.parts.push(part);
-        if (up.parts.length < up.total) break;
-        s.modelUpload = null;
-        const buffer = Buffer.concat(up.parts);
-        const hash = require("crypto").createHash("sha256").update(buffer).digest("hex").slice(0, 16);
-        if (hash !== id) throw new Error("The model arrived damaged. Try saving again.");
-        if (buffer.toString("latin1", 0, 4) !== "glTF") throw new Error("That isn't a GLB model.");
-        await foundry(F.saveModel, { id, base64: buffer.toString("base64") });
-        console.log(`${s.character?.name || "The GM"} shared an imported model (${id}, ${Math.round(buffer.length / 1024)} KB)`);
-        send({ to: from, type: "model-saved", id });
         break;
       }
       case "scene-chunk": {
@@ -6062,7 +6089,7 @@ async function handle(from, msg) {
             throw new Error("That file can't be used (pictures: png, jpg, webp; sounds: ogg, mp3, wav).");
           const total = Math.round(Number(msg.total));
           const index = Math.round(Number(msg.index));
-          if (!(total >= 1 && total <= Math.ceil(MAX_ASSET_BYTES / 30000) && index >= 0 && index < total)) throw new Error("That file is too big (256 MB at most).");
+          if (!(index >= 0 && index < total)) throw new Error("Part of the file got lost. Try again.");
           if (index === 0) s[slot] = { id: String(msg.uploadId || ""), name, total, parts: [], bytes: 0 };
           const up = s[slot];
           if (!up || up.id !== String(msg.uploadId || "") || up.name !== name || index !== up.parts.length) {
@@ -6071,7 +6098,6 @@ async function handle(from, msg) {
           }
           const part = Buffer.from(String(msg.data || ""), "base64");
           up.bytes += part.length;
-          if (up.bytes > MAX_ASSET_BYTES) { s[slot] = null; throw new Error("That file is too big (256 MB at most)."); }
           up.parts.push(part);
           if (up.parts.length < up.total) break;
           s[slot] = null;

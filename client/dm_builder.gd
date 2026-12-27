@@ -463,6 +463,7 @@ func _build_sky_time() -> void:
 	sky_button.tooltip_text = "The sky and light of the whole scene: opens the skies as pictures. With a time of day it is the sky by day. Your own pictures (Library > From my computer) can be skies too, best as panoramas twice as wide as high."
 	var ground := _row(box, "")
 	dm._look_button(ground, "world", "Ground")
+	dm.model_ui.build(dm, dm._part(box))
 	var road_part: VBoxContainer = dm._part(box)
 	time_from = _options(_row(box, "Time of day"), ["None", "Fixed hour", "World clock"])
 	time_from.tooltip_text = "None: the sky keeps its own light.\nFixed hour: sun, sky and light as at the hour below.\nWorld clock: they change with Foundry's world time.\nThe dark indoor sky has no time of day."
@@ -630,6 +631,7 @@ func sync_weather() -> void:
 	_on_time_label()
 	weather_back.visible = not dm.edit_mode and view.weather_over != null
 	dm.travel_ui.sync()
+	dm.model_ui.sync()
 	dm._show_trigger_state()
 	dm.hard_ui._refresh_play()
 	if not dm.edit_mode and not _weather_timer.is_stopped():

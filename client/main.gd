@@ -148,6 +148,7 @@ var asset_retry                  # "Retry N failed files" button (asset_cache.gd
 var last_scene: Array = ["", {}]  # the scene last shown [name, data]: Retry shows it again
 var view_data := {}               # the data the players' view was built from (live changes: _apply_live)
 var live_gen := 0                 # goes up with every load: changes waiting for files of an older one are dropped
+var load_model := ""             # file of the scene's 3D model that is downloading (_model_here)
 var live_wait := 0                # changes whose files are still downloading
 var again_ms := -100000           # when we last asked for the whole scene ("scene-again")
 var dl_bar: ProgressBar          # Downloads panel (_update_downloads): files done of total
@@ -1509,7 +1510,7 @@ func _start_over() -> void:
 	turn_waiting = false
 	party.waiting = false
 	look_saving = false
-	models.on_error()
+	models.restart()
 	pictures.uploader.restart()
 	sheet_import.on_error("The connection was lost. Please try again.")
 	macro_editor.on_error()
@@ -1536,6 +1537,7 @@ func _leave_game(message: String) -> void:
 	is_dm = false
 	pictures.gm = false
 	pictures.reset()
+	models.forget_uploads()
 	possessing = false
 	possess_id = ""
 	possess_enemy = false
@@ -2342,6 +2344,13 @@ func _on_module_message(msg: Dictionary) -> void:
 			my_body_key = ""  # our own body hangs from the new height
 		"model-saved":
 			models.on_saved(str(msg.get("id", "")))
+		"model-want":
+			models.on_wanted(str(msg.get("id", "")))
+		"model-progress":
+			models.on_progress(str(msg.get("id", "")), float(msg.get("part", 0.0)))
+		"model-failed":
+			models.on_failed(str(msg.get("id", "")), str(msg.get("message", "")))
+			look_saving = false
 		"asset-ready":
 			assets.on_ready(msg)
 		"enemy-looks":
@@ -2543,7 +2552,6 @@ func _on_module_message(msg: Dictionary) -> void:
 				sheet.edit.on_error(text)
 				dm.show_error(text)
 			if joined:
-				models.on_error()
 				if is_dm and look_editor.is_open():
 					look_editor.set_status(text)
 			macro_editor.on_error(text)
@@ -3307,9 +3315,30 @@ func _apply_live() -> void:
 	view_data = last_scene[1]
 
 
+# The scene's 3D model (scene_model.gd) comes first; it can be big.
+func _model_here(data: Dictionary) -> bool:
+	var file := SceneView.SceneModel.file_of(data)
+	if file == "" or load_accept.has(file) or CustomModels.has_file(file):
+		return true
+	var id := load_id
+	load_model = file
+	CustomModels.retry(file)
+	_load_at("model", "Downloading the scene's 3D model ...")
+	while not CustomModels.has_file(file):
+		if CustomModels.has_failed(file):
+			_load_fail("The scene's 3D model couldn't be downloaded.")
+			return false
+		await get_tree().process_frame
+		if id != load_id:
+			return false
+	return true
+
+
 func _show_scene_now(scene_name: String, data: Dictionary) -> void:
-	load_tries = 0
 	load_attempt = _show_scene_now.bind(scene_name, data)
+	if not await _model_here(data):
+		return
+	load_tries = 0
 	_load_at("build", "Building the scene ...")
 	var id := load_id
 	if not await view.load_data(data):
@@ -3449,6 +3478,8 @@ func _load_fail(why: String, auto := true) -> void:
 	load_buttons.visible = true
 	if load_step in ["files", "finish"]:
 		load_skip.text = "Continue with placeholders"
+	elif load_step == "model":
+		load_skip.text = "Continue without it"
 	elif load_step == "scene" and load_saved is Dictionary:
 		load_skip.text = "Use your saved copy"
 	else:
@@ -3471,6 +3502,9 @@ func _load_go_on() -> void:
 			load_accept[k] = true
 		scene_wait = ""
 		_show_scene_now(last_scene[0], last_scene[1])
+	elif load_step == "model":
+		load_accept[load_model] = true
+		_load_try()
 	elif load_step == "finish":
 		for t in _textures_in(view.tex.loading) + _textures_in(view.tex.failed):
 			load_accept[t] = true
@@ -3501,6 +3535,12 @@ func _load_tick() -> void:
 				var size := scene_request.get_body_size()
 				if size > 0:
 					load_pct = 100.0 * mark / size
+		"model":
+			load_moved = now  # custom_models.gd ends this wait itself
+			var got: Array = CustomModels.progress(load_model)
+			if int(got[1]) > 0:
+				load_pct = 100.0 * int(got[0]) / int(got[1])
+				_load_say("Downloading the scene's 3D model: %s of %s" % [_dl_size(float(got[0])), _dl_size(float(got[1]))])
 		"build":
 			mark = view._load_done
 			load_pct = maxf(load_pct, 100.0 * view._load_done / maxi(view._load_total, 1))
@@ -3542,8 +3582,10 @@ func _show_gm_scene(msg: Dictionary) -> void:
 	if not msg.get("scene") is Dictionary:
 		_load_fail("That scene file is damaged.")
 		return
-	load_tries = 0
 	load_attempt = _show_gm_scene.bind(msg)
+	if not await _model_here(msg["scene"]):
+		return
+	load_tries = 0
 	_load_at("build", "Building the scene ...")
 	var id := load_id
 	# The last scene's characters and open doors stay behind; the bot sends this one's.

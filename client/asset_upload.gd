@@ -10,7 +10,6 @@ signal status(text: String)
 signal changed                          # how far it is; what failed
 
 const CHUNK := 30000
-const MAX_BYTES := 256 * 1024 * 1024    # rules-bot/bot.js MAX_ASSET_BYTES
 const ANSWER_WAIT := 330.0              # seconds for Foundry to save a file (the bot gives up after 300)
 const PICTURES := ["png", "jpg", "jpeg", "webp", "bmp", "svg"]
 const KINDS := {
@@ -174,8 +173,6 @@ func _begin() -> String:
 	var f := FileAccess.open(file, FileAccess.READ)
 	if f == null:
 		return "it can't be read"
-	if f.get_length() > MAX_BYTES:
-		return "it is too big, 256 MB at most"
 	_bytes = f.get_buffer(f.get_length())
 	if _bytes.is_empty():
 		return "it is empty"

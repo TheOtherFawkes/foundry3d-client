@@ -1,6 +1,6 @@
 extends RefCounted
 # A small building made for checks, as a GLB in metres: a hall 8 x 6 m with a doorway, a door named "Door_front",
-# a stair (0.2 m steps) and a slope up to an upper floor at 3 m, a window and a porch with a railing.
+# a stair (0.2 m steps) up to an upper floor at 3 m, a window, a porch with a railing, and a slope up to a ledge outside.
 # Everything is one mesh, as many exports are, but for the door and a pane of glass.
 
 var st := {}
@@ -35,6 +35,8 @@ func make() -> PackedByteArray:
 	_box("House", Vector3(-4.5, 0.5, 5.9), Vector3(-1, 1.5, 6))              # its railing
 	_box("House", Vector3(1, 0.5, 5.9), Vector3(4.5, 1.5, 6))
 	_box("House", Vector3(-1, 0, 6), Vector3(1, 0.25, 6.4))                  # its step
+	_box("House", Vector3(4.2, 0, -3), Vector3(5.2, 1, -1))                  # a ledge on the right, 1 m high, with a slope up to it
+	_box("House", Vector3(5.2, 0.35, -3), Vector3(8.36, 0.55, -1), -atan(1.0 / 3.0))
 	_box("Door_front", Vector3(-0.6, 0.1, 3.05), Vector3(0.6, 2.2, 3.12))
 	_box("Pane", Vector3(2, 1, 3.09), Vector3(3.2, 2.2, 3.11))
 	_box("Table", Vector3(1, 0.8, -2), Vector3(2.4, 0.9, -1))
@@ -62,3 +64,11 @@ func make() -> PackedByteArray:
 	doc.append_from_scene(root, state)
 	root.free()
 	return doc.generate_buffer(state)
+
+
+# Where a player's body gets that walks from p straight towards `to` in a scene (tools/check_scene_model.js).
+static func walk(view, p: Vector3, to: Vector2) -> Vector3:
+	for i in 200:
+		p = view.slide_move(p, (Vector3(to.x, p.y, to.y) - p).limit_length(0.1), 0.25)
+		p.y = view.ground_at(Vector2(p.x, p.z), p.y)
+	return p
