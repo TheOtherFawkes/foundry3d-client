@@ -3957,7 +3957,7 @@ func _show_tool_parts() -> void:
 	var b: Button = (tool_buttons.get(tool) if edit_mode else gm_tool_buttons.get(gm_tool))
 	panels.set_heading("dm.tool", "Tool: " + (b.text if b != null else "Add a scene" if tool == "join" else tool))
 	tool_help.text = builder.help_text(tool) if edit_mode else {
-		"select": "Click a creature or player: pick it (Shift+click adds, drag on the ground: a box). Right click the ground: whoever is picked walks there. Right click a player with creatures picked: they go there and attack. Drag a creature, player or laid item: put it somewhere, through walls too. A picked item has arrows and rings to move and turn it precisely. What you can do with it is in Selection.",
+		"select": "Click anything: what it is and what you can do with it shows in Selection. Characters and creatures: Shift+click adds, drag on the ground: a box. Right click the ground: whoever is picked walks there. Right click a player with creatures picked: they go there and attack. Drag a creature, player or laid item: put it somewhere, through walls too. A picked item has arrows and rings to move and turn it precisely. What you can do with it is in Selection.",
 		"measure": Pointer.HELP,
 		"place": InputActions.fmt("Pick a creature in the Library, then click where it goes. {rotate}: turn it. {cancel}: back to Select."),
 		"item": InputActions.fmt("Pick an item in the Library, then click where it lies. Players take it with {use}. {cancel}: back to Select."),
