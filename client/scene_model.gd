@@ -242,7 +242,7 @@ static func _read(path: String) -> Dictionary:
 	var state := GLTFState.new()
 	if doc.append_from_file(path, state) != OK:
 		return {"error": "The scene's 3D model can't be read"}
-	_limit_pictures(state)
+	var pics := _limit_pictures(state)
 	var root = doc.generate_scene(state)
 	if not root is Node3D:
 		if root != null:
@@ -257,9 +257,15 @@ static func _read(path: String) -> Dictionary:
 			n.get_parent().remove_child(n)
 			n.free()
 	var parts: Array = []  # {node, xf, mesh, solid, shown, glass: per surface, faces: [corners per surface], door}
+	var split := {}  # mesh -> the same with its glass apart
+	var plain := {}
 	for mi: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
 		if mi.mesh == null:
 			continue
+		if not pics.is_empty() and mi.mesh is ArrayMesh and mi.mesh.get_blend_shape_count() == 0:
+			if not split.has(mi.mesh):
+				split[mi.mesh] = _split_glass(mi.mesh, pics, plain)
+			mi.mesh = split[mi.mesh]
 		var p := {"node": mi, "xf": Models._local_xf(mi, root), "solid": true, "shown": true, "door": "", "faces": [], "glass": []}
 		var n: Node = mi
 		while n != null and n != root:
@@ -292,8 +298,10 @@ static func _read(path: String) -> Dictionary:
 
 
 # Pictures at twice the size of those of objects: a whole scene is seen from close by.
-static func _limit_pictures(state: GLTFState) -> void:
+# Returns those with see-through parts: {texture: its Image}.
+static func _limit_pictures(state: GLTFState) -> Dictionary:
 	var done := {}
+	var clear := {}
 	var most := Models.texture_side * 2
 	for m in state.get_materials():
 		if not m is BaseMaterial3D:
@@ -316,11 +324,72 @@ static func _limit_pictures(state: GLTFState) -> void:
 						img.generate_mipmaps()
 					done[t] = ImageTexture.create_from_image(img)
 					done[t].set_meta("solid", img.detect_alpha() == Image.ALPHA_NONE)
+					if not done[t].get_meta("solid"):
+						clear[done[t]] = img
 			m.set_texture(slot, done[t])
 		# Many programs save everything as see-through; what isn't is drawn like everything else.
 		var pic: Texture2D = m.albedo_texture
 		if m.transparency == BaseMaterial3D.TRANSPARENCY_ALPHA and m.albedo_color.a > 0.98 and (pic == null or pic.get_meta("solid", false)):
 			m.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+	return clear
+
+
+# Often one picture is on everything, the glass of the windows too. The triangles that aren't see-through
+# anywhere become a surface of their own, or the whole house would count, and be drawn, as glass.
+static func _split_glass(mesh: ArrayMesh, pics: Dictionary, plain: Dictionary) -> ArrayMesh:
+	var out := ArrayMesh.new()
+	var split := false
+	for i in mesh.get_surface_count():
+		var m := mesh.surface_get_material(i)
+		var kind := mesh.surface_get_primitive_type(i)
+		var arrays := mesh.surface_get_arrays(i)
+		var clear := PackedInt32Array()
+		if kind == Mesh.PRIMITIVE_TRIANGLES and _see_through(m) and m.albedo_color.a > 0.98 and pics.has(m.albedo_texture) and arrays[Mesh.ARRAY_TEX_UV] != null:
+			var img: Image = pics[m.albedo_texture]
+			var uvs: PackedVector2Array = arrays[Mesh.ARRAY_TEX_UV]
+			var index := PackedInt32Array()
+			if arrays[Mesh.ARRAY_INDEX] != null:
+				index = arrays[Mesh.ARRAY_INDEX]
+			else:
+				index.resize(uvs.size())
+				for k in index.size():
+					index[k] = k
+			var whole := PackedInt32Array()
+			var by := Vector2(m.uv1_scale.x, m.uv1_scale.y)
+			var off := Vector2(m.uv1_offset.x, m.uv1_offset.y)
+			for k in range(0, index.size() - 2, 3):
+				var three := index.slice(k, k + 3)
+				(clear if _shows_through(img, uvs[three[0]] * by + off, uvs[three[1]] * by + off, uvs[three[2]] * by + off) else whole).append_array(three)
+			if not whole.is_empty():
+				split = true
+				if not plain.has(m):
+					plain[m] = m.duplicate()
+					plain[m].transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+				arrays[Mesh.ARRAY_INDEX] = whole
+				out.add_surface_from_arrays(kind, arrays)
+				out.surface_set_material(out.get_surface_count() - 1, plain[m])
+				if clear.is_empty():
+					continue
+				arrays[Mesh.ARRAY_INDEX] = clear
+		out.add_surface_from_arrays(kind, arrays)
+		out.surface_set_material(out.get_surface_count() - 1, m)
+	return out if split else mesh
+
+
+# Is the picture see-through anywhere in this triangle? Looked at every few pixels, a little inside its edge.
+static func _shows_through(img: Image, a: Vector2, b: Vector2, c: Vector2) -> bool:
+	var size := Vector2(img.get_size())
+	var mid := (a + b + c) / 3.0
+	a = a.lerp(mid, 0.1)
+	b = b.lerp(mid, 0.1)
+	c = c.lerp(mid, 0.1)
+	var n := clampi(ceili(maxf(((b - a) * size).length(), ((c - a) * size).length()) / 8.0), 2, 24)
+	for i in n + 1:
+		for j in n + 1 - i:
+			var at := a + (b - a) * (float(i) / n) + (c - a) * (float(j) / n)
+			if img.get_pixel(posmod(int(floorf(at.x * size.x)), int(size.x)), posmod(int(floorf(at.y * size.y)), int(size.y))).a < 0.9:
+				return true
+	return false
 
 
 static func _see_through(m: Material) -> bool:

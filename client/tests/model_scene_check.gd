@@ -60,7 +60,28 @@ func _load(id: String, name: String) -> void:
 	await _done()
 
 
+# One picture for walls and windows: only what is see-through in it is glass.
+func _one_picture() -> void:
+	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	img.fill(Color.WHITE)
+	img.fill_rect(Rect2i(32, 0, 32, 64), Color(1, 1, 1, 0.3))
+	var mat := StandardMaterial3D.new()
+	mat.albedo_texture = ImageTexture.create_from_image(img)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.UP, Vector3.RIGHT, Vector3.BACK, Vector3.UP, Vector3.RIGHT])
+	arrays[Mesh.ARRAY_TEX_UV] = PackedVector2Array([Vector2(0, 0), Vector2(0.45, 0), Vector2(0, 1), Vector2(0.55, 0), Vector2(1, 0), Vector2(1, 1)])
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	mesh.surface_set_material(0, mat)
+	var got: ArrayMesh = v.hull._split_glass(mesh, {mat.albedo_texture: img}, {})
+	ok("walls and glass on one picture are told apart", got.get_surface_count() == 2 and not v.hull._see_through(got.surface_get_material(0)) \
+			and v.hull._see_through(got.surface_get_material(1)) and got.surface_get_arrays(0)[Mesh.ARRAY_INDEX] == PackedInt32Array([0, 1, 2]), "")
+
+
 func _house() -> void:
+	_one_picture()
 	var id := CustomModels.add_local(TestHouse.new().make())
 	await _load(id, "house")
 	ok("it is there", not v.hull.is_empty(), v.hull.problem)
@@ -202,6 +223,13 @@ func _one_file(path: String) -> void:
 		var y: float = v.ground_at(p, 0.4)
 		v.slide_move(Vector3(p.x, y, p.y), Vector3(0.06, 0, 0.03), 0.25)
 	print("a step: %.3f ms" % ((Time.get_ticks_usec() - t) / 1000.0 / 1000.0))
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--walk="):  # x,z,x,z ...: a player's way
+			var n := a.trim_prefix("--walk=").split_floats(",")
+			var at := Vector3(n[0], v.ground_at(Vector2(n[0], n[1]), 0.0), n[1])
+			for i in range(2, n.size() - 1, 2):
+				at = _walk(at, Vector2(n[i], n[i + 1]))
+				print("walked to ", at)
 	# A map of the heights one stands on, from a little above the ground.
 	for z in range(floori(b.position.z) - 1, ceili(b.end.z) + 2):
 		var row := ""

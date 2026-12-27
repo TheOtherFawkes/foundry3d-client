@@ -88,6 +88,15 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   check(await mike.see(`FileAccess.file_exists("user://models/${id}.glb") and m.view.hull.problem == "" and not m.view.hull.busy() and m.view.hull.box().size.y > 1.0`), "... and has the model");
   await gm.shot("gm above");
   if (process.env.MODEL) {
+    // WALK="x,z x,z ...;yaw": the player walks there from the first of them.
+    if (process.env.WALK) {
+      const [way, yaw] = process.env.WALK.split(";"), spots = way.split(" ");
+      await mike.ask({ do: `m.token.position = Vector3(${spots[0].split(",")[0]}, 0, ${spots[0].split(",")[1]})\n\tm.token.rotation.y = ${yaw || 0}` });
+      for (const spot of spots.slice(1)) await mike.ask({ do: `m.token.position = load("res://tests/test_house.gd").walk(m.view, m.token.position, Vector2(${spot}))` });
+      console.log("         walked to " + (await mike.see("[m.token.position.x, m.token.position.y, m.token.position.z]")).map((v) => v.toFixed(2)));
+      await wait(600);
+      await mike.shot("player walked");
+    }
     for (const [name, x, z, yaw, pitch] of [["porch", 0, 9, 0, 0.1], ["side", 9, 5, 0.9, 0.1]]) {
       await mike.ask({ do: `m.token.position = Vector3(${x}, 0, ${z})\n\tm.token.rotation.y = ${yaw}\n\tm.look_pitch = ${pitch}` });
       await wait(600);
