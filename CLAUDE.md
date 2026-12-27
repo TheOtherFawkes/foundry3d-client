@@ -1450,6 +1450,7 @@ Build order (set 2026-12-12; one step per build):
 - What a player puts down is an entry of the same list as the GM's laid items (`bot.js lootOf`), with `k, doc, by, who, lit` (`rules-bot/placing.js` explains them). `doc` = the whole Foundry item: it is either on the character or in the scene, through `trade.js safely`, whatever stops halfway. Never send `doc` to clients.
 - Reach is a true distance from the body; the client only shows it, the bot decides. Not for the GM.
 - **Every player within reach may move, put out or take whatever lies there, the GM's items too** (owner, 2026-12-26: a rule that only its owner may "breaks a core tenant"). Never build in a restriction for players that the owner didn't ask for.
+- Whoever is played as a creature picks up items too (owner, 2026-12-27, about "Enemies don't pick up items.": "an infuriatingly pointless limitation"); they go into that creature's own copy of the actor (`bot.js giveTo`).
 - `client/placing.gd` is also the owner of a second `dm_gizmo.gd` (what the gizmo asks of dm_mode.gd is listed at its end). If the gizmo needs something new from `dm`, it has to be there too.
 - Light of a laid item: props key `shine` (`scene_view.gd _set_shine`, `gives_light`), from `lt` and `lit`; without `lit` an item shines as what it looks like.
 - While something is dragged everybody sees it (`loot-at`, about 5 a second, not stored); `view.held` = what is being dragged on this screen.

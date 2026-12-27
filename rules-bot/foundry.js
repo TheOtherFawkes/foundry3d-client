@@ -1990,8 +1990,8 @@ async function triggerHp({ actorId, sceneId, tokenId, dice, sign, label }) {
 // GIVE "Item" from a trigger: the world's own item with that name, else one from
 // the game system's compendiums, else a plain item. Same-named carried items
 // that count (quantity) are stacked.
-async function giveItem({ actorId, name, count, label, ref }) {
-  const actor = game.actors.get(actorId);
+async function giveItem({ actorId, sceneId, tokenId, name, count, label, ref }) {
+  const actor = tokenId ? game.scenes.get(sceneId)?.tokens.get(tokenId)?.actor : game.actors.get(actorId); // (a creature: its own copy)
   if (!actor) throw new Error("Character not found in Foundry.");
   const low = String(name || "").toLowerCase();
   let o = null;

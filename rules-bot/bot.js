@@ -2361,15 +2361,22 @@ async function readLoot(fileName) {
 }
 
 // Gives a character (its key) an item (content browser ref) and tells them.
+// A creature gets it too (its own copy of the actor); userId is then whoever plays it.
 async function giveTo(userId, s, ref, count, label, money = null) {
+  const say = (text) => { const m = { type: "trigger-say", text }; if (s.enemy) send({ to: userId, ...m }); else sendTo(userId, m); };
+  const sheets = async () => {
+    if (!s.enemy) return sendSheets(userId);
+    const sheet = await foundry(F.sheetData, actorRef(s)).catch(() => null);
+    if (sheet) send({ to: userId, type: "sheet", sheet });
+  };
   if (money) { // { path, name }
-    await foundry(Fill.run, { what: "pay", arg: { actorId: s.actorId, path: money.path, n: count } });
-    sendTo(userId, { type: "trigger-say", text: `${s.character.name} got ${count} ${money.name}.` });
-    return sendSheets(userId);
+    await foundry(Fill.run, { what: "pay", arg: { ...actorRef(s), path: money.path, n: count } });
+    say(`${s.character.name} got ${count} ${money.name}.`);
+    return sheets();
   }
-  const r = await foundry(F.giveItem, { actorId: s.actorId, ref, count, label: escapeHtml(label) });
-  sendTo(userId, { type: "trigger-say", text: `${s.character.name} got ${count > 1 ? count + " x " : ""}${r.name}.` });
-  await sendSheets(userId);
+  const r = await foundry(F.giveItem, { ...actorRef(s), ref, count, label: escapeHtml(label) });
+  say(`${s.character.name} got ${count > 1 ? count + " x " : ""}${r.name}.`);
+  await sheets();
   return r;
 }
 
@@ -5551,7 +5558,6 @@ async function handle(from, msg) {
         if (!s) throw new Error("Join first.");
         if (typeof msg.scene === "string" && msg.scene !== s.scene) break;
         const items = await lootOf(s.scene);
-        if (s.enemy && !items.find((l) => l.id === String(msg.id))?.doc) throw new Error("Enemies don't pick up items.");
         const i = items.findIndex((l) => l.id === String(msg.id));
         if (i < 0) {
           if (!(s.tookLoot || []).includes(String(msg.id))) send({ to: from, type: "away-notice", text: "Somebody else has taken it already." }); // (their own second press says nothing)
@@ -5577,8 +5583,8 @@ async function handle(from, msg) {
         s.tookLoot = [...(s.tookLoot || []).slice(-20), l.id];
         await lootChanged(s.scene);
         const turn = turnIn(s.scene);
-        if (turn && turn.player && turn.player.userId === (s.ownerId || from)) turn.player.lootTaken.push({ l, scene: s.scene });
-        await giveTo(s.ownerId || from, s, l.ref, l.count, "Picked up", l.money ? { path: l.money, name: l.name } : null);
+        if (!s.enemy && turn && turn.player && turn.player.userId === (s.ownerId || from)) turn.player.lootTaken.push({ l, scene: s.scene });
+        await giveTo(s.enemy ? from : s.ownerId || from, s, l.ref, l.count, "Picked up", l.money ? { path: l.money, name: l.name } : null);
         break;
       }
       case "body-look": {

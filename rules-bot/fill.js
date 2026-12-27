@@ -337,8 +337,8 @@ function install(levels) {
     const item = await Item.create({ ...(await itemData({ name })), folder: folder.id });
     return { src: "world", id: item.id };
   };
-  const pay = async ({ actorId, path, n }) => {
-    const actor = game.actors.get(actorId);
+  const pay = async ({ path, n, ...ref }) => {
+    const actor = actorOf(ref);
     if (!actor) throw new Error("Character not found in Foundry.");
     await actor.update({ [foundry3dCore.moneyAt(actor, path)]: foundry3dCore.moneyOf(actor, path) + n });
     return true;

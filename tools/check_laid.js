@@ -1,7 +1,7 @@
 // Checks items lying in a scene: laid with a click on flat ground, on a hill, in a pit and on an upper floor, picked,
 // moved and removed by the GM in both modes, undone, and taken by a player with E. The whole rules bot and two
 // real games around a small stand-in for Foundry; picking needs a screen:
-//   xvfb-run -a -s "-screen 0 1920x1200x24" node tools/check_laid.js        (SHOTS=<folder>: with pictures; LOG=1: what they say)
+//   xvfb-run -a -s "-screen 0 1920x1200x24" node tools/check_laid.js        (SHOTS=<folder>: with pictures; ONLY=creature: only a creature that picks one up; LOG=1: what they say)
 process.env.SHOTS ||= require("fs").mkdtempSync(require("path").join(require("os").tmpdir(), "laid-"));
 const { wait, check, until, newId, clone, List, Doc, Actor, relay, newWorld, files, server, startBot, startGame, problems } = require("./stand_in");
 
@@ -89,6 +89,29 @@ Actor.prototype.toObject = function () { return clone({ _id: this.id, name: this
     await mike.ask({ key: "E" });
     await until(() => ropes() === n + 1, text, 5);
   };
+  const gob = await Actor.create({ name: "Goblin", type: "creature", system: { hp: { value: 5, max: 5 }, attack: "Knife d4", special: "" } });
+  gob.effects = new Map(); // (as Foundry has them)
+  gob.getRollData = () => gob.system;
+  // A creature picks up what the GM laid, like anyone else: into its own items, not those of its kind.
+  const creature = async () => {
+    await mode(false, "select");
+    const [tok] = await game.scenes.get("sync").createEmbeddedDocuments("Token", [{ name: "Goblin", actorId: gob.id, width: 1, x: 5250, y: 4950, elevation: 0, disposition: -1, displayName: 20,
+      flags: { foundry3d: { enemy: true, type: "actor:" + gob.id, model: "skeleton-minion", scene: "hall", rot: 0 } } }]);
+    const own = new Actor({ id: gob.id, name: "Goblin", type: "creature", system: clone(gob.system), items: [] }); // (as in Foundry: this one's own copy)
+    Object.assign(own, { effects: new Map(), getRollData: () => own.system });
+    Object.defineProperty(tok, "actor", { get: () => own });
+    const mine = () => tok.actor.items.map((i) => i.name);
+    const kind = game.actors.get(gob.id).items.length, rope = await lay([3, 0, 1]);
+    await gm.ask({ do: `m._send({"type": "possess", "tokenId": "${tok.id}"})` });
+    await until(() => gm.see("m.possess_enemy and m.load_state == ''"), "the GM plays the creature", 20);
+    const was = mine().length;
+    await gm.ask({ do: `m._send({"type": "loot-take", "id": "${rope.id}", "y": 0.0})` });
+    await until(() => mine().length === was + 1, "... it picks up what the GM laid: " + mine(), 6);
+    check(game.actors.get(gob.id).items.length === kind, "... only this one has it, not its kind");
+    await until(async () => !(await gm.see(`m.view.laid.has('${rope.id}')`)), "... and it is gone from the floor", 5);
+    await until(() => gm.see("str(m.sheet.data).contains('Rope')"), "... its sheet shows it", 5);
+  };
+  if (process.env.ONLY) { await creature(); check(!errors.length, "no errors: " + errors.join(" / ")); process.exit(problems() ? 1 : 0); }
   for (const [name, p] of Object.entries(spots)) {
     const l = await lay(p);
     check(!!l && Math.hypot(l.x - p[0], l.z - p[2]) < 0.3 && Math.abs(l.y - p[1]) < 0.3, `${name}: it lies where the GM clicked: ` + JSON.stringify(l));
@@ -259,7 +282,6 @@ Actor.prototype.toObject = function () { return clone({ _id: this.id, name: this
   const now = await candles();
   check(now[0] === 7.5 && now[1] >= 7.5 && now[2] === "00ff00", "... and changes it, for all candles: " + now);
   // Delete removes a picked creature too, in both modes, and nothing else.
-  const gob = await Actor.create({ name: "Goblin", type: "creature", system: { hp: { value: 5, max: 5 }, attack: "Knife d4", special: "" } });
   for (const scene of [false, true]) {
     const [tok] = await game.scenes.get("sync").createEmbeddedDocuments("Token", [{ name: "Goblin", actorId: gob.id, width: 1, x: 5250, y: 4950, elevation: 0, disposition: -1, displayName: 20,
       flags: { foundry3d: { enemy: true, unknown: 1, type: "actor:" + gob.id, model: "skeleton-minion", scene: "hall", rot: 0 } } }]);
@@ -273,6 +295,7 @@ Actor.prototype.toObject = function () { return clone({ _id: this.id, name: this
     await gm.ask({ key: "Delete" });
     await until(() => !game.scenes.get("sync").tokens.get(tok.id), where + ": Delete removes it", 5);
   }
+  if (!process.env.ONLY) await creature();
   check(!errors.length, "no errors: " + errors.join(" / "));
   for (const g of Object.values(games)) g.quit();
   console.log(problems() ? `LAID ITEMS: ${problems()} problem(s)` : "LAID ITEMS: all right");
