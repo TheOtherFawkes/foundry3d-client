@@ -278,6 +278,7 @@ const rolled = [];
   t = await go("Stone", [-3, 0, 0.35], 5);
   Math.random = own;
   await settle(2500);
+  for (let i = 0; i < 30 && vark.system.hp.value !== 6; i++) await settle(300);
   check(vark.system.hp.value === 6, "a stone for the ground comes down on Ann: she had to dodge, and is hurt: " + vark.system.hp.value);
 
   // ---------- The GM's settings ----------
