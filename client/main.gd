@@ -32,6 +32,7 @@ const Opening := preload("res://opening_look.gd")
 const LootWindow := preload("res://loot_window.gd")
 const TradeWindow := preload("res://trade_window.gd")
 const ShopWindow := preload("res://shop_window.gd")
+const ThingWindow := preload("res://thing_window.gd")
 const Reach := preload("res://reach.gd")
 const Pointer := preload("res://pointer.gd")
 const AreaAim := preload("res://area.gd")
@@ -91,6 +92,7 @@ var sheet_import               # "Import sheet..." on the sheet (sheet_import.gd
 var splash                     # the picture behind the log-in screens (splash.gd)
 var loot_window                # what a body carries (loot_window.gd)
 var cargo_window               # what a vehicle or an animal carries (cargo_window.gd)
+var thing_window               # what was clicked, and what can be done with it (thing_window.gd)
 var shop_window                # somebody who sells what they carry (shop_window.gd)
 var trade_window               # two characters trade (trade_window.gd)
 var bodies := {}               # scene -> {id: entry}: the dead there, told apart from "positions"
@@ -457,6 +459,9 @@ func _ready() -> void:
 	cargo_window.main = self
 	cargo_window.send = _send
 	add_child(cargo_window)
+	thing_window = ThingWindow.new()
+	thing_window.setup(self)
+	add_child(thing_window)
 	shop_window = ShopWindow.new()
 	shop_window.send = _send
 	add_child(shop_window)
@@ -1567,6 +1572,7 @@ func _leave_game(message: String) -> void:
 	bodies.clear()
 	loot_window.forget()
 	shop_window.forget()
+	thing_window.forget()
 	cargo_window.forget()
 	trade_window.forget()
 	for id in enemies.keys():
@@ -1602,6 +1608,7 @@ func _setup_player(c: Dictionary, pos: Dictionary, hotbar: String, light) -> voi
 		char_creator.close()
 	loot_window.close()
 	shop_window.close()
+	thing_window.close()
 	cargo_window.close()
 	trade_window.close()
 	death.reset()  # the rules bot says it again if this one is down
@@ -2221,6 +2228,11 @@ func _on_module_message(msg: Dictionary) -> void:
 		"sheet":
 			if joined and _playing() and msg.get("sheet") is Dictionary:
 				_on_sheet(msg["sheet"])
+		"about":
+			if joined and _playing():
+				thing_window.on_message(msg)
+			elif is_dm:
+				dm.on_message(msg)
 		"item-text", "story", "story-saved":
 			if joined and _playing():
 				sheet.on_message(msg)
@@ -4517,6 +4529,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			loot_window.close()
 			get_viewport().set_input_as_handled()
 			return
+		if event.is_action_pressed("cancel") and thing_window.is_open():
+			thing_window.close()
+			get_viewport().set_input_as_handled()
+			return
 		if event.is_action_pressed("cancel") and char_creator.is_open():
 			char_creator.close()
 			get_viewport().set_input_as_handled()
@@ -4621,7 +4637,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		# With mouse-look on, aim with the centre of the screen.
 		var at: Vector2 = get_viewport().get_visible_rect().size / 2.0 \
 				if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else event.position
-		var key := _char_at(at)
+		var thing: Dictionary = thing_window.at(at)
+		if thing.is_empty() or thing["t"] == "char":
+			thing = {}
+		var key := _char_at(at) if thing.is_empty() else ""
 		if key != "":
 			if possessing and possess_enemy and key.begins_with("p:"):
 				# An enemy the GM plays attacks the player it clicks at once.
@@ -4630,12 +4649,19 @@ func _unhandled_input(event: InputEvent) -> void:
 				_try_attack("")
 			else:
 				_pick_target(key, event.shift_pressed)
+			thing_window.show_char(key)
+			get_viewport().set_input_as_handled()
+		elif not thing.is_empty():
+			thing_window.show_thing(thing)
 			get_viewport().set_input_as_handled()
 		elif not my_targets.is_empty() and not event.shift_pressed and not roll_prompt.panel.visible and not death.active():
 			# A click on nothing lets the target go. (Not while a roll is asked for: that was
 			# a miss of its buttons; nor with Shift: that was a miss while adding one.)
 			_clear_targets()
+			thing_window.close()
 			get_viewport().set_input_as_handled()
+		elif not event.shift_pressed and not roll_prompt.panel.visible:
+			thing_window.close()
 
 
 # Where clicks go: the middle of the screen while looking around, else the mouse.
@@ -4888,8 +4914,12 @@ func _update_use_hint() -> void:
 
 
 # The character under the mouse as a target key ("p:<user id>" or "e:<enemy id>"), or "".
-# Each is treated as an upright box on screen, from its feet to the top of its head.
+# First whoever is right there, standing or lying; else each is an upright box on screen, from its feet to the
+# top of its head, so that a click just beside a thin one counts too.
 func _char_at(screen: Vector2) -> String:
+	var hit: String = thing_window.char_at(screen)
+	if hit != "":
+		return hit
 	var best := ""
 	var best_depth := INF
 	var all := {}
@@ -5802,12 +5832,12 @@ func _dress_ui() -> void:
 	var on := making or joined and _playing()
 	var t: Theme = hud.skin.theme() if on else null
 	# (A theme doesn't pass through a CanvasLayer, so each of them gets it.)
-	for c in [hud, hud.hotbar.pop, acts_menu, settings._root, sheet.panel, char_creator.panel, loot_window.panel, trade_window.panel, shop_window.panel, cargo_window.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel, handouts.panel, lost_panel, placing.bar]:
+	for c in [hud, hud.hotbar.pop, acts_menu, settings._root, sheet.panel, char_creator.panel, loot_window.panel, trade_window.panel, shop_window.panel, thing_window.panel, cargo_window.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel, handouts.panel, lost_panel, placing.bar]:
 		c.theme = t
 	if not on and not joined:
 		settings._root.theme = Opening.theme()
 	sheet.panel.add_theme_stylebox_override("panel", hud.skin.box("window"))
-	for w in [char_creator.panel, loot_window.panel, trade_window.panel, shop_window.panel, cargo_window.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel, handouts.panel, lost_panel, placing.bar]:
+	for w in [char_creator.panel, loot_window.panel, trade_window.panel, shop_window.panel, thing_window.panel, cargo_window.panel, macro_editor.panel, sheet_import.panel, look_editor.panel, roll_prompt.panel, roll_log.panel, handouts.panel, lost_panel, placing.bar]:
 		if not w.has_meta("plain"):
 			w.set_meta("plain", w.get_theme_stylebox("panel"))
 		w.add_theme_stylebox_override("panel", hud.skin.box("window") if t != null else w.get_meta("plain"))

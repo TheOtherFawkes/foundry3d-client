@@ -128,5 +128,8 @@ module.exports = (folk = () => []) => {
   // The scene has another name now.
   const renamed = (was, to) => { for (const k of known.values()) if (k.scene === was) k.scene = to; };
 
-  return { renamed, learn, remember, view, mentions, handles: (type) => TYPES.has(type), get: (id) => known.get(id) };
+  // Whether this reader (own: the creatures that are theirs, null = a GM) knows its name.
+  const knows = (id, own) => own === null || !hidden(id, own);
+
+  return { knows, renamed, learn, remember, view, mentions, handles: (type) => TYPES.has(type), get: (id) => known.get(id) };
 };

@@ -91,6 +91,7 @@ const AssetUpload := preload("res://asset_upload.gd")
 const SceneUpload := preload("res://scene_upload.gd")
 const InputActions := preload("res://input_actions.gd")
 const SoftMoves := preload("res://soft_moves.gd")
+const ThingCard := preload("res://thing_card.gd")
 
 var send: Callable             # set by main: sends a message to the rules bot
 var main                       # set by main: the game itself
@@ -431,6 +432,14 @@ var edit_button: Callable      # set by main: opens what an ability of somebody 
 var edit_sheet                 # set by main: the GM's side of the sheet window (sheet_edit.gd)
 var behave: Behave              # Selection: what creatures do by themselves
 var object_ride                # Selection: picked objects as vehicles (dm_object_ride.gd)
+var card                       # Selection: what the picked thing looks like and is (thing_card.gd)
+var play_pick := {}            # Play mode: the built thing that is picked (entry as in picker.gd), {} = none
+var play_row: HFlowContainer   # ... what can be done with it
+var zone_button: Button
+var pick_from = null           # the mouse went down on the map there, and Selection may have to show (_watch_pick)
+var pick_was := ""             # ... what was picked before
+var pick_tool := false         # ... with a tool that picks
+var folk_menu: MenuButton      # the top bar's list of everyone in this scene
 var creature_box: VBoxContainer  # Selection: what can be done with picked creatures and characters
 var creature_play: VBoxContainer # ... the part for Play mode
 var creature_buttons := {}
@@ -922,6 +931,8 @@ func on_message(msg: Dictionary) -> void:
 		"content-list", "content-created", "content-result":
 			if content != null:
 				content.on_message(msg)
+		"about":
+			card.on_message(msg)
 		"item-look":
 			content.look_box.on_message(msg)
 			laid.look_box.on_message(msg)
@@ -1244,6 +1255,10 @@ func _build_inspect_ui() -> void:
 	inspect_pos = _label(box, "")
 	for l in [inspect_none, inspect_type, inspect_pos]:
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	card = ThingCard.new()
+	card.gm = true
+	card.send = func(m: Dictionary): send.call(m)
+	box.add_child(card)
 	var script = load(INSPECTOR)
 	if script is GDScript and script.can_instantiate():
 		inspect_ui = script.new()
@@ -1269,6 +1284,11 @@ func _build_inspect_ui() -> void:
 			var key := view.door_key(d)
 			send.call({"type": "door-use", "key": key, "open": not view.door_open.has(key)}))
 	door_button.tooltip_text = "Opens or closes this door for the players, when they are on this scene."
+	play_row = HFlowContainer.new()
+	box.add_child(play_row)
+	_button(play_row, "Change it in Scene mode", _pick_to_scene).tooltip_text = "Goes to Scene mode with this picked: all its settings are there, in this same window."
+	zone_button = _button(play_row, "Reset this trigger", func(): _send_here({"type": "triggers-reset", "id": triggers[int(play_pick["i"])]["id"]}))
+	zone_button.tooltip_text = "This trigger can go off again, as when the scene was first shown."
 	paint_row = HFlowContainer.new()
 	box.add_child(paint_row)
 	paint_button = _button(paint_row, "Paint it", _paint_selection)
@@ -1301,8 +1321,9 @@ func _show_paint_button() -> void:
 
 # The one door that is picked, or -1.
 func _picked_door() -> int:
-	if edit_mode and builder.sel.size() == 1 and builder.sel[0]["t"] == "door":
-		var i := int(builder.sel[0]["i"])
+	var r: Dictionary = play_pick if not edit_mode else builder.sel[0] if builder.sel.size() == 1 else {}
+	if r.get("t", "") == "door":
+		var i := int(r["i"])
 		if i < view.doors.size() and str(view.door_info[i]["k"]) != "gap":
 			return i
 	return -1
@@ -1332,7 +1353,9 @@ func _show_selection_parts() -> void:
 	var ids := selection.filter(func(i): return enemies.has(i))
 	var folk := picked_players.filter(func(i): return others.has(i))
 	var who: bool = things.is_empty() and not (ids.is_empty() and folk.is_empty())
-	inspect_none.visible = things.is_empty() and not who and laid.picked.is_empty()
+	inspect_none.visible = things.is_empty() and not who and laid.picked.is_empty() and play_pick.is_empty()
+	play_row.visible = not play_pick.is_empty()
+	zone_button.visible = play_pick.get("t", "") == "zone" and not triggers[int(play_pick["i"])].has("f")
 	thing_row.visible = not things.is_empty()
 	place_button.visible = Resting.can(_picked_kind()[0])
 	if thing_row.visible:
@@ -2568,14 +2591,18 @@ func _inspect_settle_step(at_once: bool) -> void:
 # select all, undo, paste, delete) and every move shows at once.
 func _inspect_refresh() -> void:
 	laid.prune()
+	if not play_pick.is_empty() and (edit_mode or not builder.is_there(play_pick)):
+		play_pick = {}
 	var info := {}
 	var one := {}
+	var shown := {}  # the one thing the card is about
 	if edit_mode:
 		builder._validate()
 		if not builder.sel.is_empty():
 			if not selection.is_empty() or selected_player != "":
 				_set_selection([])  # Scene mode: things or a character, not both
 			one = _inspect_one()
+			shown = one
 			info = _inspect_info(one) if not one.is_empty() else {"name": ("%d things" % builder.sel.size() if builder.sel.size() > 1 else "1 thing")}
 			if not one.is_empty() and builder.sel.size() > 1:
 				info["type"] = "%s, locked together with %d more" % [info.get("type", ""), builder.sel.size() - 1]
@@ -2588,14 +2615,20 @@ func _inspect_refresh() -> void:
 			var en: Dictionary = enemies[ids[0]]
 			info = {"name": str(en.get("name", "?")), "type": "Creature", "pos": (en["node"] as Node3D).global_position}
 			one = {"t": "char", "i": str(ids[0])}
+			shown = {"t": "char", "i": str(ids[0]), "p": false}
 		elif selected_player != "" and others.has(selected_player):
 			var pl: Dictionary = others[selected_player]
 			info = {"name": str(pl.get("name", "?")), "type": "Player character", "pos": (pl["node"] as Node3D).global_position}
+			shown = {"t": "char", "i": selected_player, "p": true}
 		elif not laid.picked.is_empty():
 			info = {"name": laid.title()}
 			if laid.picked.size() == 1:
 				info.merge({"type": "Item lying in the scene", "pos": laid.place(laid.picked[0])})
 				one = {"t": "laid", "i": laid.picked[0]}
+				shown = one
+		elif not play_pick.is_empty():
+			shown = play_pick
+			info = _inspect_info(play_pick)
 	if info.get("type", "") in ["Creature", "Player character"]:  # what triggers, macros and rules get to know
 		info["type"] += ", outside" if view.fx.weather.is_open(enemies[one["i"]]["node"] if not one.is_empty() else others[selected_player]["node"]) else ", inside (under a roof)"
 	panels.set_heading("dm.selection", "Selection" + (": " + str(info["name"]) if info.has("name") else ""))
@@ -2604,9 +2637,77 @@ func _inspect_refresh() -> void:
 	inspect_pos.text = "Position: X %.2f   Y %.2f   Z %.2f" % [info["pos"].x, info["pos"].y, info["pos"].z] if info.has("pos") else ""
 	if info.has("with"):
 		inspect_pos.text = "Moves with " + str(info["with"])
+	_show_card(shown)
 	_inspect_fill(one)
 	_show_selection_parts()
 	inspect_pos.visible = inspect_pos.text != "" and (inspect_made == "" or info.has("with"))
+
+
+# The picture, facts and Foundry's text of the one thing that is picked ({} = nothing, or several).
+func _show_card(r: Dictionary) -> void:
+	if not card.get_parent().is_visible_in_tree():
+		return
+	var lines: PackedVector3Array = picker.outline(r)
+	if r.is_empty() or lines.is_empty():
+		card.forget()
+		return
+	var box := AABB(lines[0], Vector3.ZERO)
+	for q in lines:
+		box = box.expand(q)
+	var key := "%s:%s:%s:%s" % [r["t"], r["i"], r.get("e", ""), loaded_scene]
+	var facts: Array = []
+	var about := {}
+	var front = null
+	match r["t"]:
+		"char":
+			var o: Dictionary = (others if r["p"] else enemies)[r["i"]]
+			var node: Node3D = o["node"]
+			front = -node.global_basis.z
+			key += str(hash(node.get("last_look")), node.get("model") != null, o.get("dead", o.get("down", "")))
+			facts = [_char_facts(o, r["p"])]
+			about = {"userId" if r["p"] else "id": str(r["i"])}
+		"laid":
+			var l: Dictionary = laid.entry(r["i"])
+			key += str(l.get("look", ""))
+			about = {"laid": r["i"], "scene": loaded_scene}
+		_:
+			facts = ThingCard.facts_of(view, r, true)
+			if r["t"] == "prop":
+				key += str(hash(view.props[r["i"]]["spec"]), view.props[r["i"]]["size"])
+	card.show_thing(key, view, box, camera, front, facts, about)
+
+
+func _char_facts(o: Dictionary, player: bool) -> String:
+	if player:
+		return {"dead": "Dead", "": "Up and about"}.get(str(o.get("down", "")), "Down")
+	return "Dead" if o["dead"] else "%d of %d hit points" % [int(o["hp"]), int(o["max_hp"])]
+
+
+# Whatever is picked now, as one word that changes with it.
+func _picked_key() -> String:
+	return str(selection, picked_players, laid.picked, builder.sel if edit_mode else [], play_pick)
+
+
+# A click on the map always ends with the Selection window in sight, if it picked something: closed, off the
+# screen or under another window, it comes back (ui_panels.gd show_window). Every click goes through here,
+# in both modes, whatever picked the thing.
+func _watch_pick() -> void:
+	if pick_from == null or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		return
+	var from: Vector2 = pick_from
+	pick_from = null
+	var some: bool = not (selection.is_empty() and picked_players.is_empty() and laid.picked.is_empty() and play_pick.is_empty()) or (edit_mode and not builder.sel.is_empty())
+	var mouse := get_viewport().get_mouse_position()
+	if some and (_picked_key() != pick_was or (pick_tool and mouse.distance_to(from) <= CLICK_SLOP)):
+		panels.show_window("dm.selection", mouse)
+
+
+# Play mode: on to Scene mode, with the picked thing.
+func _pick_to_scene() -> void:
+	var r := play_pick
+	_set_edit_mode(true)
+	_use_tool("select")
+	_show_pick(r)
 
 
 # Name, type and position of one entry of the builder's selection. Things
@@ -2713,9 +2814,12 @@ func _show_pick(r: Dictionary) -> void:
 	if r.get("t", "") != "char":
 		if not selection.is_empty() or selected_player != "":
 			_set_selection([])
-		builder.show_pick(r)
+		if edit_mode:
+			builder.show_pick(r)
+		else:
+			play_pick = r
 		return
-	builder.clear_selection()
+	builder.clear_selection()  # (play_pick too)
 	_set_selection([] if r["p"] else [r["i"]], [r["i"]] if r["p"] else [])
 	if r["p"]:
 		_gm_status("Player: %s   (Play as plays this character)" % str(others[r["i"]].get("name", "?")))
@@ -2892,6 +2996,15 @@ func _build_top_bar() -> void:
 	view_menu = _make_menu(row, "View", VIEW_ITEMS, _on_view_menu)
 	view_menu.tooltip_text = "The windows and their places, and what you see on the map."
 	view_menu.about_to_popup.connect(_view_states)
+	folk_menu = MenuButton.new()
+	folk_menu.text = "Everyone"
+	folk_menu.flat = false
+	folk_menu.focus_mode = Control.FOCUS_NONE
+	folk_menu.switch_on_hover = true
+	folk_menu.tooltip_text = "All characters and creatures in this scene, the dead too. A click picks one and goes there."
+	folk_menu.about_to_popup.connect(_fill_folk)
+	folk_menu.get_popup().index_pressed.connect(func(i: int): _go_to_one(folk_menu.get_popup().get_item_metadata(i)))
+	row.add_child(folk_menu)
 	help_menu = _make_menu(row, "Help", HELP_ITEMS, _on_help_menu)
 	help_menu.tooltip_text = "The keys."
 	row.add_child(VSeparator.new())
@@ -2918,6 +3031,43 @@ func _build_top_bar() -> void:
 		sb.set_corner_radius_all(3)
 		chip_show.add_theme_stylebox_override(state, sb)
 	_update_chip()
+
+
+# Everyone > the players' characters, then the creatures, then the dead, by name.
+func _fill_folk() -> void:
+	var pop := folk_menu.get_popup()
+	pop.clear()
+	var parts := [["Players' characters", []], ["Creatures", []], ["Dead", []]]
+	for id in others:
+		var dead := str(others[id].get("down", "")) == "dead"
+		parts[2 if dead else 0][1].append([str(others[id].get("name", "?")), "p:" + str(id)])
+	for id in enemies:
+		var en: Dictionary = enemies[id]
+		parts[2 if en["dead"] else 1][1].append([str(en["name"]) + ("" if en["dead"] else "   %d/%d" % [int(en["hp"]), int(en["max_hp"])]), "e:" + str(id)])
+	for part in parts:
+		if part[1].is_empty():
+			continue
+		pop.add_separator(part[0])
+		part[1].sort_custom(func(a, b): return a[0].naturalnocasecmp_to(b[0]) < 0)
+		for one in part[1]:
+			pop.add_item(one[0])
+			pop.set_item_metadata(-1, one[1])
+	if pop.item_count == 0:
+		pop.add_item("Nobody is in this scene.")
+		pop.set_item_disabled(0, true)
+
+
+# Picks this one ("p:<user id>" or "e:<token id>"), goes there and shows Selection.
+func _go_to_one(key) -> void:
+	if not key is String or not (others if key.begins_with("p:") else enemies).has(key.substr(2)):
+		return  # (gone meanwhile)
+	if edit_mode:
+		_use_tool("select")
+	elif gm_tool != "select":
+		_use_gm_tool("select")
+	_show_pick({"t": "char", "i": key.substr(2), "p": key.begins_with("p:")})
+	_frame(_box_of([((others if key.begins_with("p:") else enemies)[key.substr(2)]["node"])]), 6.0)
+	panels.show_window("dm.selection", get_viewport().get_mouse_position())
 
 
 # The File menu in the top bar.
@@ -4418,6 +4568,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseButton and event.pressed:
 		get_viewport().gui_release_focus()  # clicking the map leaves the name box
+		if event.button_index == MOUSE_BUTTON_LEFT:
+			pick_from = event.position
+			pick_was = _picked_key()
+			pick_tool = (tool if edit_mode else gm_tool) == "select" and aiming.is_empty() and not target_mode and not area.active()
 	if _orbit_input(event):
 		get_viewport().set_input_as_handled()
 		return
@@ -4548,6 +4702,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func _process(delta: float) -> void:
 	if not active:
 		return
+	_watch_pick()
 	_inspect_refresh()
 	_light_wait -= delta
 	if _light_wait <= 0.0:
@@ -4948,7 +5103,13 @@ func _selection_box():
 		if others.has(id):
 			nodes.append(others[id]["node"])
 	if nodes.is_empty():
-		return null
+		var lines: PackedVector3Array = picker.outline(play_pick)
+		if lines.is_empty():
+			return null
+		var box := AABB(lines[0], Vector3.ZERO)
+		for q in lines:
+			box = box.expand(q)
+		return box
 	return _box_of(nodes)
 
 
@@ -6105,7 +6266,7 @@ func _gm_input(event: InputEvent) -> bool:
 				_gm_status("Placing cancelled. The new creature stays in Foundry (Library > Creatures).")
 			elif gm_tool != "select":
 				_use_gm_tool("select")
-			elif not selection.is_empty() or selected_player != "":
+			elif not selection.is_empty() or selected_player != "" or not play_pick.is_empty():
 				_set_selection([])
 			else:
 				return false
@@ -6193,10 +6354,11 @@ func _gm_input(event: InputEvent) -> bool:
 				laid.press(on["i"], event.position, Input.is_action_pressed("select_add"))
 				return true
 			laid.clear()
-			var hit: String = "" if on.is_empty() or on["p"] else on["i"]
-			var pid: String = on["i"] if not on.is_empty() and on["p"] else ""
+			var folks: bool = on.get("t", "") == "char"
+			var hit: String = on["i"] if folks and not on["p"] else ""
+			var pid: String = on["i"] if folks and on["p"] else ""
 			if hit == "" and pid == "":
-				box_start = event.position  # a selection box (or a click on nothing)
+				box_start = event.position  # a selection box, or a click on something that is built, or on nothing
 				return true
 			if Input.is_action_pressed("select_add"):
 				var sel := selection.duplicate()
@@ -6231,7 +6393,7 @@ func _gm_input(event: InputEvent) -> bool:
 			elif drag_group.size() > 1:
 				# Only a click on one of several: picks just that one.
 				var r: Dictionary = picker.pressed
-				if not r.is_empty():
+				if r.get("t", "") == "char":
 					_pick_one("" if r["p"] else r["i"], r["i"] if r["p"] else "")
 			return true
 	if event is InputEventMouseMotion and box_start != null:
@@ -6256,6 +6418,7 @@ func _gm_input(event: InputEvent) -> bool:
 # The left button was held still for a ping: letting go of it does nothing more.
 func held_still() -> void:
 	picker.forget()
+	pick_from = null
 	box_start = null
 	box_rect.visible = false
 	dragging = false
@@ -6320,25 +6483,26 @@ func _finish_box(end: Vector2, add: bool) -> void:
 	box_rect.visible = false
 	if r.size.length() <= 6.0:
 		if not add:
-			_set_selection([])  # a click on empty ground
+			_show_pick(picker.pressed)  # (nothing there: nothing is picked)
 		return
 	var sel: Array = selection.duplicate() if add else []
 	var folk: Array = picked_players.duplicate() if add else []
 	for id in others:
 		var at: Vector3 = (others[id]["node"] as Node3D).position + Vector3(0, 0.5, 0)
-		if not camera.is_position_behind(at) and r.has_point(camera.unproject_position(at)) and not folk.has(id) and str(others[id].get("down", "")) != "dead":
+		if not camera.is_position_behind(at) and r.has_point(camera.unproject_position(at)) and not folk.has(id):
 			folk.append(id)
 	for id in enemies:
 		var pos: Vector3 = (enemies[id]["node"] as Node3D).position + Vector3(0, 0.5, 0)
 		if camera.is_position_behind(pos):
 			continue
-		if r.has_point(camera.unproject_position(pos)) and not sel.has(id) and not enemies[id]["dead"]:
+		if r.has_point(camera.unproject_position(pos)) and not sel.has(id):
 			sel.append(id)
 	_set_selection(sel, folk)
 
 
 # Creatures, and players' characters (user ids).
 func _set_selection(ids: Array, folk: Array = []) -> void:
+	play_pick = {}
 	selection = ids.filter(func(i): return enemies.has(i))
 	if not selection.is_empty() and rule_names.has("range"):
 		send.call({"type": "enemy-ranges", "ids": selection})
