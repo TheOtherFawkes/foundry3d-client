@@ -52,6 +52,7 @@ func _ready() -> void:
 	title.add_theme_font_size_override("font_size", 20)
 	_type = _label(box, "")
 	_type.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_type.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	_type.custom_minimum_size.x = WIDE
 	card = Card.new()
 	card.send = func(msg: Dictionary): send.call(msg)
@@ -59,6 +60,7 @@ func _ready() -> void:
 	_acts = HFlowContainer.new()
 	box.add_child(_acts)
 	status = _status(box)
+	status.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	win = GameWindow.keep(panel, "player.thing", title, [])
 	win.least = Vector2(WIDE + 24.0, 0)
 	win.usual_place = _place
@@ -152,7 +154,7 @@ func refresh() -> void:
 			front = -node.global_basis.z
 			name_text = "Somebody in the dark" if dark else str(o.get("name", "?"))
 			var dead: bool = o["dead"] if not thing["p"] else str(o.get("down", "")) == "dead"
-			type = "Player's character" if thing["p"] else "Character or creature"
+			type = "Player's character" if thing["p"] else "Creature"
 			if dead:
 				type += ", dead"
 			elif thing["p"] and str(o.get("down", "")) != "":

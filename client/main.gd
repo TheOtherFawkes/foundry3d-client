@@ -2785,6 +2785,9 @@ func _update_my_body(delta: float) -> void:
 		my_body_key = key
 		for b in [my_body, my_shadow]:
 			_dress(b, src)
+			for mi in b.find_children("*", "GeometryInstance3D", true, false):
+				mi.layers |= ThingWindow.Card.SELF
+				mi.layers &= ~1
 		my_acts = src.acts if src != null else 0
 		cam_lag = 0.0
 		var ek := Eyes.key_of(my_shadow.model)

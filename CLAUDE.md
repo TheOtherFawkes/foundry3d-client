@@ -757,6 +757,17 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - Messages: GM `group-set {id?, name, who}`, `group-delete {id}`, `group-put {id, who, on}`; bot, only to GMs, `groups {scene, first, list, who}`.
 - Check: `node tools/check_creature_groups.js` (`ONLY=select|flee|script|doors`).
 
+### Every click shows its window (owner reports, built 2026-12-27, awaiting the owner's test)
+
+- **Owner's words:** the context menu "is the single most important tool in the entire game and it keeps breaking"; it "should give FULL context of ANYTHING you ... click!"
+- `picker.gd` alone decides what is under the mouse: enum SCENE, PLAY, CHARS, PLAYER. Never write another click test. Characters and bodies go before things; a cave's rock never hides them from the GM.
+- `dm_mode.gd _watch_pick` shows Selection whenever something was clicked, however it was picked (`ui_panels.gd show_window`). A new kind of thing needs: `picker.gd`, `thing_card.gd` (`facts_of`, `kind_label`), and its line in `tests/click_check.gd`. For players also a button in `thing_window.gd` for each thing they can do with it.
+- Built things in Play mode are `play_pick`, not `builder.sel`: looking at them changes nothing.
+- Players never read hidden names, creatures' hit points, a script name or that a door is hidden there: `for_player` in `picker.gd`, `for_players` in `thing_card.gd`, `about-get` in `bot.js`.
+- Marks, rings, labels and gizmo are on visual layer `ThingCard.MARKS`, one's own body on `SELF`; the picture leaves both out.
+- The bar's menu Everyone lists all characters and creatures of the scene; a click picks one and goes there.
+- Check: `tools/check_clicks.sh`, run by `build.sh` before every build. It needs `xvfb-run`.
+
 ## 14. Roadmap
 
 Build order (set 2026-12-12; one step per build):

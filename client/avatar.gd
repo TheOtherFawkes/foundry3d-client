@@ -487,6 +487,7 @@ func _fallback() -> void:
 
 func _add_label(text: String) -> void:
 	label = Label3D.new()
+	label.layers = 1 << 19  # (thing_card.gd MARKS)
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.position.y = 1.25
 	label.font_size = 40

@@ -11,6 +11,7 @@ const Textures := preload("res://textures.gd")
 const TextBlocks := preload("res://text_blocks.gd")
 const PIC := Vector2i(400, 240)
 const MARKS := 1 << 19         # the layer of what is only drawn over the map (outlines, gizmo): not in the picture
+const SELF := 1 << 18          # ... and of our own body, which we stand in: neither
 const SQUARE := Models.SQUARE
 
 var send: Callable             # set by the owner: sends a message to the rules bot
@@ -109,8 +110,10 @@ func on_message(msg: Dictionary) -> void:
 # ---------------- The picture ----------------
 
 func _take(view: SceneView, box: AABB, eye: Camera3D, front) -> void:
+	if front != null:  # (big heads and hats stand out over the body's line)
+		box.size.y += maxf(box.size.y, 0.4) * 0.35
 	var mid := box.get_center()
-	var far := maxf(box.size.length() / 2.0, 0.15) / sin(deg_to_rad(_cam.fov / 2.0)) * 1.02
+	var far := maxf(box.size.length() / 2.0, 0.15) / sin(deg_to_rad(_cam.fov / 2.0)) * (1.25 if front != null else 1.02)  # (a hat, a raised arm)
 	var to := eye.global_position - mid
 	var turn := atan2(to.x, to.z)
 	if front != null:
@@ -128,7 +131,7 @@ func _take(view: SceneView, box: AABB, eye: Camera3D, front) -> void:
 	_cam.look_at(mid, Vector3.UP if absf(best.y) < 0.99 else Vector3.FORWARD)
 	_cam.near = maxf(far * 0.02, 0.01)
 	_cam.far = far * 6.0 + 20.0
-	_cam.cull_mask = eye.cull_mask & ~MARKS
+	_cam.cull_mask = eye.cull_mask & ~(MARKS | SELF)
 	_port.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
@@ -195,12 +198,12 @@ static func facts_of(view: SceneView, r: Dictionary, for_gm: bool) -> Array:
 			var pi := view.piece_for(r["edge"])
 			var t := str(view.pieces[pi]["t"]) if pi >= 0 else "wall"
 			var piece: Dictionary = view.pieces[pi] if pi >= 0 else {}
-			for e in [["Light", "lb", SceneView.LIGHT_PASS], ["Sound", "sb", SceneView.SOUND_PASS], ["Sight", "vb", SceneView.SIGHT_PASS]]:
+			for e in [["light", "lb", SceneView.LIGHT_PASS], ["sound", "sb", SceneView.SOUND_PASS], ["sight", "vb", SceneView.SIGHT_PASS]]:
 				var through: bool = e[2].get(t, false)
 				if piece.has(e[1]) and int(piece[e[1]]) >= 0:
 					through = int(piece[e[1]]) == 0
 				out.append("%s %s" % [e[0], "goes through" if through else "is stopped"])
-			out = [", ".join(PackedStringArray(out)) + "."]
+			out = [", ".join(PackedStringArray(out)).capitalize().substr(0, 1) + ", ".join(PackedStringArray(out)).substr(1) + "."]
 			out.append("Length: " + metres((r["edge"][0] as Vector2).distance_to(r["edge"][1])))
 		"room":
 			var pts: PackedVector2Array = view.rooms[r["i"]]["pts"]

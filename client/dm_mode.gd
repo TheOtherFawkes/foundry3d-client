@@ -472,6 +472,7 @@ func _ready() -> void:
 	torus.inner_radius = 0.38
 	torus.outer_radius = 0.46
 	ring = MeshInstance3D.new()
+	ring.layers = ThingCard.MARKS
 	ring.mesh = torus
 	ring.material_override = preview_mat
 	ring.visible = false
@@ -2664,7 +2665,9 @@ func _show_card(r: Dictionary) -> void:
 			var node: Node3D = o["node"]
 			front = -node.global_basis.z
 			key += str(hash(node.get("last_look")), node.get("model") != null, o.get("dead", o.get("down", "")))
-			facts = [_char_facts(o, r["p"])]
+			var down := "dead" if not r["p"] and o["dead"] else str(o.get("down", ""))
+			if down != "":
+				facts = ["Dead" if down == "dead" else "Down"]
 			about = {"userId" if r["p"] else "id": str(r["i"])}
 		"laid":
 			var l: Dictionary = laid.entry(r["i"])
@@ -2675,12 +2678,6 @@ func _show_card(r: Dictionary) -> void:
 			if r["t"] == "prop":
 				key += str(hash(view.props[r["i"]]["spec"]), view.props[r["i"]]["size"])
 	card.show_thing(key, view, box, camera, front, facts, about)
-
-
-func _char_facts(o: Dictionary, player: bool) -> String:
-	if player:
-		return {"dead": "Dead", "": "Up and about"}.get(str(o.get("down", "")), "Down")
-	return "Dead" if o["dead"] else "%d of %d hit points" % [int(o["hp"]), int(o["max_hp"])]
 
 
 # Whatever is picked now, as one word that changes with it.

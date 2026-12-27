@@ -66,6 +66,7 @@ func _ready() -> void:
 	transform_begin.connect(_on_begin)
 	transform_changed.connect(_on_changed)
 	transform_end.connect(_on_end)
+	set_deferred("layers", 1 << 19)  # not in the picture of what is picked (thing_card.gd MARKS)
 
 
 # Gizmo3D's own snap keys (Ctrl on, Shift finer) are not used: snapping is on

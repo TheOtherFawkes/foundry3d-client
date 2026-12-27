@@ -12,7 +12,7 @@ const LAND := {"format": 1, "sky": {"k": "day"},
 	"ramps": [{"a": [26, 0], "b": [29, 0], "w": 2, "y0": 0, "y1": 2, "k": "stairs"}],
 	"props": [["chest", 2, 2, 0, 1, -1], ["crate", -2, 2, 0, 1, -1, 0, 1, 0, "Script name"], ["barrel", 10, 3, 0, 1, -1]],
 	"effects": [[3, -3, "fire", 0]],
-	"lighting": {"on": true, "amb": 0.6},
+	"lighting": {"on": false, "amb": 0.6},
 	"lights": [{"x": -3, "z": -3, "y": 0, "b": 3, "d": 6, "c": "ffcc88", "neg": 0, "on": ""}],
 	"sounds": [{"x": 0, "z": -4, "y": 0, "s": "drip", "r": 6, "v": 0.5, "on": ""}],
 	"stickers": [{"t": "stone", "p": [-4, 0, 0], "n": [0, 1, 0], "r": 0, "w": 1.5, "h": 1.5}],
@@ -331,7 +331,8 @@ func _cave_gm() -> void:
 
 func _start_player(scene_name: String, load_it: Callable, at: Array) -> void:
 	m.link.user_id = "p1"
-	_msg({"type": "system", "can": ["attack"], "initiative": "party"})
+	var hud = JSON.parse_string(FileAccess.get_file_as_string("res://../rules-bot/systems/morkborg/data/hud.json"))
+	_msg({"type": "system", "id": "morkborg", "can": ["attack"], "initiative": "party", "hud": hud})
 	_msg({"type": "joined", "role": "player", "character": {"name": "Mike", "hp": 5, "maxHp": 5}, "position": {"x": at[4].x, "z": at[4].z, "y": at[4].y}})
 	m.sheet.show_data({"name": "Mike", "weapons": [{"id": "w1", "name": "Sword", "equipped": true, "range": null}], "left": [{"text": "Mike"}], "right": [{"row": [{"button": "Attack", "action": {"kind": "attack", "itemId": "w1"}}, {"button": "Use", "action": {"kind": "use", "itemId": "u1"}}]}]})
 	if load_it.is_valid():
