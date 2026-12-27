@@ -4688,6 +4688,23 @@ async function handle(from, msg) {
         await sendBlocks({ to: from, type: "item-text", itemId }, list);
         break;
       }
+      case "about-get": {
+        // Something in the world was clicked: what Foundry says about it (thing_card.gd).
+        // who: { id } or { userId }, or { laid, scene }; nothing to say = an empty list.
+        const gm = dms.has(from) && !possessed.has(from), who = msg.who || {};
+        let what = null;
+        if (who.laid !== undefined) {
+          const seen = gm ? sceneOf({ scene: who.scene }) : actingSession(from)?.scene;
+          const l = seen && (await lootOf(seen)).find((i) => i.id === String(who.laid));
+          if (l) what = l.doc ? { doc: l.doc } : l.ref ? { item: l.ref } : null;
+        } else if (who.userId) {
+          const s = sessions.get(String(who.userId));
+          if (s) what = { actorId: s.actorId };
+        } else if (who.id && names.knows(String(who.id), creaturesOf(from))) what = { sceneId: syncSceneId, tokenId: String(who.id) };
+        const list = what ? await foundry(Story.about, { ...what, gm, reader: from }).catch((e) => (console.warn("Could not read about something: " + pageError(e)), [])) : [];
+        await sendBlocks({ to: from, type: "about", key: String(msg.key || "").slice(0, 300) }, list);
+        break;
+      }
       case "story-get": {
         // Who their character is, and their notes about it.
         const s = actingSession(from);

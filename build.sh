@@ -52,6 +52,8 @@ NAME="Foundry3D-$PLATFORM"
 if command -v node > /dev/null; then
 	node "$ROOT/tools/check_join.js" || fail "Players would get a plain screen without the game system's look (see above)."
 fi
+# A click on anything has to show the Selection window (a player's: what it is): checked before every build.
+"$ROOT/tools/check_clicks.sh" || fail "A click on something doesn't show its window (see above)."
 BUILD="$OUT_DIR/$NAME"
 if [ "$PLATFORM" = linux ]; then ARCHIVE="$OUT_DIR/$NAME.tar.xz"; else ARCHIVE="$OUT_DIR/$NAME.zip"; fi
 

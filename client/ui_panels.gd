@@ -13,8 +13,9 @@ extends CanvasLayer
 #
 # The DM gets four side windows instead (two left, two right). The DM alone
 # decides what is in them: the arrow in a window's title, the x, or the tool
-# strip's window buttons (dm_frame.gd). Nothing else ever puts a panel in a
-# window or takes one out. A panel opened while all four are full floats, and so do wide
+# strip's window buttons (dm_frame.gd). Nothing else takes one out or puts one in
+# the place of another. Only Selection opens by itself, when something is picked on
+# the map (show_window): in its old place if that is free, else floating. A panel opened while all four are full floats, and so do wide
 # ones (WIDE) unless the DM puts them in a window. Dragging
 # a title pulls a window out of its place and puts it anywhere; at the left or right
 # edge of the screen it goes back to the side. Saved per mode in the layout file
@@ -66,6 +67,7 @@ signal windows_changed         # a DM window opened, closed or changed places
 
 const WINDOW_WIDTH := 316.0    # of a DM window column (up to 25% of the screen), so it doesn't jump as its content changes
 const WIDE := {"dm.music": 740.0}  # windows that need more room (px; 62 % of the screen if that is more). They open floating
+const SEEN := 120.0            # px: less of a window than this doesn't count as showing it
 const DOCK_AT := 40.0          # a window dragged this near the left or right edge goes to that side
 const SLOT_ROLES := ["dm"]     # roles that get the four windows
 const SLOT_DEFAULTS := {"dm.scene": ["dm.tool", "dm.library", "dm.selection", "dm.world"],
@@ -1134,6 +1136,40 @@ func open_window(id: String) -> void:
 		_float_new(id)
 	_save()
 	_layout_slots()
+
+
+# Something was picked on the map (at `mouse`): this window shows, whatever became of it. Closed: it comes
+# back to where it was, or floats beside the mouse; it never takes the place of another one.
+func show_window(id: String, mouse: Vector2) -> void:
+	if not _slotted(id) or not panels[id]["wanted"]:
+		return
+	var vp := get_viewport().get_visible_rect().size
+	if not is_open(id):
+		var was: Dictionary = places.get(_slot_key(), {}).get(id, {})
+		if was.has("x") or was.has("slot") and slot_ids[clampi(int(was["slot"]), 0, 3)] == "":
+			open_window(id)
+		else:
+			var x: float = (slot_cols["right"].get_global_rect().position.x if slot_cols["right"].visible else vp.x) - WINDOW_WIDTH - 24.0
+			if mouse.x > x - 40.0:
+				x = maxf(mouse.x - WINDOW_WIDTH - 80.0, margins["left"])
+			_float_list().append({"id": id, "x": x, "y": margins["top"] + 12.0})
+			_save()
+			_layout_slots()
+	if float_frames.has(id):
+		float_frames[id]["frame"].move_to_front()
+		var e: Dictionary = float_frames[id]["entry"]  # pushed (nearly) off the screen, or made tiny: it comes back
+		e["x"] = clampf(float(e["x"]), margins["left"], maxf(vp.x - minf(float(e.get("w", WINDOW_WIDTH)), WINDOW_WIDTH), margins["left"]))
+		if float(e["y"]) > vp.y - margins["bottom"] - SEEN:
+			e["y"] = vp.y - margins["bottom"] - SEEN * 4.0
+		e["y"] = maxf(float(e["y"]), margins["top"])
+		if float(e.get("h", SEEN)) < SEEN:
+			e.erase("h")
+	elif id in slot_ids:
+		var n := slot_ids.find(id)
+		var key := _slot_key() + (" left" if n < 2 else " right")
+		if slot_frames[n]["frame"].size.y < SEEN and slot_ids[n ^ 1] != "" and shares.has(key):
+			shares.erase(key)
+			_share_out()
 
 
 func close_window(id: String) -> void:

@@ -142,12 +142,14 @@ func setup(owner_dm, v: SceneView) -> void:
 	mark_mat.no_depth_test = true
 	marks = MeshInstance3D.new()
 	marks.material_override = mark_mat
+	marks.layers = dm.ThingCard.MARKS
 	add_child(marks)
 	box_marks = MultiMeshInstance3D.new()
 	box_marks.material_override = mark_mat
 	box_marks.multimesh = MultiMesh.new()
 	box_marks.multimesh.transform_format = MultiMesh.TRANSFORM_3D
 	box_marks.multimesh.mesh = _cube_lines()
+	box_marks.layers = dm.ThingCard.MARKS
 	box_marks.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(box_marks)
 	_build_panel()
@@ -1433,6 +1435,16 @@ func _validate() -> void:
 			whole[r["t"] + str(r["i"])] = true
 	sel = sel.filter(func(r): return not ((r["t"] == "edge" and whole.has("room" + str(r["i"]))) \
 		or (r["t"] == "end" and whole.has("line" + str(r["i"])))))
+
+
+# Whether this entry still stands for something.
+func is_there(r: Dictionary) -> bool:
+	var was := sel
+	sel = [r]
+	_validate()
+	var there := not sel.is_empty()
+	sel = was
+	return there
 
 
 func _key_of(r: Dictionary) -> String:
@@ -2894,6 +2906,7 @@ func _sync_piece() -> void:
 
 func clear_selection() -> void:
 	sel.clear()
+	dm.play_pick = {}
 	moving = false
 	_show_marks()
 	if piece_type != null:

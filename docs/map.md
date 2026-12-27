@@ -191,6 +191,10 @@ there. "Target" notes below say where a job moves a part.
 - `client/place_surface.gd`: the "Place surface" window (Objects and Item tools, Selection): how a kind of object lies on
   floors, walls and ceilings. `client/resting.gd` (`view.resting`) knows it on every computer and works out places
   (`resting-set`, `resting`); check: `tests/resting_check.tscn`.
+- **Clicking things:** `client/picker.gd` is the one place that knows what is under the mouse, for Scene mode, Play mode and
+  players. `client/thing_card.gd`: picture, what it is and Foundry's description (`about-get`, `about`), at the top of the GM's
+  Selection (`dm_mode.gd _show_card`, `_watch_pick`) and in the players' window `client/thing_window.gd`. Check:
+  `tools/check_clicks.sh` (`ONLY=land_gm|cave_gm|land_player|cave_player`).
 - `client/in_reach.gd`: what E uses (doors, items, bodies, traders, vehicles ...), its hint, and the mouse wheel that goes
   through it when there is more than one; check: `tests/in_reach_check.tscn`.
 - `client/placing.gd`: players put their own items down (at the crosshair), and move them with the GM's gizmo; the bot's side is

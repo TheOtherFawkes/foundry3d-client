@@ -1,11 +1,15 @@
 extends Node3D
-# What the GM's mouse is on: the one test behind selection clicks and the outline
-# shown before a click, in Scene and Play mode (a child of dm_mode.gd).
+# What the mouse is on: the one test behind every click on the map and the outline
+# shown before it: the GM's in Scene and Play mode (a child of dm_mode.gd), and the
+# players' (thing_window.gd, which stands in for dm_mode.gd).
 #   Things (objects, creatures, lights, sounds, effects, doors, windows, markers)
 #   come before surfaces (floors, walls, roofs, terrain). Under the mouse the
 #   frontmost thing wins, else the nearest one within NEAR_PX.
 #   Things wholly behind a surface come only with a further click on the same
 #   spot, or with ignore_surfaces on. Hidden levels are never picked.
+#   Characters and bodies come first in Play mode and for players; in Scene mode
+#   only what stands clearly in front of them goes before them (BODY_FIRST).
+#   A cave's rock never hides them from the GM, who looks through it.
 # The engine's own culling finds the few meshes at the mouse; only those are
 # tested triangle by triangle.
 # A pick is an entry as in dm_builder.gd's sel, or {"t": "char", "i": id, "p": player?}.
@@ -16,14 +20,20 @@ const Avatar := preload("res://avatar.gd")
 const NEAR_PX := 8.0       # a thing this near the mouse is still hit
 const SAME_PX := 4.0       # the mouse may move this far and still be on the same spot
 const SINK := 0.3          # how deep a thing may sit in a surface it sticks out of and still count as seen
+const BODY_SINK := 0.5     # the same for a character: a body lies in the lumps of a floor, in grass, on a slope
+const BODY_FIRST := 0.6    # squares something may be in front of a character and still come after them (Scene mode)
+enum {SCENE, PLAY, CHARS, PLAYER}  # who clicks: what there is to pick
 const DOOR_H := 2.0        # a door leaf's height (scene_view.gd _build_door)
 const RINGS := [3.0, 5.5, 8.0]
 const REFRESH := 0.1       # seconds between outline updates while nothing moves
+const SURFACES := ["room", "edge", "line", "end", "seg", "ground", "ramp"]
 const FONT_PX := 32        # Label3D's own font size (the markers don't change it)
 
 var dm                      # dm_mode.gd (set before add_child)
 var view: SceneView
 var ignore_surfaces := false
+var for_player := false     # script objects can be clicked too, and hidden doors are walls
+var skip := Callable()      # (id, player?) -> true: a character that can't be picked
 var pressed := {}           # what the last press picked ({} = nothing)
 
 var _at := Vector2(INF, INF)  # where that was
@@ -45,6 +55,7 @@ func _ready() -> void:
 	_hover = MeshInstance3D.new()
 	_hover.top_level = true
 	_hover.visible = false
+	_hover.layers = 1 << 19  # (thing_card.gd MARKS)
 	var m := StandardMaterial3D.new()
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	m.albedo_color = Color(0.3, 0.8, 1.0)
@@ -55,11 +66,11 @@ func _ready() -> void:
 
 # ---------------- Clicks ----------------
 
-# The mouse went down. play: creatures only. add: Shift (no stepping through).
+# The mouse went down. play: in Play mode. add: Shift (no stepping through), only what can be picked together.
 func press(screen: Vector2, double: bool, add: bool, play: bool) -> Dictionary:
 	var list := stack(screen, play)
-	if add and not play:
-		list = list.filter(func(r): return r.get("t", "") != "char")
+	if add:
+		list = list.filter(func(r): return (r.get("t", "") == "char") == play or r.get("t", "") == "laid")
 	var k := -1 if add else _place_in(list, screen)
 	_again = k >= 0 and not double and list.size() > 1
 	pressed = list[maxi(k, 0)] if not list.is_empty() else {}
@@ -112,6 +123,8 @@ func _is_selected(r: Dictionary) -> bool:
 		return b.sel.is_empty() and dm.laid.picked.is_empty() and dm.selection.is_empty() and dm.selected_player == ""
 	if r["t"] == "laid":
 		return dm.laid.picked == [r["i"]]
+	if not dm.edit_mode and r["t"] != "char":
+		return _key(dm.play_pick) == _key(r)
 	if r["t"] == "char":
 		return dm.selection.is_empty() and dm.picked_players == [r["i"]] if r["p"] else dm.selection == [r["i"]] and dm.picked_players.is_empty()
 	b._validate()
@@ -132,7 +145,7 @@ func prop_at(screen: Vector2, direct := false) -> int:
 			if e["r"]["t"] == "prop" and not _behind(from, e):
 				return int(e["r"]["i"])
 		return -1
-	for e in _find(screen, false, false)["seen"]:
+	for e in _find(screen, SCENE, false)["seen"]:
 		if e["r"]["t"] == "prop":
 			return int(e["r"]["i"])
 	return -1
@@ -140,7 +153,7 @@ func prop_at(screen: Vector2, direct := false) -> int:
 
 # The topmost sticker at a screen point, or -1.
 func sticker_at(screen: Vector2) -> int:
-	for e in _find(screen, false, false)["seen"]:
+	for e in _find(screen, SCENE, false)["seen"]:
 		if e["r"]["t"] == "sticker":
 			return int(e["r"]["i"])
 	return -1
@@ -148,7 +161,7 @@ func sticker_at(screen: Vector2) -> int:
 
 # The player character a click hits, or "".
 func player_at(screen: Vector2) -> String:
-	for e in _find(screen, true, false)["seen"]:
+	for e in _find(screen, CHARS, false)["seen"]:
 		if e["r"]["p"]:
 			return str(e["r"]["i"])
 	return ""
@@ -156,7 +169,7 @@ func player_at(screen: Vector2) -> String:
 
 # Any character there, as the rules bot takes a target: {"userId"} or {"id"}, or {}.
 func char_at(screen: Vector2) -> Dictionary:
-	for e in _find(screen, true, false)["seen"]:
+	for e in _find(screen, CHARS, false)["seen"]:
 		return {"userId" if e["r"]["p"] else "id": str(e["r"]["i"])}
 	return {}
 
@@ -165,7 +178,15 @@ func char_at(screen: Vector2) -> Dictionary:
 
 # Everything a click at this point can pick, in the order repeated clicks pick it. {} = nothing.
 func stack(screen: Vector2, play := false) -> Array:
-	var f := _find(screen, play, ignore_surfaces, true)
+	return _in_order(_find(screen, PLAY if play else SCENE, ignore_surfaces))
+
+
+# The same for a player: characters, laid items, doors, objects and so on, nothing that only the GM sees.
+func player_stack(screen: Vector2) -> Array:
+	return _in_order(_find(screen, PLAYER, false))
+
+
+func _in_order(f: Dictionary) -> Array:
 	var seen: Array = f["seen"].map(func(e): return e["r"])
 	var hidden: Array = f["hidden"].map(func(e): return e["r"])
 	var surfaces: Array = f["surfaces"]
@@ -182,8 +203,8 @@ func stack(screen: Vector2, play := false) -> Array:
 
 
 # {"seen": [...], "hidden": [...], "surfaces": [...]}; seen and hidden hold {"r": entry, "d": distance, "gap": pixels}.
-# laid: in Play mode the items lying in the scene too.
-func _find(screen: Vector2, play: bool, through: bool, laid := false) -> Dictionary:
+func _find(screen: Vector2, who: int, through: bool) -> Dictionary:
+	var play := who == CHARS
 	var cam: Camera3D = dm.camera
 	var from := cam.project_ray_origin(screen)
 	var dir := cam.project_ray_normal(screen)
@@ -192,11 +213,10 @@ func _find(screen: Vector2, play: bool, through: bool, laid := false) -> Diction
 	_find_creatures(screen, from, found)
 	if not play:
 		_find_meshes(screen, from, dir, found, rest)
-	elif laid and not view.laid.is_empty():
-		_find_meshes(screen, from, dir, found, rest, false, true)
-	if not play:
 		_find_doors(from, dir, found)
-		_find_markers(screen, from, dir, found)
+		_find_effects(screen, from, found)
+		if who != PLAYER:
+			_find_markers(screen, from, dir, found)
 		var near := 0.0
 		for h in view.sticker_fx.hits(from, dir):  # topmost first; just before what they lie on
 			near = maxf(near + 0.0001, from.distance_to(h[1]) - 0.03)
@@ -211,7 +231,7 @@ func _find(screen: Vector2, play: bool, through: bool, laid := false) -> Diction
 	var seen: Array = []
 	var hidden: Array = []
 	for e in found:
-		if through or e.has("front") or not _behind(from, e):
+		if through or e.has("front") or not _behind(from, e, who == PLAYER):
 			seen.append(e)
 		elif e["gap"] <= 0.0 and not e.has("back"):
 			hidden.append(e)
@@ -221,17 +241,22 @@ func _find(screen: Vector2, play: bool, through: bool, laid := false) -> Diction
 		seen.append_array(near)
 	else:
 		seen = seen.filter(func(e): return e["gap"] <= 0.0 or e.has("back"))
+	var depth := func(e) -> float: return e["d"] - (BODY_FIRST if e["r"]["t"] == "char" else 0.0)
 	var order := func(a, b) -> bool:
+		if who != SCENE and (a["r"]["t"] == "char") != (b["r"]["t"] == "char"):
+			return a["r"]["t"] == "char"
 		if a.has("back") != b.has("back"):
 			return b.has("back")
 		if a.has("front") != b.has("front"):
+			if (a["r"]["t"] == "char" and a["gap"] <= 0.0) or (b["r"]["t"] == "char" and b["gap"] <= 0.0):
+				return a["r"]["t"] == "char"  # somebody standing on a marker
 			return a.has("front")
 		if absf(a["gap"] - b["gap"]) > 0.01:
 			return a["gap"] < b["gap"]
-		return a["d"] < b["d"]
+		return depth.call(a) < depth.call(b)
 	seen.sort_custom(order)
 	hidden.sort_custom(order)
-	return {"seen": seen, "hidden": hidden, "surfaces": [] if play or through else _surface_entries(from, dir, hit)}
+	return {"seen": seen, "hidden": hidden, "surfaces": [] if play or through or who == PLAYER else _surface_entries(from, dir, hit)}
 
 
 # Meshes and particles within NEAR_PX of the mouse, found by the engine's culling.
@@ -344,13 +369,14 @@ func _see_through(mi: MeshInstance3D) -> bool:
 
 
 # True when a surface covers this thing at the point tested.
-func _behind(from: Vector3, e: Dictionary) -> bool:
+# rock: a cave's rock hides characters too.
+func _behind(from: Vector3, e: Dictionary, rock := false) -> bool:
 	var to: Vector3 = e["pos"]
 	var d := from.distance_to(to)
 	if d < 0.05:
 		return false
 	var dir := (to - from) / d
-	var cave: Dictionary = view.hollow.ray(from, dir, d)
+	var cave: Dictionary = view.hollow.ray(from, dir, d) if rock or e["r"]["t"] != "char" else {}
 	if not cave.is_empty() and from.distance_to(cave["position"]) < d - 0.3:
 		return true
 	var h := _surface(from, dir, d, true)
@@ -396,7 +422,7 @@ func _find_meshes(screen: Vector2, from: Vector3, dir: Vector3, found: Array, re
 			r = x[1]
 		if r.get("t", "") == "prop" and view.props[r["i"]].has("laid"):
 			r = {"t": "laid", "i": view.props[r["i"]]["laid"]}
-		elif only_laid or not r.get("t", "") in ["prop", "effect", "door"] or (r["t"] == "prop" and view.props[r["i"]].has("world")):
+		elif only_laid or not r.get("t", "") in ["prop", "effect", "door"] or (r["t"] == "prop" and not for_player and view.props[r["i"]].has("world")) or (for_player and r["t"] == "door" and dm.secret(r)):
 			continue  # a surface, or not part of the scene (script objects)
 		if not things.has(root):
 			things[root] = [r, []]
@@ -415,11 +441,16 @@ func _find_meshes(screen: Vector2, from: Vector3, dir: Vector3, found: Array, re
 				e["slack"] = SINK
 			found.append(e)
 			continue
-		if r["t"] == "effect":  # flames and smoke have no surface: a post where they rise
-			var at := (root as Node3D).global_position
-			_post(r, screen, from, at + Vector3(0, 0.1, 0), at + Vector3(0, 0.9, 0), 0.22, found)
 		if not things[root][1].is_empty():
 			rest[root] = things[root]
+
+
+# Flames and smoke have no surface: a post where they rise.
+func _find_effects(screen: Vector2, from: Vector3, found: Array) -> void:
+	for k in view.effects:
+		var n: Node3D = view.effects[k]["node"]
+		if n.is_visible_in_tree() and not found.any(func(e): return e["r"]["t"] == "effect" and str(e["r"]["i"]) == str(k)):
+			_post({"t": "effect", "i": k}, screen, from, n.global_position + Vector3(0, 0.1, 0), n.global_position + Vector3(0, 0.9, 0), 0.22, found)
 
 
 # Of the things not right under the mouse, those within NEAR_PX.
@@ -490,6 +521,8 @@ func _post(r: Dictionary, screen: Vector2, from: Vector3, a: Vector3, b: Vector3
 	var gap := maxf(0.0, q.distance_to(screen) - radius * _px_per_m(pos))
 	if gap <= NEAR_PX:
 		found.append({"r": r, "d": maxf(from.distance_to(pos) - radius, 0.0), "gap": gap, "pos": pos})
+		if r["t"] == "char":
+			found[-1]["slack"] = BODY_SINK
 
 
 func _px_per_m(p: Vector3) -> float:
@@ -504,7 +537,7 @@ func _find_creatures(screen: Vector2, from: Vector3, found: Array) -> void:
 			var n: Node3D = list[id]["node"]
 			var at := n.global_position
 			var size := n.global_basis.get_scale().y
-			if not n.is_visible_in_tree() or at.y > view.levels_shown + 2.0 or cam.is_position_behind(at):
+			if not n.is_visible_in_tree() or cam.is_position_behind(at) or (skip.is_valid() and skip.call(id, is_same(list, dm.others))):
 				continue
 			if cam.unproject_position(at).distance_to(screen) > 4.0 * size * _px_per_m(at) + NEAR_PX:
 				continue  # nowhere near: no need to look at its pose
@@ -550,7 +583,7 @@ func _leaf_door(n: Node) -> String:
 func _find_doors(from: Vector3, dir: Vector3, found: Array) -> void:
 	for db in view._door_builds:
 		var i: int = db["i"]
-		if i >= view.doors.size() or not view._shown(float(db["y"])):
+		if i >= view.doors.size() or not view._shown(float(db["y"])) or (for_player and dm.secret({"t": "door", "i": i})):
 			continue
 		var h := minf(DOOR_H, float(db["h"]))
 		var mid := Vector3((db["a"].x + db["b"].x) / 2.0, float(db["y"]) + h / 2.0, (db["a"].y + db["b"].y) / 2.0)
@@ -864,6 +897,8 @@ func _process(delta: float) -> void:
 		var list := stack(mouse, not dm.edit_mode)
 		if not list.is_empty():
 			r = list[(_place_in(list, mouse) + 1) % list.size()]
+		if not dm.edit_mode and r.get("t", "") in SURFACES:
+			r = {}  # (Play mode: no outline that jumps from room to room as the mouse goes along)
 	var lines := outline(r)
 	_hover.visible = not lines.is_empty()
 	var key := str(hash(lines))

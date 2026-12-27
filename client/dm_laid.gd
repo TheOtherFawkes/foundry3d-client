@@ -31,6 +31,7 @@ func _ready() -> void:
 	_marks = MeshInstance3D.new()
 	_marks.top_level = true
 	_marks.set_meta("dm_mark", true)
+	_marks.layers = dm.ThingCard.MARKS
 	var m := StandardMaterial3D.new()
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	m.albedo_color = Color(1.0, 0.85, 0.2)
@@ -380,7 +381,7 @@ func _process(_delta: float) -> void:
 		owner_label.visible = picked.size() == 1 and str(l.get("who", "")) != ""
 		owner_label.text = "Put there by " + str(l.get("who", ""))
 		lit_tick.visible = picked.any(func(i): return entry(i).has("lt"))
-		lit_tick.set_pressed_no_signal(int(l["lit"]) == 1 if l.has("lit") else dm.view.laid.has(str(l.get("id", ""))) and dm.view.gives_light(dm.view.laid[l["id"]]))
+		lit_tick.set_pressed_no_signal(int(l["lit"]) == 1 if l.has("lit") else not _object(str(l.get("id", ""))).is_empty() and dm.view.gives_light(dm.view.laid[l["id"]]))
 		look_box.visible = not picked.is_empty()
 		look_box.show_item({"laid": picked[0], "scene": dm.loaded_scene} if picked.size() == 1 and not l.has("money") else {})
 		if str(l.get("look", "")) == look_box.look and str(l.get("act", "")) == look_box.act:

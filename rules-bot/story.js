@@ -59,6 +59,12 @@ function install() {
     return html;
   };
 
+  // The description of an item (or of its data).
+  S.item = (i, gm, reader) => {
+    const d = !gm && i.system?.identified === false ? i.system.unidentified?.description : i.system?.description; // (magic nobody has recognised yet)
+    return S.blocks(typeof d === "string" ? d : typeof d?.value === "string" ? d.value : "", typeof i.update === "function" ? i : undefined, gm, reader);
+  };
+
   // Foundry's HTML -> blocks to show (journal.js f3dBlocks), with its links and rolls worked out. userId: who reads it.
   S.blocks = async (html, of, gm, userId) => {
     if (!html) return [];
@@ -72,8 +78,20 @@ function install() {
 async function item({ itemId, gm, reader, ...ref }) {
   const i = foundry3dStory.actor(ref).items.get(itemId);
   if (!i) throw new Error("That item is no longer on your sheet.");
-  const d = !gm && i.system?.identified === false ? i.system.unidentified?.description : i.system?.description; // (magic nobody has recognised yet)
-  return foundry3dStory.blocks(typeof d === "string" ? d : typeof d?.value === "string" ? d.value : "", i, gm, reader);
+  return foundry3dStory.item(i, gm, reader);
+}
+
+// What Foundry says about something somebody clicked. A character or creature ({ actorId } or { sceneId, tokenId }):
+// who it is; to a player only what Foundry lets them read. A laid item: { doc } (as it was put down) or { ref }.
+async function about({ doc, item, gm, reader, ...ref }) {
+  if (doc) return foundry3dStory.item(doc, gm, reader);
+  if (item) {
+    const i = item.src === "world" ? game.items.get(item.id) : await game.packs.get(item.src)?.getDocument(item.id).catch(() => null);
+    return i ? foundry3dStory.item(i, gm, reader) : [];
+  }
+  const actor = foundry3dStory.actor(ref);
+  if (!gm && !actor.testUserPermission(game.users.get(reader), "LIMITED")) return [];
+  return foundry3dStory.blocks(foundry3dStory.at(actor, foundry3dStory.path(actor)) || "", actor, gm, reader);
 }
 
 // { who, notes, list, fixed }: list = who they are has formatting: as blocks to show; who is then only its words.
@@ -103,4 +121,4 @@ async function write({ field, text, base, flat, ...ref }) {
   return true;
 }
 
-module.exports = { install, item, read, write };
+module.exports = { install, item, about, read, write };

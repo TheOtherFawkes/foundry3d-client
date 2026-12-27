@@ -94,7 +94,7 @@ name field.
 |---|---|
 | Tool settings | The settings of the tool in use, for what it makes next. Nothing of any other tool |
 | Library | Everything that can be placed or painted with. Scene: textures and objects in one list with tags. Play: creatures and items, and "Fill the scene..." (a whole fight, treasure, a shop). Picking one switches to its tool |
-| Selection | The only place to change something that already exists: its fields, and buttons for what can be done with it. Only what fits the picked thing shows |
+| Selection | The only place to change something that already exists: its fields, and buttons for what can be done with it. Only what fits the picked thing shows. At the top what it is, its picture and its description. In Play mode things that were built show too, with "Change it in Scene mode" |
 | World | What belongs to the whole scene: sky, time of day, draw distance and horizon, lighting, weather, fog. In Play mode: the world clock, the weather everybody has now, the gravestones, the names of all creatures (shown or hidden), which triggers have gone off, with their reset, and the way to Clean up (old characters, gravestones, bodies) |
 | Generator | Makes a map. Only the settings the picked kind of map uses |
 | Music | Both modes: the global volumes (Master first), those of this scene and of its rain and wind, Stop all, what plays now, Foundry's playlists with their tracks, each with its volume; what plays when players come to the scene being viewed (named in the heading) and its own music for fights, saved with that scene in either mode; the usual fade and the music for all fights. The same in both modes. What is rarely needed is folded under a "More" of what it belongs to |
@@ -106,6 +106,12 @@ name field.
 - There are four places at the sides. **The GM alone decides what is in them.**
   No click, tool or message ever puts a window there or takes one away. A window
   opened while all four are full floats.
+- **A click on anything always shows the Selection window**, in both modes, also if that very
+  thing is picked already. If the window is closed, it opens floating, so it takes no other
+  window's place; if it was left off the screen, it comes back onto it. For players the same: a
+  click on anything but floors, walls and ground shows a window that says what it is and has
+  a button for everything they can do with it. `tools/check_clicks.sh` clicks every kind of
+  thing in every one of these cases, and nothing is built if one fails.
 - Every window can be closed and opened again from the strip.
 - The Music window opens floating and wider than the others (`ui_panels.gd` WIDE), because
   its playlists and their tracks stand side by side.
@@ -318,7 +324,7 @@ window managers take Alt. While Alt is held in Scene mode the game holds the poi
 | WASD; arrows | Move; arrows mirror WASD (setting: arrows turn) |
 | Mouse | Look (captured by default, D4) |
 | Alt (hold) / Tab | Free cursor while held / toggle (Tab is a Settings option) |
-| Left click | Attack at crosshair |
+| Left click | Target whoever is at the crosshair; on anything: its window, with what can be done with it |
 | E | Use / take |
 | Wheel | The next thing in reach, when there are several |
 | 1-0 | Hotkey slots (more slots get their keys in Settings > Controls) |
