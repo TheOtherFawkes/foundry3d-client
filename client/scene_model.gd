@@ -4,7 +4,7 @@ extends Node3D
 # to be drawn over it. hollow.gd asks it together with the carved caves (carved.gd), with the same questions.
 #
 #   "model": {"id", "n": name, "s": size (1 = as modelled, 1 unit = 1 m), "x", "y", "z": where its origin
-#             lies (squares), "r": turn}
+#             lies (squares), "r": turn in degrees, "u": which way is up in the file (UPS; missing = Y)}
 #
 # The file is a GLB in custom_models.gd (kept as it is; id = its SHA-256). It is read in the background.
 # For rays (floors, sight, light, the mouse) all its triangles are in Godot's TriangleMesh; bodies are tested
@@ -28,6 +28,8 @@ const MANY := 20000            # ... more triangles than this is drawn in parts,
 const PART := 16.0
 const CUT := 1.5               # Roofs off: the GM sees what is up to so far above the build level
 const NOT_LEAF := ["frame", "way", "doorway", "jamb", "trim", "sill", "hinge", "hinges", "casing", "threshold", "step"]
+
+const UPS := ["Y", "Z", "X", "-Y", "-Z", "-X"]
 
 signal finished                # what was asked for is there (or can't be had)
 
@@ -136,8 +138,17 @@ static func clean(d) -> Dictionary:
 	var num := func(k: String, usual: float, most: float) -> float:
 		var v = d.get(k)
 		return clampf(float(v), -most, most) if (v is float or v is int) and is_finite(float(v)) else usual
-	return {"id": str(d["id"]), "n": str(d.get("n", "")).left(120), "s": maxf(num.call("s", 1.0, 1.0e6), 0.0001),
+	var out := {"id": str(d["id"]), "n": str(d.get("n", "")).left(120), "s": maxf(num.call("s", 1.0, 1.0e6), 0.0001),
 			"x": num.call("x", 0.0, 1.0e6), "y": num.call("y", 0.0, 1.0e6), "z": num.call("z", 0.0, 1.0e6), "r": num.call("r", 0.0, 1.0e6)}
+	var up := int(num.call("u", 0.0, 99.0))
+	if up > 0 and up < UPS.size():
+		out["u"] = up
+	return out
+
+
+# What of the file is wanted: which one, stood up which way.
+static func key_of(d: Dictionary) -> String:
+	return "" if d.is_empty() else str(d["id"]) + ("+%d" % d["u"] if d.has("u") else "")
 
 
 func to_data() -> Dictionary:
@@ -156,7 +167,7 @@ func load_data(d) -> void:
 
 
 func _want() -> Array:
-	return [spec.get("id"), spec.get("s"), spec.get("x"), spec.get("y"), spec.get("z"), spec.get("r"), _active_doors()]
+	return [key_of(spec), spec.get("s"), spec.get("x"), spec.get("y"), spec.get("z"), spec.get("r"), _active_doors()]
 
 
 # Which of its doors are doors in this scene; the others belong to the walls.
@@ -171,7 +182,7 @@ func _active_doors() -> Array:
 
 # From the file's own space (metres) to the scene.
 static func place_of(d: Dictionary) -> Transform3D:
-	return Transform3D(Basis(Vector3.UP, d["r"]).scaled(Vector3.ONE * (float(d["s"]) / Models.SQUARE)), Vector3(d["x"], d["y"] + LIFT, d["z"]))
+	return Transform3D(Basis(Vector3.UP, deg_to_rad(d["r"])).scaled(Vector3.ONE * (float(d["s"]) / Models.SQUARE)), Vector3(d["x"], d["y"] + LIFT, d["z"]))
 
 
 func _process(_delta: float) -> void:
@@ -191,14 +202,15 @@ func work() -> bool:
 	if spec.is_empty() or problem != "":
 		return true
 	if _made_for != _want():
-		if _file.get("id") != spec["id"]:
+		if _file.get("id") != key_of(spec):
 			if not CustomModels.has_file(spec["id"]):
 				if CustomModels.has_failed(spec["id"]):
 					_fail("Its 3D model couldn't be loaded from Foundry")
 					return true
 				return false  # on its way (custom_models.gd)
 			var path := CustomModels.CACHE_DIR.path_join(spec["id"] + ".glb")
-			_task = WorkerThreadPool.add_task(func(): _out.append(_read(path)))
+			var up := int(spec.get("u", 0))
+			_task = WorkerThreadPool.add_task(func(): _out.append(_read(path, up)))
 			return false
 		var want := _want()
 		var at := place_of(spec)
@@ -224,7 +236,7 @@ func _take(got) -> void:
 	if got.has("error"):
 		_fail(got["error"])
 	elif got.has("root"):
-		if spec.get("id") != got["id_of"]:
+		if key_of(spec) != got["id_of"]:
 			(got["root"] as Node).free()  # another one is wanted by now
 			return
 		_drop_file()
@@ -236,8 +248,8 @@ func _take(got) -> void:
 
 # ---------------- Reading the file (in the background) ----------------
 
-static func _read(path: String) -> Dictionary:
-	var id := path.get_file().get_basename()
+static func _read(path: String, up := 0) -> Dictionary:
+	var id := path.get_file().get_basename() + ("+%d" % up if up > 0 else "")
 	var doc := GLTFDocument.new()
 	var state := GLTFState.new()
 	if doc.append_from_file(path, state) != OK:
@@ -248,6 +260,12 @@ static func _read(path: String) -> Dictionary:
 		if root != null:
 			root.free()
 		return {"error": "There is nothing in the scene's 3D model"}
+	if up > 0:
+		var stand: Basis = [Basis(), Basis(Vector3.RIGHT, -PI / 2.0), Basis(Vector3.BACK, PI / 2.0), Basis(Vector3.RIGHT, PI),
+				Basis(Vector3.RIGHT, PI / 2.0), Basis(Vector3.BACK, -PI / 2.0)][up]
+		for c in root.get_children():
+			if c is Node3D:
+				c.transform = Transform3D(stand) * c.transform
 	# Its lamps, cameras and movements stay out: lights are the GM's to place.
 	for kind in ["Light3D", "Camera3D", "AnimationPlayer"]:
 		for n in root.find_children("*", kind, true, false):
@@ -652,7 +670,7 @@ func _show(got: Dictionary) -> void:
 # The doors in the file: their names.
 # Its file is read: how big it is, and its doors, are known.
 func is_read() -> bool:
-	return not spec.is_empty() and _file.get("id") == spec["id"]
+	return not spec.is_empty() and _file.get("id") == key_of(spec)
 
 
 # Around all of it, in the file's own space (metres).

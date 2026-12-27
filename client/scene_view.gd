@@ -3430,7 +3430,7 @@ func set_hull(d: Dictionary) -> void:
 	for i in range(doors.size() - 1, -1, -1):
 		if not door_info[i].has("m"):
 			continue
-		if now.get("id") != was.get("id"):
+		if SceneModel.key_of(now) != SceneModel.key_of(was):
 			doors.remove_at(i)
 			door_info.remove_at(i)
 			continue

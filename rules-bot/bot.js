@@ -1943,6 +1943,7 @@ function cleanScene(scene) {
     const n4 = (v, d) => (num(v) ? Math.round(v * 1e4) / 1e4 : d);
     out.model = { id: String(hull.id), n: String(hull.n || "").replace(/[\u0000-\u001f]/g, ""), s: num(hull.s) && hull.s > 0 ? hull.s : 1,
       x: n4(hull.x, 0), y: n4(hull.y, 0), z: n4(hull.z, 0), r: n4(hull.r, 0) };
+    if (Number.isInteger(hull.u) && hull.u > 0 && hull.u < 6) out.model.u = hull.u; // which way is up in the file
   }
   if (scene.rock && typeof scene.rock === "object" && scene.rock.blocks && typeof scene.rock.blocks === "object") {
     const blocks = {};

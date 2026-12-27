@@ -80,8 +80,62 @@ func _one_picture() -> void:
 			and v.hull._see_through(got.surface_get_material(1)) and got.surface_get_arrays(0)[Mesh.ARRAY_INDEX] == PackedInt32Array([0, 1, 2]), "")
 
 
+# The same house as .stl and .obj, as other programs save it; .stl has Z up.
+func _formats() -> void:
+	var root: Node = null
+	var state := GLTFState.new()
+	var doc := GLTFDocument.new()
+	doc.append_from_buffer(TestHouse.new().make(), "", state)
+	root = doc.generate_scene(state)
+	var stl := "solid house\n"
+	var obj := ""
+	var n := 0
+	for mi: MeshInstance3D in root.find_children("*", "MeshInstance3D", true, false):
+		var f: PackedVector3Array = mi.mesh.get_faces()
+		for i in range(0, f.size(), 3):
+			stl += "facet normal 0 0 0\nouter loop\n"
+			for k in 3:
+				var p := f[i + 2 - k]
+				stl += "vertex %f %f %f\n" % [p.x, -p.z, p.y]
+				obj += "v %f %f %f\n" % [p.x, p.y, p.z]
+			n += 3
+			stl += "endloop\nendfacet\n"
+			obj += "f %d %d %d\n" % [n - 2, n - 1, n]
+	root.free()
+	for kind in [["stl", stl + "endsolid house\n"], ["obj", obj]]:
+		var path: String = "user://house." + kind[0]
+		var f := FileAccess.open(path, FileAccess.WRITE)
+		f.store_string(kind[1])
+		f.close()
+		dm.model_ui.read(path, dm.model_ui._use)
+		await _read_done()
+		var foot: Vector3 = v.hull.box().get_center()
+		var at := _walk(Vector3(-1.27, 0, 9), Vector2(-1.27, 2.0))
+		ok("a .%s file: upright, and one walks up its porch" % kind[0], absf(v.hull.box().size.y - 6.4 * M) < 0.1 and absf(at.y - (0.5 * M + 0.02)) < 0.05, "%s %s %s" % [v.hull.box(), foot, at])
+	# Laid on its side and stood up again; a quarter turn.
+	dm.model_ui._stand_up(1)
+	await _read_done()
+	ok("another axis up", absf(v.hull.box().size.y - 9.6 * M) < 0.1 and absf(v.hull.box().position.y - 0.02) < 0.01, str(v.hull.box()))
+	dm.undo_step(false)
+	await _read_done()
+	ok("undone", absf(v.hull.box().size.y - 6.4 * M) < 0.1, str(v.hull.box()))
+	var was: Vector3 = v.hull.box().size
+	dm.model_ui._turn.value = 90.0
+	await _read_done()
+	var now: Vector3 = v.hull.box().size
+	ok("turned by 90 degrees", absf(now.x - was.z) < 0.02 and absf(now.z - was.x) < 0.02, "%s %s" % [was, now])
+
+
+func _read_done() -> void:
+	while dm.model_ui._task >= 0:
+		await _wait(1)
+	await _done()
+	await _wait(3)
+
+
 func _house() -> void:
 	_one_picture()
+	await _formats()
 	var id := CustomModels.add_local(TestHouse.new().make())
 	await _load(id, "house")
 	ok("it is there", not v.hull.is_empty(), v.hull.problem)

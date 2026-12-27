@@ -20,6 +20,7 @@ var _then: Callable            # what is done with the file that is picked
 var _task := -1
 var _got: Array = []
 var _syncing := false
+var _axis: OptionButton
 var _look := false              # a new one: the camera goes there once it is built
 
 
@@ -35,6 +36,9 @@ func build(owner_dm, box: VBoxContainer) -> void:
 	_size = _number("Size (%)", 5.0, 100.0, "100 = as big as it was made, if it was made in metres.")
 	_size.min_value = 0.01
 	_turn = _number("Turn (°)", 15.0, 0.0, "Turns the whole model on the ground.")
+	_axis = dm.builder._options(dm.builder._row(_more, "Up axis"), SceneModel.UPS)
+	_axis.tooltip_text = "Which way is up in the file. Y is usual (.glb), Z for many .stl and some .obj files. For a model that lies on its side or stands on its head."
+	_axis.item_selected.connect(_stand_up)
 	_up = _number("Height (m)", 0.1, 0.0, "How far above the ground the model's own ground lies.")
 	for s in [_turn, _up]:
 		s.allow_lesser = true
@@ -45,7 +49,7 @@ func build(owner_dm, box: VBoxContainer) -> void:
 	var row: HFlowContainer = dm.builder._row(_more, "")
 	dm._button(row, "Find its doors", _find_doors).tooltip_text = "Makes real doors again of all parts of the model that are named \"door\". With one picked, Selection has its lock, name and kind."
 	dm._button(row, "Remove model", func():
-		dm._inspect_edit("3D model", "", func(): view().set_hull({}))
+		dm._inspect_edit("3D model", "world:model gone", func(): view().set_hull({}))
 		sync()).tooltip_text = "Takes the model out of the scene. What you built or placed yourself stays."
 	view().hull.finished.connect(_shape_done)
 	sync()
@@ -85,6 +89,8 @@ func sync() -> void:
 		s.editable = here
 	_size.value = float(spec["s"]) * 100.0
 	_turn.value = float(spec["r"])
+	_axis.select(int(spec.get("u", 0)))
+	_axis.disabled = not here
 	if here:
 		_up.value = snappedf((SceneModel.place_of(spec) * _foot(hull.file_box())).y - SceneModel.LIFT, 0.001) * Models.SQUARE
 	_syncing = false
@@ -114,6 +120,22 @@ func _change() -> void:
 	at.y = _up.value / Models.SQUARE
 	var now := _placed(hull.spec.merged({"s": _size.value / 100.0, "r": _turn.value}, true), hull.file_box(), at)
 	dm._inspect_edit("3D model", "world:model", func(): view().set_hull(now))
+
+
+# It is read anew that way up, and stands where it stood.
+func _stand_up(up: int) -> void:
+	var spec: Dictionary = view().hull.spec
+	if _task >= 0 or spec.is_empty():
+		sync()
+		return
+	var path := CustomModels.CACHE_DIR.path_join(str(spec["id"]) + ".glb")
+	var got := {"id": spec["id"], "name": spec["n"], "u": up}
+	_then = _use
+	_got = []
+	_task = WorkerThreadPool.add_task(func():
+		var file := SceneModel._read(path, up)
+		_got.append(file if file.has("error") else got.merged({"file": file})))
+	set_process(true)
 
 
 func _find_doors() -> void:
@@ -174,7 +196,8 @@ static func _read(path: String) -> Dictionary:
 	if kept.has("error"):
 		return kept
 	kept["name"] = path.get_file().get_basename()
-	kept["file"] = SceneModel._read(CustomModels.CACHE_DIR.path_join(kept["id"] + ".glb"))
+	kept["u"] = 1 if path.get_extension().to_lower() == "stl" else 0  # (as printers and CAD programs have it)
+	kept["file"] = SceneModel._read(CustomModels.CACHE_DIR.path_join(kept["id"] + ".glb"), kept["u"])
 	if kept["file"].has("error"):
 		var wants: Array = CustomModels.wants(CustomModels.CACHE_DIR.path_join(kept["id"] + ".glb"))
 		return {"error": "It can't be read." if wants.is_empty() else "It can't be read. It needs %s: export it again without compression." % ", ".join(wants)}
@@ -206,6 +229,8 @@ func _use(got: Dictionary) -> void:
 	var hull: SceneModel = view().hull
 	var box := SceneModel.box_of(got["file"])
 	var spec := {"id": got["id"], "n": got["name"], "s": 1.0, "r": 0.0}
+	if got.get("u", 0) > 0:
+		spec["u"] = got["u"]
 	var at := Vector3.ZERO
 	if hull.is_read():
 		spec.merge({"s": hull.spec["s"], "r": hull.spec["r"]}, true)
@@ -215,11 +240,11 @@ func _use(got: Dictionary) -> void:
 	for info in view().door_info:
 		if info.has("m"):
 			had[info["m"]] = info
-	var old := str(hull.spec.get("id", ""))
-	dm._inspect_edit("3D model", "", func():
+	var old := SceneModel.key_of(hull.spec)
+	dm._inspect_edit("3D model", "world:model " + SceneModel.key_of(spec), func():
 		view().set_hull(spec)
 		hull.give(got["file"])
-		if old == got["id"]:
+		if old == SceneModel.key_of(spec):
 			return
 		view().add_hull_doors()
 		for info in view().door_info:

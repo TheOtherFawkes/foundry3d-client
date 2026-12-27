@@ -544,6 +544,7 @@ World | LineEdit | World clock | Play, window World; World with the world clock;
 World | OptionButton | Paused: the time stands still until you change it. | Play, window World; World with the world clock; Play, World with other weather; Play, World with triggers
 World | OptionButton | Time of day | (often)
 World | OptionButton | Triggers | Play, World with triggers
+World | OptionButton | Up axis | World of a 3D model
 World | OptionButton | Weather | (often)
 World | SpinBox | Clutter per 10 x 10 m | World of a travel scene
 World | SpinBox | Clutter reaches (m) | World of a travel scene
