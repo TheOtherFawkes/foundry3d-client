@@ -87,7 +87,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   F.combatState = async () => ({ round: 1, turn: globalThis.fight.at, current: globalThis.fight.order[globalThis.fight.at], order: globalThis.fight.order });
   F.combatNext = async () => { globalThis.fight.at = (globalThis.fight.at + 1) % globalThis.fight.order.length; return { round: 1, newRound: false }; };
   F.combatEnd = async () => {};
-  const bot = startBot(" Object.assign(globalThis.foundry.utils, page.utils); await page.evaluate(Trade.install); await page.evaluate(Placing.install);", { utils, exposeFunction: async (n, f) => { globalThis[n] = f; } });
+  const bot = startBot(" Object.assign(globalThis.foundry.utils, page.utils); await page.evaluate(Trade.install); await page.evaluate(Placing.install); await page.evaluate(Throwing.install);", { utils, exposeFunction: async (n, f) => { globalThis[n] = f; } });
   globalThis.foundry.applications = { apps: { FilePicker: { implementation: FilePicker } } };
   await wait(1500);
   const mike = await enter("p1", bot), ann = await enter("p2", bot), gm = await enter("gm", bot);
