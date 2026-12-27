@@ -30,6 +30,7 @@ const LOCKED := 2              # locked doors,
 const CLEAR := 4               # everything but shut doors
 const SHEETS := SceneView.Carved.SHEETS  # levels from here on are floors in carved caves (carved_ways.gd)
 const CarvedWays := preload("res://carved_ways.gd")
+const HollowWays := preload("res://hollow_ways.gd")
 
 # The current bake, shared by all orders.
 static var _map := RID()
@@ -45,14 +46,14 @@ static var _storeys: Array = []  # [lowest, highest] floor heights walked as one
 
 var view: SceneView
 var doors := true              # false: for a creature that opens none, a shut one is a wall
-static var _caves: CarvedWays   # kept from order to order, as the bake is
+static var _caves: HollowWays   # kept from order to order, as the bake is
 var _own := {}                 # room or line -> its level (_level_of_wall)
 
 
 func _init(v: SceneView) -> void:
 	view = v
 	if _caves == null or _caves.rock != view.rock:
-		_caves = CarvedWays.new(view.rock)
+		_caves = HollowWays.new(view.hollow)
 
 
 # ---------------- Levels ----------------
@@ -157,7 +158,7 @@ func _floor_y(p: Vector2, k: float) -> float:
 func ready(tree: SceneTree, shut := false) -> bool:
 	while _baking or view.scene_loading or view._rebuild_queued:
 		await tree.process_frame
-	if not view.rock.is_empty():
+	if not view.hollow.is_empty():
 		_baking = true
 		await _caves.update(tree)
 		_baking = false
@@ -191,7 +192,7 @@ func ready(tree: SceneTree, shut := false) -> bool:
 
 # Changes whenever floors, walls, stairs, objects or the ground do.
 func _scene_state() -> int:
-	var parts: Array = [view.get_instance_id(), view._build_gen, view.rock.rev, view.shapes_known, view.walls.keys(),
+	var parts: Array = [view.get_instance_id(), view._build_gen, view.hollow.rev, view.shapes_known, view.walls.keys(),
 			view.terrain.origin, view.terrain.w, view.terrain.heights]
 	var list := PackedFloat32Array()
 	for id in view.props:
@@ -207,11 +208,11 @@ func _update(tree: SceneTree) -> void:
 	var keys := {0.0: true}
 	for sh in view.shapes + view.grounds:
 		keys[_shape_key(sh)] = true
-	for i in _caves.sheets.size() if not view.rock.is_empty() else 0:
+	for i in _caves.sheets.size() if not view.hollow.is_empty() else 0:
 		keys[SHEETS + i] = true
 	var list: Array = keys.keys()
 	list.sort()
-	if not view.rock.is_empty():
+	if not view.hollow.is_empty():
 		await _caves.block(tree, list.filter(func(k): return k < SHEETS))
 	var src := _sources(list)
 	var links := _find_links()
@@ -257,7 +258,8 @@ func _bake(tree: SceneTree, list: Array, src: Array, links: Array) -> void:
 			data.add_traversable_outline(_moved(o, shift))
 		for o in src[i][1]:
 			data.add_obstruction_outline(_moved(o, shift))
-		var poly := await _divide(tree, data, Rect2())
+		var wide := 0.0 if _is_model(list[i]) else BODY
+		var poly := await _divide(tree, data, Rect2(), wide)
 		if poly.get_polygon_count() > 0 or src[i][0].is_empty():
 			_add_region(poly)
 			continue
@@ -271,7 +273,7 @@ func _bake(tree: SceneTree, list: Array, src: Array, links: Array) -> void:
 		var parts: Array = _quarters(box.grow(1.0))
 		while not parts.is_empty():
 			var part: Rect2 = parts.pop_back()
-			poly = await _divide(tree, data, part)
+			poly = await _divide(tree, data, part, wide)
 			if poly.get_polygon_count() > 0:
 				_add_region(poly)
 			elif part.size.x > SMALLEST:  # (nothing to walk on there, or it failed again)
@@ -298,12 +300,17 @@ func _add_region(poly: NavigationPolygon) -> void:
 	_regions.append(region)
 
 
+# A floor of the scene's 3D model, whose outlines are in by a body's width already?
+static func _is_model(k: float) -> bool:
+	return k >= SHEETS and _caves.is_model(int(k - SHEETS))
+
+
 # The walkable floor of a level, or of the part of it in `part`; without polygons if Godot can't make it.
-func _divide(tree: SceneTree, data: NavigationMeshSourceGeometryData2D, part: Rect2) -> NavigationPolygon:
+func _divide(tree: SceneTree, data: NavigationMeshSourceGeometryData2D, part: Rect2, wide: float) -> NavigationPolygon:
 	var poly: NavigationPolygon
 	for less in TRIES if part.has_area() else TRIES.slice(0, 2):
 		poly = NavigationPolygon.new()
-		poly.agent_radius = BODY - less
+		poly.agent_radius = maxf(wide - less, 0.0)
 		poly.cell_size = CELL
 		if part.has_area():  # with a border that is cut off again, or a gap as wide as a body stays between parts
 			poly.border_size = 1.0
@@ -368,7 +375,7 @@ func _sources(list: Array) -> Array:
 		if float(list[i]) >= SHEETS:
 			for l in _caves.outlines[int(list[i] - SHEETS)]:
 				out[i][1 if CarvedWays.is_hole(l) else 0].append(_ring(l))
-		elif not view.rock.is_empty():
+		elif not view.hollow.is_empty():
 			for l in _caves.blocked(list[i]):
 				out[i][1].append(_ring(l))
 	# Walls: room and line walls with their doors, and old grid walls.
@@ -380,7 +387,7 @@ func _sources(list: Array) -> Array:
 			var k: float = list[j]
 			# (a wall higher than its storey stands on the next one too)
 			if wk == k or (wk < k and k < SHEETS and view._seg_meets(i, k) and _wall_reaches(i, k)) or (k >= SHEETS and _wall_in(i, k)):
-				out[j][1].append(box)
+				out[j][1].append(_wider(box) if _is_model(k) else box)
 	for w in view.walls.values():
 		var c := Vector2(float(w["x"]), float(w["z"]))
 		var d := Vector2(0.5, 0) if w["axis"] == "x" else Vector2(0, 0.5)
@@ -409,7 +416,7 @@ func _sources(list: Array) -> Array:
 		var box := _box(at - side, at + side, float(solid[1]) * float(o["size"]), 0.0)
 		for j in list.size():
 			if on.has(int(list[j])) or cave < 0 and list[j] == pk or cave < 0 and absf(oy - float(list[j])) <= 1.2 and (flat or not view._on_terrain(oy)):
-				out[j][1].append(box)
+				out[j][1].append(_wider(box) if _is_model(list[j]) else box)
 	# Stairs and ramps to another level: only their links lead over them.
 	for r in view.ramps:
 		if _low_ramp(r):
@@ -437,6 +444,12 @@ func _sources(list: Array) -> Array:
 			var post := (b - a).normalized() * SceneView.Stairs.post(a.distance_to(b))
 			out[j][1].append(_ring(SceneView.Rooms.circle(a, a + post)))
 	return out
+
+
+# ... for floors that are in by a body's width already, what stands on them is as much wider.
+static func _wider(o: PackedVector2Array) -> PackedVector2Array:
+	var out := Geometry2D.offset_polygon(o, BODY, Geometry2D.JOIN_MITER)
+	return _ring(out[0]) if not out.is_empty() else o
 
 
 # Does wall i stand in this part of a carved cave?
@@ -475,8 +488,10 @@ func _open_land() -> PackedVector2Array:
 	for w in view.walls.values():
 		r = r.expand(Vector2(float(w["x"]), float(w["z"])))
 	r = r.merge(view.terrain.box())
-	if not view.rock.is_empty():
-		r = r.merge(Rect2(view.rock._box.position.x, view.rock._box.position.z, view.rock._box.size.x, view.rock._box.size.z))
+	if not view.hollow.is_empty():
+		for b: AABB in [view.rock._box, view.hull.box()]:
+			if b.has_surface():
+				r = r.merge(Rect2(b.position.x, b.position.z, b.size.x, b.size.z))
 	r = r.grow(OPEN_RANGE)
 	var a := (r.position / 64.0).floor() * 64.0
 	var b := (r.end / 64.0).ceil() * 64.0
@@ -518,8 +533,8 @@ func _stands_in(solids: Dictionary, a: Vector3, b: Vector3) -> bool:
 # What joins the parts: [{pts: [Vector3, ...], ka, kb: levels of both ends, door: key or ""}].
 func _find_links() -> Array:
 	var out: Array = []
-	var solids := _solids() if not view.rock.is_empty() else {}
-	for l in _caves.links + _caves.mouths(_way_over) if not view.rock.is_empty() else []:
+	var solids := _solids() if not view.hollow.is_empty() else {}
+	for l in _caves.links + _caves.mouths(_way_over) if not view.hollow.is_empty() else []:
 		if _stands_in(solids, l[0], l[2]):
 			var short: Array = (l[5] if l.size() > 5 else []).filter(func(s): return not _stands_in(solids, s[0], s[1]))
 			if short.is_empty():
@@ -537,9 +552,19 @@ func _find_links() -> Array:
 		var mid := (a + b) / 2.0
 		var n := (b - a).orthogonal().normalized() * DOOR_OUT
 		var k := _wall_key(i)
-		var pts := [_place(mid - n, k), _place(mid + n, k)]
+		var ka := k
+		var kb := k
+		var y := float(view._seg_y[i])
+		for side in 2 if not view.hull.is_empty() else 0:  # (a floor of the model on one side or both)
+			var on := _caves.sheet_at(mid + (n if side else -n), y)
+			if on >= 0 and _caves.is_model(on):
+				if side:
+					kb = SHEETS + on
+				else:
+					ka = SHEETS + on
+		var pts := [_place(mid - n, ka), _place(mid + n, kb)]
 		if _way_over(pts) != null:
-			out.append({"pts": pts, "ka": k, "kb": k, "door": view._seg_door[i]})
+			out.append({"pts": pts, "ka": ka, "kb": kb, "door": view._seg_door[i]})
 	for r in view.ramps:
 		if _low_ramp(r):
 			continue

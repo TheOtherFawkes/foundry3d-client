@@ -135,8 +135,38 @@ func _same(data: Dictionary) -> bool:
 	return now == data
 
 
+func _along(from: Vector3, way: Array) -> Vector3:
+	var p := from
+	for q in way:
+		p = _walk(p, Vector2(q.x, q.z), 0.15)
+		if Vector2(p.x - q.x, p.z - q.z).length() > 0.3:
+			print("  stuck at ", p, " before ", q, " gap ", v.hull.gap(p, 0.2))
+			return p
+	return p
+
+
 func _ways() -> void:
-	pass
+	var pf := Pathfind.new(v)
+	var t := Time.get_ticks_usec()
+	var made: bool = await pf.ready(get_tree())
+	var mw = pf._caves.model
+	print("ways: %.0f ms, %d sheets of %d polygons, %d links" % [(Time.get_ticks_usec() - t) / 1000.0, mw.sheets.size(), mw._polys.size(), mw.links.size()])
+	ok("a map", made, "")
+	var outside := Vector3(0, 0, 12)
+	var hall := Vector3(0, 0.09, -1)
+	var loft := Vector3(2, 2.02, -1.5)
+	v.set_door_open(v.door_key(0), true, false)
+	for g in [["onto the porch", outside, Vector3(-1.5, 0.35, 3)], ["into the hall", outside, hall], ["up to the loft", outside, loft],
+			["down and out again", loft, outside], ["round the house", outside, Vector3(1, 0, -6)]]:
+		var way: Dictionary = pf.find(g[1], g[2])
+		var end := _along(g[1], way["points"])
+		ok(g[0], way["reached"] and end.distance_to(g[2]) < 0.6, "reached %s, length %.1f, a body gets to %s %s" % [way["reached"], way["length"], end, way["points"]])
+	v.door_info[0]["lock"] = true
+	v.set_door_open(v.door_key(0), false, false)
+	await pf.ready(get_tree())
+	var way: Dictionary = pf.find(outside, hall)
+	ok("a locked door is in the way", not way["reached"] and way["locked"] == v.door_key(0), str(way))
+	v.door_info[0]["lock"] = false
 
 
 func _shots() -> void:
