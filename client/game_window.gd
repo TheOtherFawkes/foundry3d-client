@@ -118,6 +118,18 @@ func use(window_id: String, usual: Vector2, place := Callable()) -> void:
 	fit()
 
 
+# Somebody wants to see it now: where it was left (nearly) off the screen, it comes back onto it.
+func bring_back() -> void:
+	fit()
+	var r := panel.get_global_rect()
+	var room := panel.get_viewport_rect()
+	if room.intersection(r).get_area() < r.get_area() * 0.6:
+		var s := _mine()
+		s["x"] = clampf(r.position.x, 8.0, maxf(room.size.x - r.size.x - 8.0, 8.0))
+		s["y"] = clampf(r.position.y, 8.0, maxf(room.size.y - r.size.y - 8.0, 8.0))
+		fit()
+
+
 func _fit_now() -> Rect2:
 	fit()
 	return panel.get_global_rect() if is_instance_valid(panel) else Rect2()

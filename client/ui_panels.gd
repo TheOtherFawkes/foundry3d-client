@@ -1159,7 +1159,9 @@ func show_window(id: String, mouse: Vector2) -> void:
 		float_frames[id]["frame"].move_to_front()
 		var e: Dictionary = float_frames[id]["entry"]  # pushed (nearly) off the screen, or made tiny: it comes back
 		e["x"] = clampf(float(e["x"]), margins["left"], maxf(vp.x - minf(float(e.get("w", WINDOW_WIDTH)), WINDOW_WIDTH), margins["left"]))
-		e["y"] = clampf(float(e["y"]), margins["top"], maxf(vp.y - margins["bottom"] - SEEN, margins["top"]))
+		if float(e["y"]) > vp.y - margins["bottom"] - SEEN:
+			e["y"] = vp.y - margins["bottom"] - SEEN * 4.0
+		e["y"] = maxf(float(e["y"]), margins["top"])
 		if float(e.get("h", SEEN)) < SEEN:
 			e.erase("h")
 	elif id in slot_ids:

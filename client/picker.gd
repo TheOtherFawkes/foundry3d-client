@@ -214,6 +214,7 @@ func _find(screen: Vector2, who: int, through: bool) -> Dictionary:
 	if not play:
 		_find_meshes(screen, from, dir, found, rest)
 		_find_doors(from, dir, found)
+		_find_effects(screen, from, found)
 		if who != PLAYER:
 			_find_markers(screen, from, dir, found)
 		var near := 0.0
@@ -247,6 +248,8 @@ func _find(screen: Vector2, who: int, through: bool) -> Dictionary:
 		if a.has("back") != b.has("back"):
 			return b.has("back")
 		if a.has("front") != b.has("front"):
+			if (a["r"]["t"] == "char" and a["gap"] <= 0.0) or (b["r"]["t"] == "char" and b["gap"] <= 0.0):
+				return a["r"]["t"] == "char"  # somebody standing on a marker
 			return a.has("front")
 		if absf(a["gap"] - b["gap"]) > 0.01:
 			return a["gap"] < b["gap"]
@@ -438,11 +441,16 @@ func _find_meshes(screen: Vector2, from: Vector3, dir: Vector3, found: Array, re
 				e["slack"] = SINK
 			found.append(e)
 			continue
-		if r["t"] == "effect":  # flames and smoke have no surface: a post where they rise
-			var at := (root as Node3D).global_position
-			_post(r, screen, from, at + Vector3(0, 0.1, 0), at + Vector3(0, 0.9, 0), 0.22, found)
 		if not things[root][1].is_empty():
 			rest[root] = things[root]
+
+
+# Flames and smoke have no surface: a post where they rise.
+func _find_effects(screen: Vector2, from: Vector3, found: Array) -> void:
+	for k in view.effects:
+		var n: Node3D = view.effects[k]["node"]
+		if n.is_visible_in_tree() and not found.any(func(e): return e["r"]["t"] == "effect" and str(e["r"]["i"]) == str(k)):
+			_post({"t": "effect", "i": k}, screen, from, n.global_position + Vector3(0, 0.1, 0), n.global_position + Vector3(0, 0.9, 0), 0.22, found)
 
 
 # Of the things not right under the mouse, those within NEAR_PX.

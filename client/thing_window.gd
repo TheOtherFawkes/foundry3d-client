@@ -95,6 +95,8 @@ func show_thing(r: Dictionary) -> void:
 	visible = true
 	_left = 0.0
 	refresh()
+	if visible:
+		win.bring_back()
 
 
 func show_char(key: String) -> void:
