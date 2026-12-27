@@ -2,7 +2,7 @@ extends "res://tests/ground_check.gd"
 # Checks a 3D model as the whole scene (scene_model.gd): floors, stairs, porch, walls, doors, sight, light,
 # creatures' ways, saving and undo:
 #   godot --headless --path client res://tests/model_scene_check.tscn     (SHOTS=<folder> under xvfb-run: pictures)
-#   -- --file=<some.glb>: only loads that one, says what is in it and how long things take
+#   -- --file=<some.glb> [--picture=<for an .obj>] [--size=<%>] [--walk=x,z,x,z...]: only loads that one, says what is in it and how long things take
 
 const Pathfind := preload("res://pathfind.gd")
 const CustomModels := preload("res://custom_models.gd")
@@ -126,6 +126,62 @@ func _formats() -> void:
 	ok("turned by 90 degrees", absf(now.x - was.z) < 0.02 and absf(now.z - was.x) < 0.02, "%s %s" % [was, now])
 
 
+# An .obj with named parts and no .mtl: its picture, its door, and two ladders up to a loft, one of them upright.
+func _barn() -> void:
+	var dir := "user://barn"
+	DirAccess.make_dir_recursive_absolute(dir)
+	for f in DirAccess.get_files_at(dir):
+		DirAccess.remove_absolute(dir.path_join(f))
+	var text := PackedStringArray(["mtllib gone.mtl", "vt 0.1 0.1", "vt 0.9 0.1", "vt 0.9 0.9"])
+	var n := [0]
+	var quad := func(name: String, c: Array):
+		text.append("g " + name)
+		text.append("usemtl M")
+		for p in c:
+			text.append("v %f %f %f" % [p.x, p.y, p.z])
+		for o in [[1, 2, 3], [1, 3, 4], [3, 2, 1], [4, 3, 1]]:  # both sides, as one saves it for games
+			text.append("f %d/1 %d/2 %d/3" % [n[0] + o[0], n[0] + o[1], n[0] + o[2]])
+		n[0] += 4
+	quad.call("Wall one", [Vector3(-6, 0, -4), Vector3(6, 0, -4), Vector3(6, 5, -4), Vector3(-6, 5, -4)])
+	quad.call("Barn door", [Vector3(-1, 0, 4), Vector3(1, 0, 4), Vector3(1, 2.5, 4), Vector3(-1, 2.5, 4)])
+	quad.call("Loft", [Vector3(-6, 3, -4), Vector3(0, 3, -4), Vector3(0, 3, 4), Vector3(-6, 3, 4)])
+	quad.call("Loft", [Vector3(-6, 2.7, -4), Vector3(0, 2.7, -4), Vector3(0, 2.7, 4), Vector3(-6, 2.7, 4)])
+	quad.call("Loft", [Vector3(0, 2.7, -4), Vector3(0, 3, -4), Vector3(0, 3, 4), Vector3(0, 2.7, 4)])
+	quad.call("Ladders", [Vector3(1.2, 0, 1), Vector3(1.2, 0, 2.2), Vector3(0, 3.2, 2.2), Vector3(0, 3.2, 1)])
+	quad.call("Ladders", [Vector3(0.05, 0, -2.6), Vector3(0.05, 0, -2), Vector3(0.05, 4, -2), Vector3(0.05, 4, -2.6)])
+	var f := FileAccess.open(dir + "/barn.obj", FileAccess.WRITE)
+	f.store_string("\n".join(text))
+	f.close()
+	ok("an .obj without its picture is noticed", CustomModels.keep(dir + "/barn.obj")["bare"])
+	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	img.fill(Color.RED)
+	img.save_png(dir + "/atlas.png")
+	v.set_hull({})
+	dm.model_ui.read(dir + "/barn.obj", dm.model_ui._use)
+	await _read_done()
+	var red := 0
+	for part in v.hull._file["parts"]:
+		var m = part["node"].get_active_material(0)
+		if m is BaseMaterial3D and m.albedo_texture != null:
+			red += 1
+	ok("the only picture beside it is its own", red >= 4, str(red))
+	ok("its named parts give a door", v.hull.found_doors().size() == 1 and v.door_info.any(func(i): return i.has("m")), str(v.hull.found_doors()))
+	ok("two ladders", v.hull._ladders.size() == 2, str(v.hull._ladders))
+	for z in [1.6, -2.3]:
+		var foot := Vector3(2.5 * M, 0, z * M)
+		var up := _walk(foot, Vector2(-2.0 * M, z * M))
+		ok("up the ladder to the loft", absf(up.y - 3.0 * M) < 0.05 and absf(up.x + 2.0 * M) < 0.1, str(up))
+		var down := _walk(up, Vector2(2.5 * M, z * M))
+		ok("... and down again", down.y < 0.05 and absf(down.x - 2.5 * M) < 0.1, str(down))
+	ok("one walks past under the ladder's head", _walk(Vector3(-1.0, 0, 0.4), Vector2(-1.0, 2.0)).y < 0.05)
+	var pf := Pathfind.new(v)
+	await pf.ready(get_tree())
+	var loft := Vector3(-2.0 * M, 3.0 * M + 0.02, 1.6 * M)
+	var way: Dictionary = pf.find(Vector3(2.5 * M, 0, 1.6 * M), loft)
+	var end := _along(Vector3(2.5 * M, 0, 1.6 * M), way["points"])
+	ok("a creature climbs to the loft", way["reached"] and end.distance_to(loft) < 0.6, "%s %s" % [end, way])
+
+
 func _read_done() -> void:
 	while dm.model_ui._task >= 0:
 		await _wait(1)
@@ -135,7 +191,11 @@ func _read_done() -> void:
 
 func _house() -> void:
 	_one_picture()
-	await _formats()
+	if not OS.get_cmdline_user_args().has("--barn"):
+		await _formats()
+	await _barn()
+	if OS.get_cmdline_user_args().has("--barn"):
+		return
 	var id := CustomModels.add_local(TestHouse.new().make())
 	await _load(id, "house")
 	ok("it is there", not v.hull.is_empty(), v.hull.problem)
@@ -264,11 +324,19 @@ func _shots() -> void:
 
 func _one_file(path: String) -> void:
 	var t := Time.get_ticks_msec()
-	var bytes := FileAccess.get_file_as_bytes(path)
-	var id := CustomModels.add_local(bytes)
-	print("%.1f MB kept in %d ms" % [bytes.size() / 1048576.0, Time.get_ticks_msec() - t])
+	var picture := ""
+	var size := 1.0
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--picture="):
+			picture = a.substr(10)
+		elif a.begins_with("--size="):
+			size = float(a.substr(7)) / 100.0
+	var kept: Dictionary = CustomModels.keep(path, picture)
+	print("kept in %d ms: %s" % [Time.get_ticks_msec() - t, kept])
 	t = Time.get_ticks_msec()
-	await _load(id, path.get_file())
+	await v.load_data({"format": 1, "spawn": [0, 9, 0], "model": {"id": kept["id"], "n": path.get_file(), "s": size}})
+	await _done()
+	print("ladders ", v.hull._ladders)
 	print("loaded in %d ms: %s, %d triangles, box %s, levels %s, doors %s %s" % [Time.get_ticks_msec() - t, v.hull.spec, v.hull._faces.size() / 3, v.hull.box(), v.hull.levels(), v.hull.found_doors(), v.hull.problem])
 	var b: AABB = v.hull.box()
 	t = Time.get_ticks_usec()
@@ -284,6 +352,10 @@ func _one_file(path: String) -> void:
 			for i in range(2, n.size() - 1, 2):
 				at = _walk(at, Vector2(n[i], n[i + 1]))
 				print("walked to ", at)
+			var pf := Pathfind.new(v)
+			await pf.ready(get_tree())
+			var way: Dictionary = pf.find(Vector3(n[0], v.ground_at(Vector2(n[0], n[1]), 0.0), n[1]), at)
+			print("a creature's way there: ", way)
 	# A map of the heights one stands on, from a little above the ground.
 	for z in range(floori(b.position.z) - 1, ceili(b.end.z) + 2):
 		var row := ""

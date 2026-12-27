@@ -19,6 +19,7 @@ signal model_ready(id: String)       # a model became available (rig and mesh)
 signal import_done(result: Dictionary)   # {ok, id, info} or {ok: false, error}
 signal upload_status(text: String)
 
+const PICTURES := ["png", "jpg", "jpeg", "webp", "tga", "bmp"]
 const AutoRig := preload("res://auto_rig.gd")
 const Models := preload("res://models.gd")
 const FOLDER := "foundry3d-models"
@@ -166,10 +167,11 @@ func _import_job(path: String, options: Dictionary) -> void:
 
 
 # The file as a GLB, nothing changed in it.
-static func _as_it_is(path: String) -> Dictionary:
+static func _as_it_is(path: String, picture := "") -> Dictionary:
 	var glb := FileAccess.get_file_as_bytes(path)
 	if not path.get_extension().to_lower() in ["glb", "vrm"]:
-		var scene: Node3D = Models._read(path) if path.get_extension().to_lower() != "stl" else _stl_scene(glb)
+		var kind := path.get_extension().to_lower()
+		var scene: Node3D = _stl_scene(glb) if kind == "stl" else _obj_parts(path, picture) if kind == "obj" else Models._read(path)
 		if scene == null:
 			return {"ok": false, "error": "Could not read the model."}
 		glb = AutoRig.export_glb(scene)
@@ -181,14 +183,21 @@ static func _as_it_is(path: String) -> Dictionary:
 
 # In the background: a copy of a file from this computer, as a GLB that is used as it is, however big.
 # {id, bytes} or {error}.
-static func keep(path: String) -> Dictionary:
+# picture: for an .obj whose own can't be found; "bare" in the answer = it has none, and room for one.
+static func keep(path: String, picture := "") -> Dictionary:
 	DirAccess.make_dir_recursive_absolute(CACHE_DIR)
 	var to := CACHE_DIR.path_join("import.new")
+	var bare := false
 	if path.get_extension().to_lower() in ["glb", "vrm"]:
 		if DirAccess.copy_absolute(path, to) != OK:
 			return {"error": "It can't be read, or this computer has no room for a copy."}
 	else:
-		var r := _as_it_is(path)
+		if path.get_extension().to_lower() == "obj":
+			bare = picture == "" and _is_bare(path)
+			if bare:
+				picture = _picture_beside(path)
+				bare = picture == ""
+		var r := _as_it_is(path, picture)
 		if not r.get("ok", false):
 			return {"error": str(r["error"])}
 		var f := FileAccess.open(to, FileAccess.WRITE)
@@ -202,7 +211,7 @@ static func keep(path: String) -> Dictionary:
 	f.close()
 	var id := FileAccess.get_sha256(to).left(16)
 	DirAccess.rename_absolute(to, CACHE_DIR.path_join(id + ".glb"))
-	return {"id": id, "bytes": bytes}
+	return {"id": id, "bytes": bytes, "bare": bare}
 
 
 # The glTF extensions a GLB can't be read without.
@@ -215,6 +224,83 @@ static func wants(path: String) -> Array:
 	f.seek(20)
 	var j = JSON.parse_string(f.get_buffer(n).get_string_from_utf8())
 	return j.get("extensionsRequired", []) if j is Dictionary else []
+
+
+# Made for a picture, but nothing says which: its .mtl is missing, or names one that isn't there.
+static func _is_bare(path: String) -> bool:
+	var text := FileAccess.get_file_as_string(path)
+	if not text.contains("\nvt "):
+		return false
+	return not AutoRig._load_mtl(path, text).values().any(func(m): return m.albedo_texture != null)
+
+
+# The picture that is called like the model, or the only one in its folder. "" = can't be told.
+static func _picture_beside(path: String) -> String:
+	var dir := path.get_base_dir()
+	var all := Array(DirAccess.get_files_at(dir)).filter(func(f): return f.get_extension().to_lower() in PICTURES)
+	for f: String in all:
+		if f.get_basename().to_lower() == path.get_file().get_basename().to_lower():
+			return dir.path_join(f)
+	return dir.path_join(all[0]) if all.size() == 1 else ""
+
+
+# An .obj with its parts and their names. Whatever has a back of its own shows that one; the rest shows from both sides.
+static func _obj_parts(path: String, picture: String) -> Node3D:
+	var usual := StandardMaterial3D.new()
+	if picture != "":
+		var img := Image.load_from_file(picture)
+		if img != null and not img.is_empty():
+			AutoRig.put_picture(usual, ImageTexture.create_from_image(img))
+	var root := Node3D.new()
+	var parts := {}
+	var mats := {}
+	for s in AutoRig._load_obj(path, Callable(), true):
+		var pos: PackedVector3Array = s["pos"]
+		var sides := {}
+		var three := func(t: int) -> Array:
+			var c := [pos[t], pos[t + 1], pos[t + 2]]
+			c.sort()
+			return c
+		for t in range(0, pos.size(), 3):
+			var n := (pos[t + 1] - pos[t]).cross(pos[t + 2] - pos[t]).normalized()
+			sides.get_or_add(three.call(t), []).append(n)
+		for backed in [true, false]:
+			var st := SurfaceTool.new()
+			st.begin(Mesh.PRIMITIVE_TRIANGLES)
+			var any := false
+			for t in range(0, pos.size(), 3):
+				var n := (pos[t + 1] - pos[t]).cross(pos[t + 2] - pos[t]).normalized()
+				if (sides[three.call(t)] as Array).any(func(o): return o.dot(n) < -0.9) != backed:
+					continue
+				any = true
+				for k in [t, t + 2, t + 1]:  # .obj faces are counter-clockwise; Godot's front faces are clockwise
+					if s["nrm"].size() == pos.size():
+						st.set_normal(s["nrm"][k])
+					if s["uv"].size() == pos.size():
+						st.set_uv(s["uv"][k])
+					st.add_vertex(pos[k])
+			if not any:
+				continue
+			if s["nrm"].size() != pos.size():
+				st.generate_normals()
+			if not parts.has(s["part"]):
+				var mi := MeshInstance3D.new()
+				mi.name = str(s["part"]).validate_node_name() if s["part"] != "" else "Model"
+				mi.mesh = ArrayMesh.new()
+				root.add_child(mi, true)
+				mi.owner = root
+				parts[s["part"]] = mi
+			var mesh: ArrayMesh = parts[s["part"]].mesh
+			st.commit(mesh)
+			var m: StandardMaterial3D = s["mat"] if s["mat"] != null and (picture == "" or s["mat"].albedo_texture != null) else usual
+			if not mats.has([m, backed]):
+				mats[[m, backed]] = m.duplicate()
+				mats[[m, backed]].cull_mode = BaseMaterial3D.CULL_BACK if backed else BaseMaterial3D.CULL_DISABLED
+			mesh.surface_set_material(mesh.get_surface_count() - 1, mats[[m, backed]])
+	if parts.is_empty():
+		root.free()
+		return null
+	return root
 
 
 static func _stl_scene(bytes: PackedByteArray) -> Node3D:

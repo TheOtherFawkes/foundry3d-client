@@ -13,6 +13,7 @@ const BORDER := 0.999
 const MARGIN := 1.0            # the ground so far around the model belongs to it
 const SPREAD := 0.5            # squares between two links along one edge
 const HASH := 1.0
+const CLOSE := 0.1
 
 var hull                       # scene_model.gd
 var sheets: Array = []         # [[polygon, ...], ...]
@@ -165,6 +166,7 @@ static func _part(tiles: Array, rect: Rect2) -> Dictionary:
 		for k in p.size():
 			by_edge.get_or_add(_edge(p[k], p[(k + 1) % p.size()]), []).append(i)
 	var flats: Array = polys.map(func(p): return PackedVector2Array(Array(p).map(func(q): return Vector2(points[q].x, points[q].z))))
+	var solid: Array = polys.map(func(p): return PackedVector3Array(Array(p).map(func(q): return points[q])))
 	# From one polygon to those beside it, as long as none lies over another.
 	var of := PackedInt32Array()
 	of.resize(polys.size())
@@ -186,9 +188,9 @@ static func _part(tiles: Array, rect: Rect2) -> Dictionary:
 				continue
 			var box := Areas.bbox(flats[i])
 			var over := false
-			for c in _cells(box):
+			for c in _cells(box.grow(CLOSE)):
 				for o in cells.get(c, []):
-					if _overlap(flats[i], flats[o]):
+					if _overlap(flats[i], flats[o]) or _over_beside(solid[i], flats[i], solid[o], flats[o]):
 						over = true
 						break
 				if over:
@@ -271,6 +273,27 @@ static func _overlap(a: PackedVector2Array, b: PackedVector2Array) -> bool:
 			sum += q[i].cross(q[(i + 1) % q.size()])
 		if absf(sum) > 0.004:
 			return true
+	return false
+
+
+# Side by side on the map, but far above one another: a steep ladder and the floor below its upper half.
+# On one sheet one would walk from this to that.
+static func _over_beside(a: PackedVector3Array, fa: PackedVector2Array, b: PackedVector3Array, fb: PackedVector2Array) -> bool:
+	var high_a := Vector2(INF, -INF)
+	var high_b := Vector2(INF, -INF)
+	for v in a:
+		high_a = Vector2(minf(high_a.x, v.y), maxf(high_a.y, v.y))
+	for v in b:
+		high_b = Vector2(minf(high_b.x, v.y), maxf(high_b.y, v.y))
+	if maxf(high_a.y - high_b.x, high_b.y - high_a.x) < 0.5:
+		return false
+	for grown in Geometry2D.offset_polygon(fa, CLOSE):
+		for q in Geometry2D.intersect_polygons(grown, fb):
+			var mid := Vector2.ZERO
+			for v in q:
+				mid += v / q.size()
+			if absf(_height(a, mid) - _height(b, mid)) > 0.5:
+				return true
 	return false
 
 

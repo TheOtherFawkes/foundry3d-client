@@ -453,7 +453,8 @@ static func _load_stl(bytes: PackedByteArray) -> Array:
 # OBJ: positions, UVs, normals; one surface per material (textures from the .mtl
 # file next to it, when it names an image that exists). picture = how to load an
 # image file (path -> Texture2D), so models can share them; none = its own copy.
-static func _load_obj(path: String, picture := Callable()) -> Array:
+# by_part: the parts the file names (o, g) stay apart; each surface says which it is of ("part").
+static func _load_obj(path: String, picture := Callable(), by_part := false) -> Array:
 	var text := FileAccess.get_file_as_string(path)
 	var v := PackedVector3Array()
 	var vt := PackedVector2Array()
@@ -461,6 +462,7 @@ static func _load_obj(path: String, picture := Callable()) -> Array:
 	var mats := _load_mtl(path, text, picture)
 	var groups := {}   # material name -> {pos, uv, nrm}
 	var current := ""
+	var part := ""
 	for line in text.split("\n"):
 		var l := line.strip_edges()
 		if l.is_empty() or l[0] == "#":
@@ -478,10 +480,13 @@ static func _load_obj(path: String, picture := Callable()) -> Array:
 					vn.append(Vector3(float(p[1]), float(p[2]), float(p[3])))
 			"usemtl":
 				current = p[1] if p.size() > 1 else ""
+			"o", "g":
+				part = l.substr(2).strip_edges()
 			"f":
-				if not groups.has(current):
-					groups[current] = {"pos": PackedVector3Array(), "uv": PackedVector2Array(), "nrm": PackedVector3Array()}
-				var g: Dictionary = groups[current]
+				var key = [part, current] if by_part else current
+				if not groups.has(key):
+					groups[key] = {"pos": PackedVector3Array(), "uv": PackedVector2Array(), "nrm": PackedVector3Array(), "part": part, "mat": current}
+				var g: Dictionary = groups[key]
 				var corners := []
 				for k in range(1, p.size()):
 					var ids := p[k].split("/")
@@ -508,7 +513,7 @@ static func _load_obj(path: String, picture := Callable()) -> Array:
 		var uv: PackedVector2Array = g["uv"] if not vt.is_empty() else PackedVector2Array()
 		nrm.resize(pos.size() if not nrm.is_empty() else 0)
 		uv.resize(pos.size() if not uv.is_empty() else 0)
-		out.append({"pos": pos, "nrm": nrm, "uv": uv, "idx": idx, "mat": mats.get(name)})
+		out.append({"pos": pos, "nrm": nrm, "uv": uv, "idx": idx, "mat": mats.get(g["mat"]), "part": g["part"]})
 	return out
 
 
@@ -573,15 +578,19 @@ static func _load_mtl(path: String, obj_text: String, picture := Callable()) -> 
 					tex = ImageTexture.create_from_image(img)
 			if tex == null:
 				continue
-			cur.albedo_texture = tex
-			cur.albedo_color = Color.WHITE
-			var pixels := tex.get_image() if not tex.has_meta("solid") else null
-			if not tex.get_meta("solid", pixels == null or pixels.detect_alpha() == Image.ALPHA_NONE):
-				# Leaves and petals: cut out, seen from both sides (as glTF's MASK materials).
-				cur.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
-				cur.alpha_scissor_threshold = 0.5
-				cur.cull_mode = BaseMaterial3D.CULL_DISABLED
+			put_picture(cur, tex)
 	return out
+
+
+static func put_picture(m: StandardMaterial3D, tex: Texture2D) -> void:
+	m.albedo_texture = tex
+	m.albedo_color = Color.WHITE
+	var pixels := tex.get_image() if not tex.has_meta("solid") else null
+	if not tex.get_meta("solid", pixels == null or pixels.detect_alpha() == Image.ALPHA_NONE):
+		# Leaves and petals: cut out, seen from both sides (as glTF's MASK materials).
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+		m.alpha_scissor_threshold = 0.5
+		m.cull_mode = BaseMaterial3D.CULL_DISABLED
 
 
 # ---------------------------------------------------------------- preparing

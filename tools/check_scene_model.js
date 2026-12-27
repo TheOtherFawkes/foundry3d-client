@@ -1,7 +1,7 @@
 // A 3D model as the whole scene, from the GM's computer to a player's: File > New from 3D model..., stored in Foundry
 // (a small one sent in pieces, a big one read by the bot itself and stored in parts), downloaded by a player's build,
 // walked through, its door opened, resized and put back. Needs no Foundry:
-//   node tools/check_scene_model.js        (SHOTS=<folder>: in a window, with pictures; LOG=1: what they say; MODEL=<glb>: that one, for the pictures)
+//   node tools/check_scene_model.js        (SHOTS=<folder>: in a window, with pictures; LOG=1: what they say; MODEL=<glb>: that one, for the pictures, with SIZE=<%> and WALK)
 const fs = require("fs");
 const path = require("path");
 const { tmp, wait, check, until, Doc, Actor, newId, newWorld, relay, files, server, startBot, startGame, problems } = require("./stand_in");
@@ -74,6 +74,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await open(small, "a small model");
   check((await gm.see("m.dm.save_edit.text")) === "My-House", "... its name is suggested");
   await named("house");
+  if (process.env.SIZE) await gm.ask({ do: `${UI}_size.value = ${process.env.SIZE}` });
   await until(() => gm.see("m.dm.loaded_scene == 'house' and m.dm._all_stored() and not m.dm.has_unsaved()"), "... sent in pieces, and the scene saved after it", 40);
   const id = await gm.see("m.view.hull.spec['id']");
   check(process.env.MODEL || stored().includes(id + ".glb") && files.get(`foundry3d-models/${id}.glb`).equals(fs.readFileSync(small)), "... Foundry has the very same file");
@@ -88,14 +89,15 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   check(await mike.see(`FileAccess.file_exists("user://models/${id}.glb") and m.view.hull.problem == "" and not m.view.hull.busy() and m.view.hull.box().size.y > 1.0`), "... and has the model");
   await gm.shot("gm above");
   if (process.env.MODEL) {
-    // WALK="x,z x,z ...;yaw": the player walks there from the first of them.
-    if (process.env.WALK) {
-      const [way, yaw] = process.env.WALK.split(";"), spots = way.split(" ");
+    // WALK="x,z x,z ...;yaw|...": the player walks there from the first of them, for a picture each.
+    for (const [i, one] of (process.env.WALK || "").split("|").entries()) {
+      if (!one) continue;
+      const [way, yaw] = one.split(";"), spots = way.split(" ");
       await mike.ask({ do: `m.token.position = Vector3(${spots[0].split(",")[0]}, 0, ${spots[0].split(",")[1]})\n\tm.token.rotation.y = ${yaw || 0}` });
       for (const spot of spots.slice(1)) await mike.ask({ do: `m.token.position = load("res://tests/test_house.gd").walk(m.view, m.token.position, Vector2(${spot}))` });
       console.log("         walked to " + (await mike.see("[m.token.position.x, m.token.position.y, m.token.position.z]")).map((v) => v.toFixed(2)));
       await wait(600);
-      await mike.shot("player walked");
+      await mike.shot("player walked " + (i + 1));
     }
     for (const [name, x, z, yaw, pitch] of [["porch", 0, 9, 0, 0.1], ["side", 9, 5, 0.9, 0.1]]) {
       await mike.ask({ do: `m.token.position = Vector3(${x}, 0, ${z})\n\tm.token.rotation.y = ${yaw}\n\tm.look_pitch = ${pitch}` });

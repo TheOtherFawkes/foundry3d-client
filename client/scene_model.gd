@@ -17,6 +17,8 @@ extends Node3D
 
 const CustomModels := preload("res://custom_models.gd")
 const Models := preload("res://models.gd")
+const LADDER_RUN := 0.27        # a ladder steeper than 1 : this is climbed as if it leaned so much
+const TREAD := 0.04            # squares: how deep the unseen steps on a ladder are
 const FLAT := 0.5              # what is less steep than this (cosine) is floor: up to 60 degrees
 const LIFT := 0.02             # above the world's ground, or both would show in turns
 const HEAD := 0.6              # a floor needs that much room above it
@@ -38,6 +40,7 @@ var spec := {}                 # as in the scene ({} = no model)
 var rev := 0                   # changes with every change of the shape
 var problem := ""              # why it isn't there
 var leaves := {}               # name -> its door: {a, b, y, h, at: hinge, node, closed, swing, slide}
+var _ladders: Array = []       # (_find_ladders)
 var _file := {}                # what was read of the file: {id, root, tris, ...} (_read)
 var _task := -1
 var _out: Array = []
@@ -91,6 +94,7 @@ func _forget() -> void:
 	_seen = null
 	_drawn = null
 	_faces = PackedVector3Array()
+	_ladders = []
 	_box = AABB()
 	_levels = []
 	_cells = {}
@@ -284,7 +288,7 @@ static func _read(path: String, up := 0) -> Dictionary:
 			if not split.has(mi.mesh):
 				split[mi.mesh] = _split_glass(mi.mesh, pics, plain)
 			mi.mesh = split[mi.mesh]
-		var p := {"node": mi, "xf": Models._local_xf(mi, root), "solid": true, "shown": true, "door": "", "faces": [], "glass": []}
+		var p := {"node": mi, "xf": Models._local_xf(mi, root), "solid": true, "shown": true, "ladder": false, "door": "", "faces": [], "glass": []}
 		var n: Node = mi
 		while n != null and n != root:
 			var said := str(n.name).to_lower()
@@ -292,6 +296,8 @@ static func _read(path: String, up := 0) -> Dictionary:
 				p["shown"] = false
 			elif said.ends_with("nocol"):
 				p["solid"] = false
+			if words(str(n.name)).any(func(w): return w in ["ladder", "ladders"]):
+				p["ladder"] = true
 			if _is_door(str(n.name)):
 				p["door"] = str(n.name)  # (the topmost one: a door's handle belongs to it)
 				p["door_node"] = n
@@ -498,12 +504,15 @@ func _shape(file: Dictionary, at: Transform3D, want: Array) -> Dictionary:
 	var drawn := PackedVector3Array()
 	var same := true  # everything solid is seen, and the other way round
 	var clear_too := false
+	var climb := PackedVector3Array()
 	for p in file["parts"]:
 		if p["door"] in want[-1]:
 			continue
 		for i in p["faces"].size():
 			var f: PackedVector3Array = at * (p["faces"][i] as PackedVector3Array)
-			if p["solid"]:
+			if p["ladder"]:
+				climb.append_array(f)
+			elif p["solid"]:
 				solid.append_array(f)
 			if p["shown"]:
 				drawn.append_array(f)
@@ -511,8 +520,15 @@ func _shape(file: Dictionary, at: Transform3D, want: Array) -> Dictionary:
 					seen.append_array(f)
 				else:
 					clear_too = true
-			same = same and p["solid"] and p["shown"]
-	var out := {"want": want, "at": at, "faces": solid, "solid": _tris(solid)}
+			same = same and p["solid"] and p["shown"] and not p["ladder"]
+	var out := {"want": want, "at": at, "walls": solid, "faces": solid, "solid": _tris(solid), "ladders": []}
+	if not climb.is_empty():
+		out["ladders"] = _find_ladders(climb, out["solid"])
+		var steps := solid.duplicate()
+		for l in out["ladders"]:
+			steps.append_array(_treads(l))
+		out["faces"] = steps
+		out["solid"] = _tris(steps)
 	out["drawn"] = out["solid"] if same else _tris(drawn)
 	out["seen"] = out["drawn"] if not clear_too else _tris(seen)
 	var box := AABB(drawn[0] if not drawn.is_empty() else at.origin, Vector3.ZERO)
@@ -629,7 +645,8 @@ func _show(got: Dictionary) -> void:
 	_drawn = got["drawn"]
 	_box = got["box"]
 	_levels = got["levels"]
-	_waiting = _faces
+	_waiting = got["walls"]
+	_ladders = got["ladders"]
 	_waiting_at = 0
 	_space = PhysicsServer3D.space_create()
 	_body = PhysicsServer3D.body_create()
@@ -802,12 +819,116 @@ func gap(p: Vector3, radius: float) -> float:
 	if _probe_r != radius:
 		_probe_r = radius
 		PhysicsServer3D.shape_set_data(_probe_shape, {"radius": radius, "height": BODY_TOP - low})
+	p.y = _on_ladder(p, radius)
 	_probe.transform = Transform3D(Basis.IDENTITY, p + Vector3(0, (low + BODY_TOP) / 2.0, 0))
 	var pairs := PhysicsServer3D.space_get_direct_state(_space).collide_shape(_probe, 64)
 	var deep := 0.0
 	for i in range(0, pairs.size(), 2):
 		deep = maxf(deep, Vector2(pairs[i].x - pairs[i + 1].x, pairs[i].z - pairs[i + 1].z).length())
 	return -deep if deep > 0.002 else INF
+
+
+# ---------------- Ladders ----------------
+
+# Parts named "ladder" are climbed by walking at them, however steep they are: {a, b: foot and head on the map,
+# w: half its width, y0, y1, c: how far on the floor at its head begins}. One part may hold several.
+static func _find_ladders(faces: PackedVector3Array, solid: TriangleMesh) -> Array:
+	# What lies close together is one ladder: its rungs often don't touch the poles.
+	var heaps: Array = []  # [AABB, points]
+	for i in range(0, faces.size(), 3):
+		var me := [AABB(faces[i], Vector3.ZERO).expand(faces[i + 1]).expand(faces[i + 2]), faces.slice(i, i + 3)]
+		for k in range(heaps.size() - 1, -1, -1):
+			if heaps[k][0].grow(0.15).intersects(me[0].grow(0.15)):
+				me = [me[0].merge(heaps[k][0]), heaps[k][1] + me[1]]
+				heaps.remove_at(k)
+		heaps.append(me)
+	var out: Array = []
+	for h in heaps:
+		var box: AABB = h[0]
+		var y0 := box.position.y
+		var y1 := box.end.y
+		if y1 - y0 < 0.5:
+			continue
+		var ends := [Rect2(), Rect2()]  # around its foot and its head
+		var n := [0, 0]
+		var flat := PackedVector2Array()
+		for v: Vector3 in h[1]:
+			flat.append(Vector2(v.x, v.z))
+			for e in 2:
+				if absf(v.y - [y0, y1][e]) < (y1 - y0) * 0.15:
+					ends[e] = Rect2(flat[-1], Vector2.ZERO) if n[e] == 0 else ends[e].expand(flat[-1])
+					n[e] += 1
+		var a: Vector2 = ends[0].get_center()
+		var b: Vector2 = ends[1].get_center()
+		var dir := (b - a).normalized()
+		if (b - a).length() < 0.1:
+			# Upright: it leads to the side where there is a floor at its head.
+			var tight := _tight(flat)
+			if tight.is_empty():
+				continue
+			dir = (tight[1] as Vector2).orthogonal()
+			if _landing(solid, b, dir, y0, y1).is_empty() and not _landing(solid, b, -dir, y0, y1).is_empty():
+				dir = -dir
+		var side := dir.orthogonal()
+		var wide := 0.0
+		for q in flat:
+			wide = maxf(wide, absf((q - a).dot(side)))
+		var l := {"y0": y0, "y1": y1, "w": maxf(wide, 0.4), "c": 0.0}
+		var land := _landing(solid, b, dir, y0, y1)
+		if not land.is_empty():
+			# It often sticks out above the floor it leads to.
+			var keep := clampf((land[1] - y0) / (y1 - y0), 0.0, 1.0)
+			b = a.lerp(b, keep)
+			l["c"] = maxf((land[0] - b).dot(dir), 0.0) + 0.05
+			l["y1"] = land[1]
+		var least: float = (l["y1"] - y0) * LADDER_RUN
+		if (b - a).dot(dir) < least:
+			a = b - dir * least
+		l.merge({"a": a, "b": b})
+		out.append(l)
+	return out
+
+
+# The floor at a ladder's head: [where, height], or [].
+static func _landing(solid: TriangleMesh, b: Vector2, dir: Vector2, y0: float, y1: float) -> Array:
+	for i in range(1, 9):
+		var p := b + dir * (i * 0.1)
+		var hit := solid.intersect_ray(Vector3(p.x, y1 + 0.3, p.y), Vector3.DOWN)
+		if not hit.is_empty() and absf(hit["normal"].y) >= FLAT and hit["position"].y > lerpf(y0, y1, 0.5):
+			return [p, hit["position"].y]
+	return []
+
+
+# Steps nobody sees, flat and close together, so everything that looks for floors finds them.
+static func _treads(l: Dictionary) -> PackedVector3Array:
+	var out := PackedVector3Array()
+	var run: Vector2 = l["b"] - l["a"]
+	var dir := run.normalized()
+	var side: Vector2 = dir.orthogonal() * l["w"]
+	var n := maxi(ceili(run.length() / TREAD), 1)
+	for i in n + (1 if l["c"] > 0.0 else 0):
+		var p: Vector2 = l["a"] + run * (float(i) / n)
+		var q: Vector2 = l["a"] + run * (float(i + 1) / n) if i < n else l["b"] + dir * l["c"]
+		var y: float = lerpf(l["y0"], l["y1"], minf(float(i + 1) / n, 1.0))
+		var c := [p - side, q - side, q + side, p + side].map(func(v): return Vector3(v.x, y, v.y))
+		if (c[2] - c[0]).cross(c[1] - c[0]).y < 0.0:
+			c.reverse()
+		out.append_array(PackedVector3Array([c[0], c[1], c[2], c[0], c[2], c[3]]))
+	return out
+
+
+# How high a body counts for the walls around it: on a ladder it gets over the edge of the floor above it.
+func _on_ladder(p: Vector3, radius: float) -> float:
+	for l in _ladders:
+		var run: Vector2 = l["b"] - l["a"]
+		var d: Vector2 = Vector2(p.x, p.z) - (l["a"] as Vector2)
+		var along: float = d.dot(run.normalized())
+		if along < 0.0 or along > run.length() + l["c"] or absf(d.dot(run.normalized().orthogonal())) > l["w"]:
+			continue
+		var steep: float = (l["y1"] - l["y0"]) / run.length()
+		if absf(minf(l["y0"] + along * steep, l["y1"]) - p.y) < 0.6:
+			return maxf(p.y, minf(l["y0"] + (along + radius + 0.05) * steep, l["y1"]))
+	return p.y
 
 
 # ---------------- Floors ----------------

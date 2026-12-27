@@ -21,6 +21,7 @@ var _task := -1
 var _got: Array = []
 var _syncing := false
 var _axis: OptionButton
+var _ask: FileDialog            # an .obj without its picture: which one?
 var _look := false              # a new one: the camera goes there once it is built
 
 
@@ -33,7 +34,7 @@ func build(owner_dm, box: VBoxContainer) -> void:
 	_pick.custom_minimum_size = Vector2(150, 28)
 	_pick.tooltip_text = "A 3D model from this computer that is the scene, or part of it (.glb is best). Its real shape counts: one walks on its floors, stairs and slopes, and its walls stop bodies, sight and light.\nA newer version of the same model takes the old one's place, size and doors."
 	_more = dm._part(box)
-	_size = _number("Size (%)", 5.0, 100.0, "100 = as big as it was made, if it was made in metres.")
+	_size = _number("Size (%)", 5.0, 100.0, "100 = as big as it was made, if it was made in metres. Made in feet: 30.48, in inches: 2.54, in centimetres: 1.")
 	_size.min_value = 0.01
 	_turn = _number("Turn (°)", 15.0, 0.0, "Turns the whole model on the ground.")
 	_axis = dm.builder._options(dm.builder._row(_more, "Up axis"), SceneModel.UPS)
@@ -178,7 +179,7 @@ func _choose(then: Callable) -> void:
 	_dialog.popup_centered_ratio(0.6)
 
 
-func read(path: String, then := Callable()) -> void:
+func read(path: String, then := Callable(), picture := "") -> void:
 	if then.is_valid():
 		_then = then
 	if not path.get_extension().to_lower() in FORMATS:
@@ -186,15 +187,16 @@ func read(path: String, then := Callable()) -> void:
 		return
 	dm._status("Reading %s ... (big files take a while)" % path.get_file())
 	_got = []
-	_task = WorkerThreadPool.add_task(func(): _got.append(_read(path)))
+	_task = WorkerThreadPool.add_task(func(): _got.append(_read(path, picture)))
 	set_process(true)
 
 
 # In the background: keeps the file (custom_models.gd) and reads it.
-static func _read(path: String) -> Dictionary:
-	var kept := CustomModels.keep(path)
+static func _read(path: String, picture := "") -> Dictionary:
+	var kept := CustomModels.keep(path, picture)
 	if kept.has("error"):
 		return kept
+	kept["path"] = path
 	kept["name"] = path.get_file().get_basename()
 	kept["u"] = 1 if path.get_extension().to_lower() == "stl" else 0  # (as printers and CAD programs have it)
 	kept["file"] = SceneModel._read(CustomModels.CACHE_DIR.path_join(kept["id"] + ".glb"), kept["u"])
@@ -214,7 +216,29 @@ func _process(_delta: float) -> void:
 	if got.has("error"):
 		dm._fail_text("3D model", str(got["error"]))
 		return
-	_then.call(got)
+	if got.get("bare", false):
+		_ask_picture(got)
+	else:
+		_then.call(got)
+
+
+# Its .mtl file, which says what picture it wears, didn't come along.
+func _ask_picture(got: Dictionary) -> void:
+	if _ask != null:
+		_ask.queue_free()
+	_ask = FileDialog.new()
+	_ask.file_mode = FileDialog.FILE_MODE_OPEN_FILE
+	_ask.access = FileDialog.ACCESS_FILESYSTEM
+	_ask.use_native_dialog = true
+	_ask.title = "%s names no picture that is here. Which one does it wear? (Cancel = none)" % got["name"]
+	_ask.current_dir = str(got["path"]).get_base_dir()
+	_ask.filters = PackedStringArray(["%s ; Pictures" % ", ".join(CustomModels.PICTURES.map(func(f): return "*." + f))])
+	_ask.file_selected.connect(func(p):
+		(got["file"]["root"] as Node).free()
+		read(got["path"], Callable(), p))
+	_ask.canceled.connect(func(): _then.call(got))
+	add_child(_ask)
+	_ask.popup_centered_ratio(0.6)
 
 
 func _exit_tree() -> void:

@@ -1507,8 +1507,11 @@ Build order (set 2026-12-12; one step per build):
 - **Files:** `rules-bot/models.js`. Up to 16 MB one file, else parts and `<id>.json`, because tunnels stop requests over 100 MB. A bot started by the game reads the file itself (`FOUNDRY3D_MODELS`), another one gets it in pieces. The scene is only stored or shown once its model is in Foundry (`dm_mode.gd _model_first`).
 - Messages: GM or player `model-save {id}`, `model-chunk`; bot `model-progress`, `model-want`, `model-saved`, `model-failed`.
 - Players: load step "model" (`main.gd _model_here`), goes on where a broken download stopped.
+- **Ladders:** parts named "ladder" stop nobody and get unseen steps for whatever looks for floors (`_find_ladders`, `_treads`); on one, a body is tested from higher up (`_on_ladder`), or the edge of the floor above would stop it.
+- **.obj:** `custom_models.gd _obj_parts` keeps the names (o, g). Without its .mtl: the picture beside it, else `dm_model.gd` asks.
+- `model_ways.gd _over_beside`: floors that touch on the map at different heights go on different sheets, or creatures walk from one to the other.
 - Not there: cellars (the ground at 0 is solid), trapdoors, painting its surfaces, lamps and animations of the file, compressed .glb (Draco, meshopt).
-- Checks: `tests/model_scene_check.tscn` (`-- --file=<glb>` for a model of one's own), `node tools/check_scene_model.js` (`MODEL=<glb> SHOTS=<folder>` with `xvfb-run` for pictures).
+- Checks: `tests/model_scene_check.tscn` (`-- --file=<glb>` for a model of one's own, with `--picture`, `--size`, `--walk`), `node tools/check_scene_model.js` (`MODEL=<glb> SHOTS=<folder>` with `xvfb-run` for pictures).
 
 ### Weights and carrying too much (owner report, built 2026-12-27, awaiting the owner's test)
 
