@@ -1,7 +1,7 @@
 extends Node3D
 # What the mouse is on: the one test behind every click on the map and the outline
 # shown before it: the GM's in Scene and Play mode (a child of dm_mode.gd), and the
-# players' (player_clicks.gd, which stands in for dm_mode.gd).
+# players' (thing_window.gd, which stands in for dm_mode.gd).
 #   Things (objects, creatures, lights, sounds, effects, doors, windows, markers)
 #   come before surfaces (floors, walls, roofs, terrain). Under the mouse the
 #   frontmost thing wins, else the nearest one within NEAR_PX.
