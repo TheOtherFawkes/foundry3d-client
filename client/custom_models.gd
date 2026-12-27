@@ -108,6 +108,11 @@ static func has_file(id: String) -> bool:
 	return false
 
 
+# It was asked for and Foundry doesn't have it.
+static func has_failed(id: String) -> bool:
+	return instance == null or instance._failed.has(id)
+
+
 # Keeps a freshly made model (in memory and on disk). Returns its id.
 static func add_local(glb: PackedByteArray) -> String:
 	var id := id_for(glb)

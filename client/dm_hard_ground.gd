@@ -189,7 +189,7 @@ func refresh() -> void:
 
 # The ground under them was changed: they are drawn at its new height once the mouse is let go.
 func _process(_delta: float) -> void:
-	var now := [dm.view.terrain_rev, dm.view._build_gen, dm.view.rock.rev]
+	var now := [dm.view.terrain_rev, dm.view._build_gen, dm.view.hollow.rev]
 	if now == drawn or not dm.active or Input.get_mouse_button_mask() != 0:
 		return
 	drawn = now
@@ -228,7 +228,7 @@ func _refresh_play() -> void:
 func data() -> Array:
 	return areas().map(func(t: Dictionary) -> Dictionary:
 		var y := float(t["y"])
-		var rev := [dm.view.terrain_rev, dm.view._build_gen, dm.view.rock.rev, y]
+		var rev := [dm.view.terrain_rev, dm.view._build_gen, dm.view.hollow.rev, y]
 		if t.get("_rev") != rev:
 			t["_rev"] = rev
 			t["_h"] = {}
@@ -236,9 +236,9 @@ func data() -> Array:
 		for key in t["cells"]:
 			if not t["_h"].has(key):
 				var p := Vector2(int(str(key).get_slice(",", 0)), int(str(key).get_slice(",", 1)))
-				var h: float = dm.view.terrain_y(p) if y < 0.01 else dm.view.rock.floor_at(p, y)
+				var h: float = dm.view.terrain_y(p) if y < 0.01 else dm.view.hollow.floor_at(p, y)
 				if t["cells"][key] is float:
-					h = dm.view.rock.near(p, t["cells"][key], 1.0)
+					h = dm.view.hollow.near(p, t["cells"][key], 1.0)
 					h = h if h > -INF else t["cells"][key]
 				var c := [int(p.x), int(p.y)]
 				h = snappedf(h, 0.01) if h > -INF else y
@@ -259,7 +259,7 @@ func load_all(from) -> void:
 		var cells := {}
 		for c in a["cells"]:
 			if c is Array and c.size() >= 2:
-				var on: bool = c.size() > 2 and dm.view.rock.near(Vector2(int(c[0]), int(c[1])), float(c[2]), 0.5) > -INF
+				var on: bool = c.size() > 2 and dm.view.hollow.near(Vector2(int(c[0]), int(c[1])), float(c[2]), 0.5) > -INF
 				cells["%d,%d" % [int(c[0]), int(c[1])]] = float(c[2]) if on else true
 		var t := {"id": str(a.get("id", "")), "name": str(a.get("name", "")), "cells": cells, "script": "", "f": float(a.get("f", 2.0)), "show": bool(a.get("show", false)), "y": float(a.get("y", 0.0))}
 		if int(a.get("g", 0)) > 0:

@@ -614,7 +614,7 @@ func inside(p: Vector3) -> bool:
 		for s in list:
 			if float(s["y"]) > p.y + HEAD and Rooms.inside([s], q):
 				return true
-	if v.rock.over(p):
+	if v.hollow.over(p):
 		return true
 	if v.WALL_HEIGHT > p.y + HEAD and v.roofs.has(v.floor_key(roundi(p.x), roundi(p.z))):
 		return true
@@ -885,10 +885,10 @@ func _structure(corner: Vector2) -> PackedFloat32Array:
 			cells = _fill(cells, corner, g, float(g["y"]), false)
 	for e in v._roof_shapes:
 		cells = _fill(cells, corner, e[0], float(e[1]["y"]) + float(e[1]["h"]), false)
-	if not v.rock.is_empty():
+	if not v.hollow.is_empty():
 		for z in TILE:
 			for x in TILE:
-				cells[z * TILE + x] = maxf(cells[z * TILE + x], v.rock.top(corner + Vector2(x + 0.5, z + 0.5) * CELL))
+				cells[z * TILE + x] = maxf(cells[z * TILE + x], v.hollow.top(corner + Vector2(x + 0.5, z + 0.5) * CELL))
 	var size := TILE * CELL
 	for r in v.roofs.values():
 		if r["x"] + 0.5 > corner.x and r["x"] - 0.5 < corner.x + size and r["z"] + 0.5 > corner.y and r["z"] - 0.5 < corner.y + size:

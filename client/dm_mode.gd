@@ -2526,7 +2526,7 @@ func _inspect_char(add: Callable, id: String) -> void:
 	var turn := func() -> float: return now.call("rot", snappedf(rad_to_deg(float(it.call().get("rot", 0.0))), 0.01))
 	var move := func(v: Vector3, rot: float) -> Dictionary: return {"type": "enemy-move", "x": v.x, "z": v.z, "y": maxf(0.0, v.y), "rot": deg_to_rad(rot)}
 	add.call("Position", TYPE_VECTOR3, pos, func(v):
-		if not is_equal_approx(v.x, pos.call().x) or not is_equal_approx(v.z, pos.call().z) or not view.rock.is_empty():
+		if not is_equal_approx(v.x, pos.call().x) or not is_equal_approx(v.z, pos.call().z) or not view.hollow.is_empty():
 			v.y = snappedf(floor_for(Vector2(v.x, v.z), maxf(v.y, 0.0)), 0.01)  # (never inside the rock, or under it)
 		tell.call("creature position", "pos", v, move.call(v, turn.call()), move.call(pos.call(), turn.call())), "In metres; Y is the height.")
 	add.call("Rotation", TYPE_FLOAT, turn, func(v): tell.call("creature rotation", "rot", v, move.call(pos.call(), wrapf(v, -180.0, 180.0)), move.call(pos.call(), turn.call())), "In degrees.")
@@ -4105,7 +4105,7 @@ func _surface_point(screen: Vector2, seen := false):
 	for sh in view._terrain_shapes():
 		low = minf(low, sh["y"])
 		high = maxf(high, sh["y"])
-	if not view.rock.is_empty():
+	if not view.hollow.is_empty():
 		high += SceneView.Carved.LOW  # (rock.low: the cave floors of the ground storey)
 	return _ray_down(screen, func(x: float, z: float) -> float: return view.terrain_y(Vector2(x, z)), low, high)
 
@@ -4123,10 +4123,10 @@ func _object_point(screen: Vector2):
 
 # The floor of a carved cave that is seen under the mouse, or null: at any height, whatever the build level.
 func _cave_point(screen: Vector2):
-	if view.rock.is_empty():
+	if view.hollow.is_empty():
 		return null
 	var on = _floor_point(screen, true)
-	return on if on != null and absf(view.rock.near(Vector2(on.x, on.z), on.y, 0.3) - on.y) < 0.05 else null
+	return on if on != null and absf(view.hollow.near(Vector2(on.x, on.z), on.y, 0.3) - on.y) < 0.05 else null
 
 
 # Where what is placed by a click goes that has a height of its own: the floor that is seen there.
@@ -4138,9 +4138,9 @@ func _place_point(screen: Vector2):
 # The height kept with a trigger's square beside a spot on a floor: only in carved caves, where passages
 # lie over each other; elsewhere a zone counts at every height (true).
 func _square_height(c: Vector2i, on: Vector3) -> Variant:
-	if view.rock.is_empty() or view.rock.near(Vector2(on.x, on.z), on.y, 0.3) == -INF:
+	if view.hollow.is_empty() or view.hollow.near(Vector2(on.x, on.z), on.y, 0.3) == -INF:
 		return true
-	var y := view.rock.near(Vector2(c), on.y, 1.0)
+	var y := view.hollow.near(Vector2(c), on.y, 1.0)
 	return snappedf(y if y > -INF else on.y, 0.01)
 
 
@@ -4162,7 +4162,7 @@ func _on_cave_level(screen: Vector2, act: Callable) -> Variant:
 	var was := view.edit_level
 	var on = _cave_point(screen)
 	if on != null and (on.y < was - 0.05 or on.y > was + SceneView.Carved.STOREY):
-		var lv: float = view.rock.levels().filter(func(y): return y <= on.y + 0.05).reduce(maxf, 0.0)
+		var lv: float = view.hollow.levels().filter(func(y): return y <= on.y + 0.05).reduce(maxf, 0.0)
 		view.edit_level = maxf(lv, on.y - SceneView.Carved.STOREY)
 	var out = act.call()
 	view.edit_level = was
@@ -4885,6 +4885,9 @@ func _built_box():
 			pts.append((o["node"] as Node3D).position)
 	for b: Vector3i in view.rock.blocks:
 		pts.append((Vector3(b) + Vector3(0.5, 0.0, 0.5)) * view.rock.N * view.rock.CELL)
+	if not view.hull.is_empty():
+		var whole: AABB = view.hull.box()
+		return pts.reduce(func(all: AABB, p: Vector3) -> AABB: return all.expand(p), whole) if pts.size() < 40 else whole
 	if pts.is_empty():  # only shaped or painted ground
 		for g in view.grounds:
 			for p in g["outer"]:
@@ -5990,6 +5993,7 @@ func restore_view(data: Dictionary, level: float) -> void:
 	if not await view.load_data(data):
 		return
 	view.edit_level = level
+	view._cut_hull()
 	builder.sync_sky()
 	fx_panel.sync()
 	mixer.sync_scene()
@@ -6385,10 +6389,10 @@ func _floor_point(screen: Vector2, seen := false):
 			ground = q
 			break
 	# A carved cave's floor, if nothing lies over it: right there, or at the foot of the wall one points at.
-	var hit := view.rock.ray(from, dir, 4000.0, true)
+	var hit := view.hollow.ray(from, dir, 4000.0, true)
 	if not hit.is_empty():  # (Hide above never hides a cave)
 		var q: Vector3 = hit["position"] + hit["normal"] * (0.0 if hit["normal"].y > 0.6 else 0.35)
-		var y := view.rock.floor_at(Vector2(q.x, q.z), q.y)
+		var y := view.hollow.floor_at(Vector2(q.x, q.z), q.y)
 		if y > -INF and (ground == null or y > ground.y - 0.01):
 			return Vector3(q.x, y, q.z)
 	return ground
@@ -6819,7 +6823,7 @@ func _on_duplicate() -> void:
 			for dx in range(-r, r + 1):
 				var n := c + Vector2i(dx, dz)
 				var ey: float = snappedf((en["node"] as Node3D).position.y, 0.05)
-				if taken.has(n) or not (view.has_floor(Vector2(n), ey) if view.rock.is_empty() else view.is_free(Vector2(n), ey, (en["node"] as Node3D).position)):
+				if taken.has(n) or not (view.has_floor(Vector2(n), ey) if view.hollow.is_empty() else view.is_free(Vector2(n), ey, (en["node"] as Node3D).position)):
 					continue
 				var copy := {"draw": en.get("drawn", false), "type": en["kind"], "model": en.get("model", ""), "x": n.x, "z": n.y, "rot": en["rot"], "y": snappedf(view.floor_under(Vector2(n), ey), 0.01),
 					"attitude": ["enemy", "neutral", "friendly"][clampi(int(en.get("attitude", -1)), -1, 1) + 1]}
@@ -6921,7 +6925,7 @@ func _creature_spot(screen: Vector2, plane: Vector3) -> Vector3:
 func _on_square(p: Vector3, y: float) -> Vector3:
 	var c := Vector2(_cell_of(p))
 	var g := floor_for(c, y)
-	if view.rock.is_empty() or view.rock.near(Vector2(p.x, p.z), y, 0.6) == -INF:
+	if view.hollow.is_empty() or view.hollow.near(Vector2(p.x, p.z), y, 0.6) == -INF:
 		return Vector3(c.x, g, c.y)
 	var spot := Vector3(p.x, y, p.z)
 	var to: Vector3 = view.spot_towards(spot, c)
@@ -6936,8 +6940,8 @@ func free_cells(in_view := false) -> Array:
 	var taken := _taken_cells()
 	var free: Array = []
 	var lv := view.edit_level
-	if not view.rock.is_empty():
-		free = view.rock.cells(lv)
+	if not view.hollow.is_empty():
+		free = view.hollow.cells(lv)
 	if free.is_empty() and view.shapes_at(lv).is_empty() and (lv < 0.01 or view._on_terrain(lv)):
 		var c := _cell_of(focus)
 		for dz in range(-6, 7):
@@ -8434,7 +8438,7 @@ func _placement(screen: Vector2) -> Dictionary:
 	var dir := camera.project_ray_normal(screen)
 	var hit := view.surface_hit(from, dir)
 	var ceil = null  # the room whose hidden ceiling the object goes on
-	var cave := view.rock.ceiling(Vector2(sp.x, sp.z), sp.y) if view.rock._through and _hangs(_prop_kind()) and not pic else -INF
+	var cave := view.hollow.ceiling(Vector2(sp.x, sp.z), sp.y) if view.hollow.through() and _hangs(_prop_kind()) and not pic else -INF
 	if _hangs(_prop_kind()) and not pic and dir.y < 0.0 and not hit.is_empty():
 		# Hanging things, seen from above: from the ceiling, which is under the roof pointed at or
 		# hidden (Roofs off) over the floor pointed at. Never upside down on top of a roof.
@@ -8548,7 +8552,7 @@ func _ceiling_shape(p: Vector2):
 
 # The ceiling over a spot on the build level whose floor is at y, a room's or a carved cave's, or -INF.
 func _ceiling_at(p: Vector2, y: float) -> float:
-	var cave := view.rock.ceiling(p, y)
+	var cave := view.hollow.ceiling(p, y)
 	if cave > -INF:
 		return cave
 	var sh = _ceiling_shape(p)
@@ -9175,6 +9179,7 @@ func _go_to(cur: Dictionary, snap: Dictionary) -> bool:
 		if not await view.load_data(snap["scene"]):
 			return false
 		view.edit_level = level
+		view._cut_hull()
 		sync_loot()  # laid items aren't part of the snapshot
 	else:
 		view.apply_data(cur["scene"], snap["scene"], true)
@@ -9451,6 +9456,7 @@ func _place_stamp(at: Vector2) -> void:
 	if not await view.load_data(data):
 		return
 	view.edit_level = y
+	view._cut_hull()
 	builder.sync_sky()
 	fx_panel.sync()
 	mixer.sync_scene()

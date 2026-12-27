@@ -78,6 +78,8 @@ const Ground := preload("res://ground.gd")
 const IndoorRange := preload("res://indoor_range.gd")
 const KitBatch := preload("res://kit_batch.gd")
 const Water := preload("res://water.gd")
+const SceneModel := preload("res://scene_model.gd")
+const Hollow := preload("res://hollow.gd")
 const Carved := preload("res://carved.gd")
 const SoftEdges := preload("res://soft_edges.gd")
 const Stairs := preload("res://stairs.gd")
@@ -120,6 +122,8 @@ var lights: Array = []         # [{x, z, y, b, d, c, neg, on}] light and darknes
 var sounds: Array = []         # [{x, z, y, s, r, v, on}] sound sources
 var water: Water              # water.gd: the sheets of water
 var rock: Carved              # carved.gd: caves dug out of solid rock
+var hull: SceneModel           # a 3D model that is the scene
+var hollow: Hollow             # both of them together: ask this one
 var stickers: Array = []       # pictures lying on surfaces, later ones on top (stickers.gd)
 var sticker_fx                 # stickers.gd: cuts and draws them
 var hard: HardGround           # difficult ground: areas that use up more movement
@@ -269,6 +273,11 @@ func _init() -> void:
 	rock = Carved.new()
 	rock.setup(self)
 	add_child(rock)
+	hull = SceneModel.new()
+	hull.setup(self)
+	hull.finished.connect(_on_hull)
+	add_child(hull)
+	hollow = Hollow.new(rock, hull)
 	sticker_fx = Stickers.new()
 	sticker_fx.view = self
 	add_child(sticker_fx)
@@ -289,6 +298,7 @@ func clear() -> void:
 	sticker_fx.clear()
 	water.clear()
 	rock.clear()
+	hull.clear()
 	spawn = null
 	lighting = {"on": 0, "amb": "dark"}
 	lights = []
@@ -453,13 +463,15 @@ func to_data() -> Dictionary:
 	for i in doors.size():
 		var q: Vector2 = doors[i]
 		var di: Dictionary = door_info[i]
-		if di["k"] == "gap" and not di["lock"] and di["name"] == "" and di["y"] == 0.0 and str(di.get("kd", "")) == "":
+		if di["k"] == "gap" and not di.has("m") and not di["lock"] and di["name"] == "" and di["y"] == 0.0 and str(di.get("kd", "")) == "":
 			d.append([snappedf(q.x, 0.01), snappedf(q.y, 0.01)])
 		else:
 			d.append([snappedf(q.x, 0.01), snappedf(q.y, 0.01), ["gap", "door", "hidden"].find(di["k"]), 1 if di["lock"] else 0, di["name"],
 					snappedf(di["y"], 0.01)])
-			if str(di.get("kd", "")) != "":
-				d[-1].append(di["kd"])
+			if str(di.get("kd", "")) != "" or di.has("m"):
+				d[-1].append(str(di.get("kd", "")))
+			if di.has("m"):
+				d[-1].append(di["m"])
 	var pc := []
 	for v in pieces:
 		var faces := []
@@ -555,6 +567,8 @@ func to_data() -> Dictionary:
 		out["travel"]["path"] = pal.call(travel["path"])
 	if not rock.is_empty():
 		out["rock"] = rock.to_data(pal)
+	if not hull.spec.is_empty():
+		out["model"] = hull.to_data()
 	if base != WORLD_GROUND:
 		out["base"] = pal.call(base)  # (last: the other texture numbers stay as they are)
 	return out
@@ -692,6 +706,8 @@ func _load_shapes(data: Dictionary, spec_at: Callable, sliced := false, ground :
 				door_info.append({"k": k, "lock": q.size() >= 4 and _flag(q[3]), "name": nm,
 						"y": _level(q[5]) if q.size() >= 6 else 0.0,
 						"kd": str(q[6]) if q.size() >= 7 and q[6] is String and str(q[6]).length() <= 40 else ""})
+				if q.size() >= 8 and q[7] is String and q[7] != "":
+					door_info[-1]["m"] = q[7]  # a door of the scene's 3D model (scene_model.gd)
 	var win_list = data.get("windows", [])
 	if win_list is Array:
 		for v in win_list.slice(0, MAX_WINDOWS):
@@ -723,6 +739,7 @@ func _load_shapes(data: Dictionary, spec_at: Callable, sliced := false, ground :
 		_load_grounds(data, spec_at)
 		water.load_list(data)
 		rock.load_data(data.get("rock"), spec_at)
+		hull.load_data(data.get("model"))
 	var rp_list = data.get("ramps", [])
 	if rp_list is Array:
 		for v in rp_list.slice(0, MAX_RAMPS):
@@ -920,10 +937,12 @@ func _load_rest(lg: int, data: Dictionary, spec_at: Callable) -> bool:
 	await _load_shapes(data, spec_at, true)
 	if lg != _load_gen:
 		return false
-	while not rock.work():
+	_hull_waits = true
+	while not rock.work() or not hull.work():
 		await get_tree().process_frame
 		if lg != _load_gen:
 			return false
+	_hull_waits = false
 	await rebuild_rooms(true)
 	if lg != _load_gen:
 		return false
@@ -1100,6 +1119,10 @@ func _apply_data(old: Dictionary, data: Dictionary, undo: bool) -> void:
 	_apply_shapes(old, data, was, now)
 	apply_grounds(old, data)
 	water.apply(old, data)
+	if old.get("model") != data.get("model"):
+		hull.load_data(data.get("model"))
+		if hull.is_empty():  # (else when it is built: _on_hull)
+			_on_hull()
 	if rock.differs(old, data):
 		rock.load_data(data.get("rock"), now)
 		rock_changed(EVERYWHERE)
@@ -2122,7 +2145,7 @@ func door_named(door_name: String) -> int:
 func set_door(i: int, key: String, value) -> void:
 	if i < 0 or i >= doors.size():
 		return
-	if key == "k" and value != "gap":
+	if key == "k" and value != "gap" and not door_info[i].has("m"):
 		var q = _door_spot(doors[i], float(door_info[i]["y"]))
 		if q == null:
 			return  # too short a wall for a door leaf: it stays a doorway
@@ -2141,6 +2164,13 @@ func set_door_open(key: String, open: bool, animate := true) -> void:
 	var hinge = _door_nodes.get(key)
 	if hinge == null or not is_instance_valid(hinge):
 		return
+	if hinge.has_meta("slide"):  # a sliding door of the scene's 3D model
+		var to: Vector3 = hinge.get_meta("shut") + (hinge.get_meta("slide") if open else Vector3.ZERO)
+		if animate and is_inside_tree():
+			create_tween().tween_property(hinge, "position", to, 0.8).set_trans(Tween.TRANS_SINE)
+		else:
+			hinge.position = to
+		return
 	var target: float = hinge.get_meta("closed") + (hinge.get_meta("swing") if open else 0.0)
 	if animate and is_inside_tree():
 		var tw := create_tween()
@@ -2157,7 +2187,7 @@ func prune_doors() -> void:
 		var d: Vector2 = doors[i]
 		var dy: float = door_info[i]["y"]
 		var near = Rooms.nearest_edge_point(shapes_at(dy), d, 0.4)
-		if near == null and not lines.any(func(l): return absf(float(l["y"]) - dy) < 0.01 \
+		if near == null and not door_info[i].has("m") and not lines.any(func(l): return absf(float(l["y"]) - dy) < 0.01 \
 				and Geometry2D.get_closest_point_to_segment(d, l["a"], l["b"]).distance_to(d) < 0.4):
 			continue
 		keep.append(d)
@@ -2232,6 +2262,7 @@ func show_roofs(on: bool) -> void:
 	roofs_visible = on
 	_show_ceilings()
 	rock.see_through(not on)
+	_cut_hull()
 	_show_hanging()
 
 
@@ -2316,25 +2347,25 @@ func paint_all_roofs(spec: Dictionary) -> void:
 
 # True when there is a floor at p on level y. The ground storey is ground everywhere.
 func has_floor(p: Vector2, y := 0.0) -> bool:
-	return y <= 0.01 or _on_terrain(y) or Rooms.inside(shapes_at(y), p) or ground_index_at(p, y) >= 0 or rock.near(p, y, 1.0) > -INF
+	return y <= 0.01 or _on_terrain(y) or Rooms.inside(shapes_at(y), p) or ground_index_at(p, y) >= 0 or hollow.near(p, y, 1.0) > -INF
 
 
 # True when a body can stand at p (x, ground height, z): a floor under it and
 # no wall through it. Used to check where a rejoining player lands.
 func can_stand(p: Vector3, radius: float) -> bool:
 	var q := Vector2(p.x, p.z)
-	return has_floor(q, p.y) and wall_clearance(q, p.y) >= radius * 0.9 and rock.gap(p, radius * 0.9) >= 0.0 \
-			and (rock.is_empty() or absf(ground_at(q, p.y) - p.y) < 0.6)  # (not somewhere inside the rock)
+	return has_floor(q, p.y) and wall_clearance(q, p.y) >= radius * 0.9 and hollow.gap(p, radius * 0.9) >= 0.0 \
+			and (hollow.is_empty() or absf(ground_at(q, p.y) - p.y) < 0.6)  # (not somewhere inside the rock)
 
 
 # True where a body fits on the floor of level y, and on the same side of a cave's walls as `like` (if given).
 func is_free(p: Vector2, y: float, like = null) -> bool:
 	if not has_floor(p, y) or wall_clearance(p, y) <= 0.3:
 		return false
-	if rock.is_empty():
+	if hollow.is_empty():
 		return true
 	var q := Vector3(p.x, ground_at(p, y), p.y)
-	return rock.gap(q, 0.3) >= 0.0 and (like == null or rock.inside(p, q.y) == rock.inside(Vector2(like.x, like.z), like.y))
+	return hollow.gap(q, 0.3) >= 0.0 and (like == null or rock.inside(p, q.y) == rock.inside(Vector2(like.x, like.z), like.y))
 
 
 # A floor all the way straight from a to b, for feet at height y at a: no gap one falls into, no step too high.
@@ -2641,7 +2672,7 @@ func rebuild_rooms(sliced := false) -> void:
 	built.edges(shapes)
 	# Real doors (also from older files) sit wholly on one edge, clear of corners.
 	for di in doors.size():
-		if door_info[di]["k"] != "gap" and (not some or built.is_marked(doors[di], float(door_info[di]["y"]))):
+		if door_info[di]["k"] != "gap" and not door_info[di].has("m") and (not some or built.is_marked(doors[di], float(door_info[di]["y"]))):
 			var q = _door_spot(doors[di], float(door_info[di]["y"]))
 			if q != null:
 				doors[di] = q
@@ -2737,6 +2768,7 @@ func rebuild_rooms(sliced := false) -> void:
 			if gen != _build_gen:
 				return
 	built.gather(shapes)
+	_build_hull_doors()
 	built.empty_pool()
 	# Floors, and the ground around them.
 	var near = built.marked_box if some else null
@@ -2862,6 +2894,7 @@ func _level_root(y: float) -> Node3D:
 # The DM looks inside: levels above `top` (and objects on them) are hidden.
 func show_levels(top: float) -> void:
 	levels_shown = top
+	_cut_hull()
 	for y in _level_roots:
 		(_level_roots[y] as Node3D).visible = _shown(float(y))
 	for o in props.values():
@@ -3034,6 +3067,10 @@ func ground_at(p: Vector2, from_y: float) -> float:
 		on_floor = {"rock": true, "y": cave}
 	elif not Rooms.inside(_terrain_shapes(), p):
 		best = terrain.height_at(p.x, p.y)
+	var built_in := hull.floor_at(p, from_y)  # the scene's own 3D model
+	if built_in > best:
+		best = built_in
+		on_floor = {"rock": true, "y": built_in}
 	for sh in shapes:
 		var y: float = sh["y"]
 		if y >= best and y <= reach and _shape_box(sh).has_point(p) and Rooms.inside([sh], p):
@@ -3062,15 +3099,15 @@ func ground_at(p: Vector2, from_y: float) -> float:
 # only a rough idea of the height, so any floor of the cave there will do, the nearest first.
 func floor_under(p: Vector2, y: float, far := false) -> float:
 	var g := ground_at(p, y)
-	if rock.is_empty() or on_ramp or (on_floor != null and on_floor.has("rock")) or (g > y - 0.6 and not far):
+	if hollow.is_empty() or on_ramp or (on_floor != null and on_floor.has("rock")) or (g > y - 0.6 and not far):
 		return g
 	var got := -INF
 	for r in [0.0, 0.25, 0.5, 1.0]:
 		for i in (8 if r > 0.0 else 1):
-			got = maxf(got, rock.near(p + Vector2.from_angle(i * TAU / 8.0) * r, y, 1.5))
+			got = maxf(got, hollow.near(p + Vector2.from_angle(i * TAU / 8.0) * r, y, 1.5))
 		if got > g and g <= y - 0.6:
 			return got
-	if far and on_floor == null:
+	if far and on_floor == null and not rock.is_empty():
 		var d := 1.5
 		while d < 2000.0:
 			got = rock.near(p, y, d)
@@ -3083,7 +3120,7 @@ func floor_under(p: Vector2, y: float, far := false) -> float:
 # Where one comes to stand who goes from `from` towards `to`, on the floors there. Only from a carved
 # cave's floor do its walls stop them; elsewhere it is just the floor at `to`.
 func spot_towards(from: Vector3, to: Vector2) -> Vector3:
-	if rock.near(Vector2(from.x, from.z), from.y, 0.6) == -INF or not rock.inside(Vector2(from.x, from.z), from.y):
+	if hollow.near(Vector2(from.x, from.z), from.y, 0.6) == -INF or not hollow.inside(Vector2(from.x, from.z), from.y):
 		return Vector3(to.x, floor_under(to, from.y), to.y)
 	var at := from
 	var n := ceili(Vector2(from.x, from.z).distance_to(to) / 0.2)
@@ -3169,10 +3206,10 @@ func _overlap(a: Dictionary, b: Dictionary) -> bool:
 
 # Where something on storey 0 stands at p: a building's floor there, else the terrain.
 func terrain_y(p: Vector2, near = null) -> float:  # near: the only ones of _terrain_shapes() to look at
-	if rock.is_empty():
+	if hollow.is_empty():
 		return _bare_y(p, near)
 	var y := _bare_y(p, near)
-	var cave := rock.low(p, y, _in_house)
+	var cave := hollow.low(p, y, _in_house)
 	return cave if cave > -INF else y
 
 
@@ -3322,6 +3359,87 @@ func _build_foundation(s: Dictionary, sliced := false) -> void:
 func _drop_node(n: Node) -> void:
 	n.get_parent().remove_child(n)
 	n.queue_free()
+
+
+# ---------------- The scene's own 3D model (scene_model.gd) ----------------
+
+var _hull_waits := false       # a load waits for it
+
+
+# It is there, or changed, or went.
+func _on_hull() -> void:
+	if _hull_waits:
+		return
+	request_rebuild()
+	_cut_hull()
+	rock_changed(EVERYWHERE)
+	sticker_fx.surfaces_moved()
+
+
+# From above (Roofs off, or Hide above) one looks into it, a little above the build level.
+func _cut_hull() -> void:
+	hull.cut_at(INF if roofs_visible and levels_shown == INF else minf(levels_shown, edit_level) + SceneModel.CUT)
+
+
+# Its doors open and shut like all others; what is a door is decided in `doors` (its last entry).
+func _build_hull_doors() -> void:
+	hull.set_process(true)  # (a door that came or went changes its walls)
+	for key in _door_nodes.keys():
+		if not is_instance_valid(_door_nodes[key]) or hull.is_ancestor_of(_door_nodes[key]):
+			_door_nodes.erase(key)
+	for i in doors.size():
+		var leaf: Dictionary = hull.leaves.get(door_info[i].get("m", ""), {})
+		if leaf.is_empty():
+			continue
+		var node: Node3D = leaf["node"]
+		node.visible = door_info[i]["k"] != "gap"
+		if not node.visible:
+			continue
+		var key := door_key(i)
+		_build_y = leaf["y"]
+		_add_collision(leaf["a"], leaf["b"], leaf["h"], ["model", i], key)
+		_seg_hash_ok = false
+		_door_nodes[key] = node
+		set_door_open(key, door_open.has(key), false)
+	_build_y = 0.0
+
+
+# All doors that were found in it become doors of the scene. How many are new.
+func add_hull_doors() -> int:
+	var had := {}
+	for info in door_info:
+		had[info.get("m", "")] = true
+	var n := 0
+	for name in hull.found_doors():
+		if not had.has(name):
+			var at: Vector3 = hull.door_middle(name)
+			doors.append(Vector2(snappedf(at.x, 0.01), snappedf(at.z, 0.01)))
+			door_info.append({"k": "door", "lock": false, "name": "", "y": _level(at.y), "kd": "", "m": name})
+			n += 1
+	if n > 0:
+		hull.set_process(true)
+	return n
+
+
+# Another place, size or turn for it; its doors go along. {} = none.
+func set_hull(d: Dictionary) -> void:
+	var was: Dictionary = hull.spec
+	var now := SceneModel.clean(d)
+	if was == now:
+		return
+	for i in range(doors.size() - 1, -1, -1):
+		if not door_info[i].has("m"):
+			continue
+		if now.get("id") != was.get("id"):
+			doors.remove_at(i)
+			door_info.remove_at(i)
+			continue
+		var at := SceneModel.place_of(now) * SceneModel.place_of(was).affine_inverse() * Vector3(doors[i].x, door_info[i]["y"], doors[i].y)
+		doors[i] = Vector2(snappedf(at.x, 0.01), snappedf(at.z, 0.01))
+		door_info[i]["y"] = _level(at.y)
+	hull.load_data(now)
+	if hull.is_empty():
+		_on_hull()
 
 
 # A carved cave was changed there: what stands on its floors comes along.
@@ -4642,10 +4760,10 @@ func move_prop(id: int, x: float, z: float) -> void:
 		props[id]["z"] = z
 		if props[id].get("t", false):
 			var y := terrain_y(Vector2(x, z))
-			if y < float(props[id]["y"]) - 0.6 and not rock.is_empty():
+			if y < float(props[id]["y"]) - 0.6 and not hollow.is_empty():
 				# Up a cave's slope: from here on it is higher than the ground storey reaches.
-				var on := rock.near(Vector2(x, z), props[id]["y"])
-				if on > y and rock.inside(Vector2(x, z), on):
+				var on := hollow.near(Vector2(x, z), props[id]["y"])
+				if on > y and hollow.inside(Vector2(x, z), on):
 					y = on
 					props[id].erase("t")
 			props[id]["y"] = y
@@ -4961,7 +5079,7 @@ func surface_hit(from: Vector3, dir: Vector3) -> Dictionary:
 		if d < best_d:
 			best_d = d
 			best = {"position": pos, "normal": (xf.basis.inverse().transposed() * (r["normal"] as Vector3)).normalized(), "node": mi}
-	var cave := rock.ray(from, dir, best_d)
+	var cave := hollow.ray(from, dir, best_d)
 	return best if cave.is_empty() or from.distance_to(cave["position"]) > best_d else cave
 
 
@@ -5268,7 +5386,7 @@ func light_blocked(a: Vector3, b: Vector3, kind: String) -> bool:
 		return true
 	if kind == "l" and not _stones.is_empty() and _stone_between(a, b):
 		return true
-	if rock.between(a, b):
+	if hollow.between(a, b):
 		return true
 	if not walls.is_empty() and hy < WALL_HEIGHT and blocks_line(Vector3(a.x, 0.0, a.z), Vector3(b.x, 0.0, b.z), false):
 		return true
@@ -5560,7 +5678,7 @@ func _effect_y(e: Dictionary) -> float:
 	var p := Vector2(e["x"], e["z"])
 	if e["y"] <= 0.0:
 		return terrain_y(p)
-	var cave := rock.near(p, e["y"], 1.0)
+	var cave := hollow.near(p, e["y"], 1.0)
 	return cave if cave > -INF else e["y"]
 
 
@@ -5623,7 +5741,7 @@ func _remove(dict: Dictionary, key) -> bool:
 # thin wall. A body already touching a wall (say, a scene loaded on top of it)
 # may still move, as long as it doesn't go deeper.
 func slide_move(pos: Vector3, motion: Vector3, radius: float) -> Vector3:
-	if walls.is_empty() and props.is_empty() and _seg_boxes.is_empty() and ramps.is_empty() and rock.is_empty():
+	if walls.is_empty() and props.is_empty() and _seg_boxes.is_empty() and ramps.is_empty() and hollow.is_empty():
 		return pos + motion
 	var steps := maxi(1, ceili(motion.length() / 0.1))
 	var step := motion / steps
@@ -5652,7 +5770,7 @@ func _can_stand(from: Vector3, to: Vector3, radius: float) -> bool:
 
 # Distance from the body's edge to the nearest wall; negative means overlapping.
 func _wall_gap(p: Vector3, radius: float) -> float:
-	var best := rock.gap(p, radius)
+	var best := hollow.gap(p, radius)
 	var half_long := (1.0 + WALL_THICK) / 2.0
 	var half_thin := WALL_THICK / 2.0
 	for w in walls.values():
@@ -5770,7 +5888,7 @@ func blocks_line(a: Vector3, b: Vector3, stones := true) -> bool:
 		return true
 	if stones and not _stones.is_empty() and _stone_between(Vector3(a.x, ya, a.z), Vector3(b.x, yb, b.z)):
 		return true
-	if rock.between(Vector3(a.x, ya, a.z), Vector3(b.x, yb, b.z)):
+	if hollow.between(Vector3(a.x, ya, a.z), Vector3(b.x, yb, b.z)):
 		return true
 	var half_long := (1.0 + WALL_THICK) / 2.0
 	var half_thin := WALL_THICK / 2.0

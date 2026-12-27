@@ -168,7 +168,7 @@ func _look_around() -> void:
 	var v = fx.view
 	var darks: Array = fx._dark_volumes().filter(func(d): return not d.smoke)
 	var sig := hash([v._load_gen, v._build_gen, v.wall_parts.size(), v.segments.size(), v.walls.size(), v.roofs.size(), v.shapes.size(), v.grounds.size(),
-			v.door_open.keys(), v.pieces, v.rock.rev, darks.map(func(d): return [d.global_position.snappedf(0.1), d.radius])])
+			v.door_open.keys(), v.pieces, v.hollow.rev, darks.map(func(d): return [d.global_position.snappedf(0.1), d.radius])])
 	if sig == _sig:
 		return
 	_sig = sig
@@ -227,7 +227,8 @@ func _ask(slot: int, p: Vector3, reach: float) -> void:
 		if not d.smoke and d.global_position.distance_to(p) < d.radius + reach:
 			darks.append([d.global_position - p, d.radius])
 	var job := {"id": _slots[slot], "at": p, "reach": reach, "sig": _sig, "out": [], "rock": _rock != null}
-	job["task"] = WorkerThreadPool.add_task(_look.bind(p, reach, _walls, _planes, darks, _rock, job["out"]))
+	var hull: TriangleMesh = fx.view.hull.light_mesh()  # (only read there)
+	job["task"] = WorkerThreadPool.add_task(_look.bind(p, reach, _walls, _planes, darks, _rock, hull, job["out"]))
 	_jobs[slot] = job
 
 
@@ -249,7 +250,7 @@ func _take() -> void:
 
 
 # On another thread: 1 / distance to the first thing in the way in every direction, 0 = nothing.
-static func _look(p: Vector3, reach: float, walls: Array, planes: Array, darks: Array, rock: Node, out: Array) -> void:
+static func _look(p: Vector3, reach: float, walls: Array, planes: Array, darks: Array, rock: Node, hull: TriangleMesh, out: Array) -> void:
 	var got := PackedFloat32Array()
 	got.resize(WIDE * HIGH)
 	var c := Vector2(p.x, p.z)
@@ -320,14 +321,16 @@ static func _look(p: Vector3, reach: float, walls: Array, planes: Array, darks: 
 				if t > 0.0 and root > 0.0:
 					got[o] = maxf(got[o], 1.0 / maxf(t - sqrt(root), 0.001))
 	if rock != null:
-		_look_at_rock(p, reach, rock, around, cosine, sine, got)
+		_look_at_rock(p, func(dir: Vector3) -> Dictionary: return rock.ray(p, dir, reach), got)
+	if hull != null:
+		_look_at_rock(p, func(dir: Vector3) -> Dictionary: return hull.intersect_ray(p, dir), got)
 	var img := Image.create_from_data(WIDE, HIGH, false, Image.FORMAT_RF, got.to_byte_array())
 	img.convert(Image.FORMAT_RH)
 	out.append(img)
 
 
 # Rock is round everywhere, so fewer directions do; those between are filled in evenly.
-static func _look_at_rock(p: Vector3, reach: float, rock: Node, around: Array[Vector2], cosine: PackedFloat32Array, sine: PackedFloat32Array, got: PackedFloat32Array) -> void:
+static func _look_at_rock(p: Vector3, ray: Callable, got: PackedFloat32Array) -> void:
 	var w := WIDE / ROCK
 	var h := HIGH / ROCK
 	var few := PackedFloat32Array()
@@ -335,7 +338,7 @@ static func _look_at_rock(p: Vector3, reach: float, rock: Node, around: Array[Ve
 		var a := ((j + 0.5) / h - 0.5) * PI
 		for i in w:
 			var flat := Vector2.from_angle((i + 0.5) * TAU / w) * cos(a)
-			var hit: Dictionary = rock.ray(p, Vector3(flat.x, sin(a), flat.y), reach)
+			var hit: Dictionary = ray.call(Vector3(flat.x, sin(a), flat.y))
 			few.append(0.0 if hit.is_empty() else 1.0 / (p.distance_to(hit["position"]) * 1.05 + DEEP))
 	for j in HIGH:
 		var y := clampf((j + 0.5) / ROCK - 0.5, 0.0, h - 1.0)

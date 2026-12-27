@@ -300,6 +300,8 @@ func _one(kind: String, at: Vector2, r: float, level: float, near: Array, from :
 
 # Its whole foot on one side of a carved cave's walls: the side where the brush began.
 func _clear_of_rock(q: Vector2, half: float) -> bool:
+	if dm.view.hull.gap(Vector3(q.x, _floor_y(q), q.y), maxf(half, 0.05)) < 0.0:
+		return false
 	var rock = dm.view.rock
 	if rock.is_empty():
 		return true
@@ -331,7 +333,7 @@ func _kinds() -> Dictionary:
 
 func _floor_y(q: Vector2) -> float:
 	var y: float = dm.view.terrain_y(q) if dm.view.edit_level < 0.01 else dm.view.edit_level
-	var cave: float = dm.view.rock.stand(q, y, 0.0, dm.view.rock.STOREY, false)  # (its floors slope)
+	var cave: float = dm.view.hollow.stand(q, y, 0.0, dm.view.hollow.STOREY, false)  # (its floors slope)
 	return maxf(y, cave)
 
 

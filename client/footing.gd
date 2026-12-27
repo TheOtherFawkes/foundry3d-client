@@ -45,9 +45,9 @@ func what(p: Vector2, y: float, follows := false):
 		sh = _first(view._on_cells.get(cell, []), p)
 	else:
 		sh = _first(view.shapes_at(y), p)
-	if not view.rock.is_empty():
+	if not view.hollow.is_empty():
 		var ground: float = (view.terrain.height_at(p.x, p.y) if sh == null else float(sh["y"])) if follows else y
-		var cave: float = view.rock.low(p, ground, sh != null) if follows else view.rock.stand(p, y, 1.5, 1.5, sh != null)
+		var cave: float = view.hollow.low(p, ground, sh != null) if follows else view.hollow.stand(p, y, 1.5, 1.5, sh != null)
 		if cave > -INF:
 			return {"rock": true, "y": cave}
 	if follows:
@@ -73,7 +73,7 @@ func top(on, p: Vector2) -> float:
 		return view.terrain.drawn_at(p)
 	var y := float(on["y"])
 	if on.has("rock"):
-		var got: float = view.rock.near(p, y)
+		var got: float = view.hollow.near(p, y)
 		return got if got > -INF else y
 	if not on.has("room"):
 		return y + 0.012  # (scene_view.gd _build_upper_grounds)
@@ -143,7 +143,7 @@ func glide(p: Vector2, y: float) -> float:
 		glide_on = "rock"
 		var all := 0.0
 		for i in 7:
-			var h: float = view.rock.near(p + (Vector2.from_angle(i * TAU / 6.0) * AROUND * 0.6 if i > 0 else Vector2.ZERO), y, 0.6)
+			var h: float = view.hollow.near(p + (Vector2.from_angle(i * TAU / 6.0) * AROUND * 0.6 if i > 0 else Vector2.ZERO), y, 0.6)
 			all += h - y if h > -INF else 0.0
 		return clampf(all / 7.0, -0.3, 0.3)
 	glide_on = "floor %s" % on["id"] if on != null and on.has("room") and on.has("id") else "floor" if on != null else "ground"
@@ -213,7 +213,7 @@ func seat(kind: String, x: float, z: float, y: float, follows: bool, rot: float,
 		for i in range(-nx, nx + 1):
 			var q := mid + Vector2(half.x * i / nx, half.y * j / nz)
 			var g := at + q.rotated(-rot)
-			if on != null and not (i == 0 and j == 0) and (view.rock.near(g, on["y"]) == -INF if on.has("rock") else not Rooms.inside([on], g)):
+			if on != null and not (i == 0 and j == 0) and (view.hollow.near(g, on["y"]) == -INF if on.has("rock") else not Rooms.inside([on], g)):
 				continue  # (beyond the wall it stands at)
 			var h := top(on, g) - y
 			spots.append(q)
@@ -426,7 +426,7 @@ func floor_built(id: int) -> void:
 # Puts it on the ground where it is now.
 func put(id: int) -> void:
 	var o: Dictionary = view.props[id]
-	if not view.rock.is_empty():
+	if not view.hollow.is_empty():
 		_on_slope(id, o)
 	if o.has("seat") and o["seat"][4] and not o["seat"][5] and _is_tipped(o):
 		_lay(id)
@@ -448,8 +448,8 @@ func _on_slope(id: int, o: Dictionary) -> void:
 	if what(at, o["y"], o.get("t", false)) is Dictionary:
 		return
 	var y := float(o["y"]) + float(o.get("h", 0.0))
-	var got: float = view.rock.near(at, y)
-	if got > view.terrain.height_at(at.x, at.y) and view.rock.inside(at, got):
+	var got: float = view.hollow.near(at, y)
+	if got > view.terrain.height_at(at.x, at.y) and view.hollow.inside(at, got):
 		relevel(id, got)
 
 

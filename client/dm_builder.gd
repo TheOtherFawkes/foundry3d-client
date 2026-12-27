@@ -800,6 +800,7 @@ func _spin(parent: Node, lo: float, hi: float, step: float, v: float) -> SpinBox
 func _set_level() -> void:
 	cancel()
 	view.edit_level = level_spin.value
+	view._cut_hull()
 	view.show_levels(level_spin.value if hide_above.button_pressed else INF)
 	outline.position.y = level_spin.value  # the selection's marks know their own heights
 	dm.focus.y = level_spin.value
@@ -822,9 +823,9 @@ func step_level(dir: int) -> void:
 func _next_level(now: float, dir: int) -> float:
 	# From one storey of a carved cave to the next, unless something else is built in between.
 	var cave := INF
-	if not view.rock.is_empty():
+	if not view.hollow.is_empty():
 		var here := false
-		for y: float in view.rock.levels():
+		for y: float in view.hollow.levels():
 			here = here or absf(y - now) < 0.551
 			if (y - now) * dir > 0.551:
 				cave = minf(cave, (y - now) * dir)
@@ -1944,7 +1945,7 @@ func _move_by(d: Vector2, turn: float, pivot: Vector2, lift := 0.0) -> void:
 		x[0]["t"] = snappedf(wrapf(float(x[1]["t"]) + turn, -PI, PI), 0.00001)
 		x[0]["y"] = snappedf(float(x[1]["y"]) + lift, 0.01)
 	var changed := false
-	var loose: bool = not view.rock.is_empty() and move_snap["walls"].is_empty() and lift == 0.0
+	var loose: bool = not view.hollow.is_empty() and move_snap["walls"].is_empty() and lift == 0.0
 	if not move_snap.has("soft"):  # (only when something really moves)
 		move_snap["soft"] = SoftMoves.new(view, move_snap.get("walls", {}).values())
 	for w in move_snap.get("walls", {}).values():
@@ -2029,13 +2030,13 @@ func _cave_foot(r: Dictionary):
 			p = view.spawn
 		_:
 			return null
-	p.y = view.rock.near(Vector2(p.x, p.z), p.y, 1.6)
+	p.y = view.hollow.near(Vector2(p.x, p.z), p.y, 1.6)
 	return p if p.y > -INF else null
 
 
 # How much higher the cave's floor is at `to` than at `from`, for what is there on level y (0: not in a cave).
 func _cave_rise(from: Vector2, y: float, to: Vector2) -> float:
-	var was: float = view.rock.near(from, y, 1.6)
+	var was: float = view.hollow.near(from, y, 1.6)
 	return _on_cave(to, was) - was if was > -INF else 0.0
 
 
@@ -2196,9 +2197,9 @@ var cave_up := 0.0             # and how much higher the floor under the mouse i
 
 # The height of the carved cave's floor at p for what stood on one at y and is moved along it; else y.
 func _on_cave(p: Vector2, y: float) -> float:
-	var on: float = view.rock.near(p, y + cave_up, 1.5)
+	var on: float = view.hollow.near(p, y + cave_up, 1.5)
 	if on == -INF and cave_up != 0.0:
-		on = view.rock.near(p, y, 1.5)
+		on = view.hollow.near(p, y, 1.5)
 	return snappedf(on, 0.01) if on > -INF else y
 
 
@@ -2391,7 +2392,7 @@ func paste_at(p: Vector3, screen = null) -> void:
 	var d := _grid_step(Vector2(p.x, p.z) - c, clipboard)
 	loose_at = dm.get_viewport().get_mouse_position()
 	var to: float = view.edit_level
-	if not view.rock.is_empty():  # in a cave: on the floor that is seen there
+	if not view.hollow.is_empty():  # in a cave: on the floor that is seen there
 		var on = dm._cave_point(loose_at if screen == null else screen)
 		if on != null and clipboard["rooms"].is_empty() and clipboard["lines"].is_empty():
 			d = _grid_step(Vector2(on.x, on.z) - c, clipboard)
@@ -2566,7 +2567,7 @@ func _gather() -> Dictionary:
 
 # A copied thing: on which height of a cave's floor it was ("cave"), if it was in one.
 func _note_cave(o: Dictionary, y: float, levels: Array) -> void:
-	var on: float = view.rock.near(Vector2(o["x"], o["z"]), y + maxf(float(o.get("h", 0.0)), 0.0) if o.has("kind") else y, 1.6)
+	var on: float = view.hollow.near(Vector2(o["x"], o["z"]), y + maxf(float(o.get("h", 0.0)), 0.0) if o.has("kind") else y, 1.6)
 	if on > -INF:
 		o["cave"] = on
 	levels.append(on if on > -INF else y)
@@ -2576,7 +2577,7 @@ func _note_cave(o: Dictionary, y: float, levels: Array) -> void:
 # original was from its own.
 func _paste_level(o: Dictionary, y: float, shift: float, p: Vector2) -> float:
 	var was: float = o.get("cave", y - shift) + shift
-	var on: float = view.rock.near(p, was)
+	var on: float = view.hollow.near(p, was)
 	return snappedf(maxf(0.0, y + on - was), 0.01) if on > -INF else y
 
 
@@ -2586,7 +2587,7 @@ func _paste_data(data: Dictionary, d: Vector2, shift: float) -> int:
 	var gmap := {}
 	var names := {}  # old object name (lower case) -> the copy's name
 	var skipped := 0
-	var loose: bool = not view.rock.is_empty() and data["rooms"].is_empty() and data["lines"].is_empty()
+	var loose: bool = not view.hollow.is_empty() and data["rooms"].is_empty() and data["lines"].is_empty()
 	var new_sel: Array = []
 	var lv := func(y) -> float: return clampf(float(y) + shift, 0.0, SceneView.MAX_LEVEL)
 	var move := func(q: Vector2) -> Vector2: return Rooms.snap(q + d)
@@ -2663,7 +2664,7 @@ func _paste_data(data: Dictionary, d: Vector2, shift: float) -> int:
 				top = up[0]
 			var was: float = (0.0 if top.get("t", false) else float(top["y"])) + shift
 			var on: Vector2 = move.call(Vector2(top["x"], top["z"]))
-			in_cave = view.rock.near(on, float(top.get("cave", was - shift)) + shift) > -INF
+			in_cave = view.hollow.near(on, float(top.get("cave", was - shift)) + shift) > -INF
 			oy += _paste_level(top, was, shift, on) - was
 		var pid := view.add_prop(str(o["kind"]), at.x, at.y, float(o["rot"]), float(o["size"]), (o["spec"] as Dictionary).duplicate(true),
 				_new_group(int(o["g"]), gmap), int(o["seed"]), clampf(oy, 0.0, SceneView.MAX_LEVEL), int(o.get("b", -1)))
@@ -2739,7 +2740,7 @@ func _paste_data(data: Dictionary, d: Vector2, shift: float) -> int:
 		var ey := float(fx.get("y", 0.0))
 		var ex := roundi(float(fx["x"]) + d.x)
 		var ez := roundi(float(fx["z"]) + d.y)
-		var cave: float = view.rock.near(Vector2(ex, ez), ey + shift)
+		var cave: float = view.hollow.near(Vector2(ex, ez), ey + shift)
 		if absf(shift) > 0.01 and ey <= 0.0 and cave == -INF:
 			skipped += 1  # effects live on level 0 only, except in carved caves
 			continue
