@@ -106,7 +106,16 @@ function install() {
     return out;
   };
 
-  globalThis.f3dPlacing = { info, place, take, look, about };
+  // The bot stops waiting for one that takes long, and it goes on here all the same: over = all of those are through.
+  const going = new Set();
+  const seenOut = (f) => (arg) => {
+    const p = f(arg);
+    going.add(p);
+    p.catch(() => {}).then(() => going.delete(p));
+    return p;
+  };
+  const over = async () => { await Promise.allSettled(going); };
+  globalThis.f3dPlacing = { info, place: seenOut(place), take: seenOut(take), look, about, over };
 }
 
 const run = ({ what, arg }) => globalThis.f3dPlacing[what](arg);
@@ -144,11 +153,17 @@ function far(p, at) {
 
 // on = what this needs of bot.js: foundry, send, metres, body(from) -> who they act as { s, ref, key (of its player, ""), by },
 //   may(from), turn(from) -> their turn or null, one(work) = one move of items at a time, list(scene), changed(scene),
+//   doubt(scene, k, then, key): Foundry didn't answer whether this one came or went; then(lies there) once it is known.
+//     key = the player whose character gives or takes it,
 //   nextId(), lies(entry), gm(from), done(from, body) (sheets),
 //   passing(scene, entries) tells everybody where they are just now, forget(k): it can't come back by undo
 function placing(on) {
   const list = (scene) => on.list(scene);
   const page = (what, arg) => on.foundry(run, { what, arg });
+  const sure = (what, arg, then, key) => page(what, arg).catch((e) => {
+    if (e.cut) on.doubt(arg.fileName, arg.l.k, then, key); // (it may still be done there)
+    throw e;
+  });
   const squares = (l) => (l ? [flat(l.bright / on.metres), flat(l.dim / on.metres), l.color] : null);
   const reach = () => on.reach() ?? REACH;
   const put = (l, light) => {
@@ -211,11 +226,12 @@ function placing(on) {
         if (!i) throw new Error("You no longer have that.");
         l.look = usualLook(i.name, i.light);
         if (i.light) l.lit = lit ? 1 : 0;
-        const { entry, light } = await page("place", { ref: b.ref, itemId: i.id, all, fileName: scene, l });
+        const ours = (there = true) => { if (there && turn) (turn.placed ||= []).push({ k: l.k, scene }); };
+        const { entry, light } = await sure("place", { ref: b.ref, itemId: i.id, all, fileName: scene, l }, ours, b.key);
         put(entry, light);
         entry.as = i.set;
         (await list(scene)).push(entry);
-        if (turn) (turn.placed ||= []).push({ k: l.k, scene });
+        ours();
       });
       before?.(l);
       await on.changed(scene);
@@ -278,9 +294,10 @@ function placing(on) {
         near(from, b, l);
         const turn = on.turn(from);
         const { lt, as, ...entry } = l;
-        if ((await page("take", { ref: b.ref, fileName: scene, l: entry })).gone) throw new Error("Character not found in Foundry.");
+        const ours = (there = false) => { if (!there && turn) turn.lootTaken.push({ l, scene }); };
+        if ((await sure("take", { ref: b.ref, fileName: scene, l: entry }, ours, b.key)).gone) throw new Error("Character not found in Foundry.");
         items.splice(items.indexOf(l), 1);
-        if (turn) turn.lootTaken.push({ l, scene });
+        ours();
       });
       if (!l) return false;
       await on.changed(scene);
@@ -310,7 +327,7 @@ function placing(on) {
       await on.one(async () => {
         const items = await list(scene);
         for (const { lt, as, ...l } of items.filter((o) => o.doc && o.by)) {
-          const r = await page("take", { ref: { actorId: l.by }, fileName: scene, l }).catch((e) => console.warn(`Could not give ${l.name} back: ${e.message}`));
+          const r = await sure("take", { ref: { actorId: l.by }, fileName: scene, l }).catch((e) => console.warn(`Could not give ${l.name} back: ${e.message}`));
           if (r && !r.gone) items.splice(items.findIndex((o) => o.k === l.k), 1);
         }
       });

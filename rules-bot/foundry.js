@@ -2035,10 +2035,14 @@ async function giveItem({ actorId, sceneId, tokenId, name, count, label, ref }) 
   } else {
     await actor.createEmbeddedDocuments("Item", Array.from({ length: n }, () => foundry.utils.deepClone(o)));
   }
-  await ChatMessage.create({
-    speaker: ChatMessage.getSpeaker({ actor }),
-    content: `<p>${label}: ${actor.name} gets ${n > 1 ? n + " x " : ""}${o.name}.</p>`.replace(/<(?!\/?p>)/g, "&lt;"),
-  });
+  try {
+    await ChatMessage.create({
+      speaker: ChatMessage.getSpeaker({ actor }),
+      content: `<p>${label}: ${actor.name} gets ${n > 1 ? n + " x " : ""}${o.name}.</p>`.replace(/<(?!\/?p>)/g, "&lt;"),
+    });
+  } catch (e) {
+    console.error("Could not write to the chat: " + e.message); // (they have it: an error would say they don't)
+  }
   return { name: o.name };
 }
 
