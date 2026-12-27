@@ -258,6 +258,7 @@ Selection | Button | Back to model | Play, picked creature; Play, picked two cre
 Selection | Button | Back to plain wall | Scene, picked wall section; Scene, picked two wall sections
 Selection | Button | Back | Scene, picked wall section; Scene, picked two wall sections
 Selection | Button | Bottom | Scene, picked wall section; Scene, picked two wall sections
+Selection | Button | Change it in Scene mode | Play, picked trigger zone
 Selection | Button | Change look... | Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
 Selection | Button | Delete | (often)
 Selection | Button | Detach | Scene, picked object; Scene, picked two objects; Scene, picked room; Scene, picked wall; Scene, picked two walls; Scene, picked wall section; Scene, picked two wall sections; Scene, picked door
@@ -280,6 +281,7 @@ Selection | Button | Plain | Scene, picked two walls; Scene, picked two wall sec
 Selection | Button | Play as | Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
 Selection | Button | Random look | Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
 Selection | Button | Reaction | Play, picked creature; Play, picked two creatures; Play, a creature that wanders and runs away; Play, a creature that patrols, stopped
+Selection | Button | Reset this trigger | Play, picked trigger zone
 Selection | Button | Rough (cave) | Scene, picked two walls; Scene, picked two wall sections
 Selection | Button | Set for all | Play, picked two creatures
 Selection | Button | Set for its kind | Play, picked two creatures
@@ -505,30 +507,30 @@ Turn rules | LineEdit | Creatures and NPCs.  Empty = what is shown in grey. | Pl
 Turn rules | LineEdit | Creatures and NPCs. How far they can walk in a turn. Empty = | Play, Turn rules...
 Turn rules | LineEdit | Distance (m) | Play, Turn rules...
 Turn rules | OptionButton | For | Play, Turn rules...
-World | Button | + 1 h | Play, window World; World with the world clock; Play, World with other weather; Play, World with triggers
-World | Button | + 10 min | Play, window World; World with the world clock; Play, World with other weather; Play, World with triggers
-World | Button | + 8 h | Play, window World; World with the world clock; Play, World with other weather; Play, World with triggers
-World | Button | - 1 h | Play, window World; World with the world clock; Play, World with other weather; Play, World with triggers
-World | Button | - 10 min | Play, window World; World with the world clock; Play, World with other weather; Play, World with triggers
+World | Button | + 1 h | Play, window World; World with the world clock; Play, World with other weather; Play, World with triggers; Play, picked trigger zone
+World | Button | + 10 min | Play, window World; World with the world clock; Play, World with other weather; Play, World with triggers; Play, picked trigger zone
+World | Button | + 8 h | Play, window World; World with the world clock; Play, World with other weather; Play, World with triggers; Play, picked trigger zone
+World | Button | - 1 h | Play, window World; World with the world clock; Play, World with other weather; Play, World with triggers; Play, picked trigger zone
+World | Button | - 10 min | Play, window World; World with the world clock; Play, World with other weather; Play, World with triggers; Play, picked trigger zone
 World | Button | Another layout | World of a travel scene
-World | Button | Back to the scene's own | Play, World with other weather; Play, World with triggers
-World | Button | Clean up... | Play, window World; Play, World with other weather; Play, World with triggers
+World | Button | Back to the scene's own | Play, World with other weather; Play, World with triggers; Play, picked trigger zone
+World | Button | Clean up... | Play, window World; Play, World with other weather; Play, World with triggers; Play, picked trigger zone
 World | Button | Clutter | World of a travel scene
-World | Button | Day and night curves... | Play, window World; World with the world clock; Play, World with other weather; Play, World with triggers
+World | Button | Day and night curves... | Play, window World; World with the world clock; Play, World with other weather; Play, World with triggers; Play, picked trigger zone
 World | Button | Ground | (often)
-World | Button | Hide all names | Play, window World; Play, World with other weather; Play, World with triggers
+World | Button | Hide all names | Play, window World; Play, World with other weather; Play, World with triggers; Play, picked trigger zone
 World | Button | Path | World of a travel scene
-World | Button | Reset all triggers | Play, World with triggers
-World | Button | Reset this trigger | Play, World with triggers
+World | Button | Reset all triggers | Play, World with triggers; Play, picked trigger zone
+World | Button | Reset this trigger | Play, World with triggers; Play, picked trigger zone
 World | Button | Shoulder | World of a travel scene
-World | Button | Show all names | Play, window World; Play, World with other weather; Play, World with triggers
+World | Button | Show all names | Play, window World; Play, World with other weather; Play, World with triggers; Play, picked trigger zone
 World | Button | Sky at dusk | World with a fixed hour; World with the world clock
 World | Button | Sky at night | World with a fixed hour; World with the world clock
 World | Button | Sky | (often)
 World | Button | Travel clutter: one more clutter list, or the object that is | World of a travel scene
 World | CheckBox | Clouds | World with a sky; World with a fixed hour; World with the world clock; World with rain; World of a travel scene
 World | CheckBox | Fog in this scene | (often)
-World | CheckBox | Gravestones | Play, window World; Play, World with other weather; Play, World with triggers
+World | CheckBox | Gravestones | Play, window World; Play, World with other weather; Play, World with triggers; Play, picked trigger zone
 World | CheckBox | Hills | World with a sky; World with a fixed hour; World with the world clock; World with rain; World of a travel scene
 World | CheckBox | Lighting on | (often)
 World | CheckBox | Mountains | World with a sky; World with a fixed hour; World with the world clock; World with rain; World of a travel scene
@@ -537,18 +539,18 @@ World | CheckBox | Travel scene | (often)
 World | CheckBox | Trees | World with a sky; World with a fixed hour; World with the world clock; World with rain; World of a travel scene
 World | HSlider | Base light | World with lighting; Chat and dice with roll tables; Handouts, for some players; World with a sky; World with a fixed hour; World with the world clock; World with rain; World of a travel scene
 World | HSlider | Hour | World with a fixed hour
-World | LineEdit | World clock | Play, window World; World with the world clock; Play, World with other weather; Play, World with triggers
-World | OptionButton | Paused: the time stands still until you change it. | Play, window World; World with the world clock; Play, World with other weather; Play, World with triggers
+World | LineEdit | World clock | Play, window World; World with the world clock; Play, World with other weather; Play, World with triggers; Play, picked trigger zone
+World | OptionButton | Paused: the time stands still until you change it. | Play, window World; World with the world clock; Play, World with other weather; Play, World with triggers; Play, picked trigger zone
 World | OptionButton | Time of day | (often)
-World | OptionButton | Triggers | Play, World with triggers
+World | OptionButton | Triggers | Play, World with triggers; Play, picked trigger zone
 World | OptionButton | Weather | (often)
 World | SpinBox | Clutter per 10 x 10 m | World of a travel scene
 World | SpinBox | Clutter reaches (m) | World of a travel scene
 World | SpinBox | Group spread (m) | World of a travel scene
 World | SpinBox | How far the players see, in metres. Things begin to fade a l | (often)
 World | SpinBox | Path width (m) | World of a travel scene
-World | SpinBox | Speed (x real time) | World with the world clock; Play, World with other weather; Play, World with triggers
-World | SpinBox | Strength (%) | World with rain; World of a travel scene; Play, World with other weather; Play, World with triggers
+World | SpinBox | Speed (x real time) | World with the world clock; Play, World with other weather; Play, World with triggers; Play, picked trigger zone
+World | SpinBox | Strength (%) | World with rain; World of a travel scene; Play, World with other weather; Play, World with triggers; Play, picked trigger zone
 World | SpinBox | Their height (%) | World with a sky; World with a fixed hour; World with the world clock; World with rain; World of a travel scene
 World | SpinBox | Walking speed (m/s) | World of a travel scene
 World | SpinBox | Wind (m/s) | (often)

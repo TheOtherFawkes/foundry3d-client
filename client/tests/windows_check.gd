@@ -199,6 +199,7 @@ func _own() -> void:
 	p.open_all(false)
 	m.dm.ui.visible = false  # (a player has none of it, and some of ours are under it)
 	m.set_process(false)
+	m.thing_window.set_process(false)  # (or it closes, as nothing was clicked)
 	var c: Dictionary = {"player.character": m.sheet.panel, "player.look": m.look_editor.panel, "player.character_look": m.look_editor.panel, "player.macros": m.macro_editor.panel,
 		"player.import": m.sheet_import.panel, "player.rolls": m.roll_log.panel, "player.characters": m.char_creator.panel,
 		"gm.new_creature": m.dm.npc_dialog.panel, "settings": m.settings._settings_panel, "player.body": m.loot_window.panel, "player.hud_editor": m.hud.editor.window,
@@ -239,7 +240,7 @@ func _own() -> void:
 				"mine": range(3).map(func(i): return {"id": "m%d" % i, "name": "Rope, thing number %d" % i, "type": "misc", "n": 1, "price": 2})})
 		if id == "player.thing":
 			m.thing_window.title.text = "Rusty thing with a long name, lying about"
-			m.thing_window.card.show_words("Old and rusty, and told about in many words. ".repeat(20))
+			m.thing_window.card.show_words(["Old and rusty, and told about in many words. ".repeat(20)])
 		if id == "player.handouts":
 			m.handouts.is_gm = func(): return false
 			m.handouts.on_message({"type": "handouts", "first": true, "last": true, "list": range(6).map(func(i): return {"id": str(i), "name": "A letter, number %d" % i, "pages": []})})

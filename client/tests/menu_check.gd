@@ -16,6 +16,7 @@ const LIST := "res://tests/menu_list.txt"
 const DmFrame := preload("res://dm_frame.gd")
 # The same word on two buttons that do different things, and why that is right.
 const TWICE := {
+	"Reset this trigger": "World: the one chosen in its list; Selection: the zone that was clicked",
 	"Play": "the mode button; in Music each sound has its own play button",
 	"×": "every window and row has its own",
 	"▼": "every window's list of what to show",
@@ -325,6 +326,10 @@ func _windows() -> void:
 	_msg({"type": "trigger-state", "scene": "crypt", "ran": {"t1": {"n": 1, "spent": true, "who": []}}})
 	_msg({"type": "graves", "on": true, "first": true, "last": true, "list": [{"id": "a", "n": 0, "name": "Gret", "what": "", "how": ""}]})
 	await _look("Play, World with triggers")
+	m.panels.open_window("dm.selection")
+	dm.play_pick = {"t": "zone", "i": 0}
+	await _look("Play, picked trigger zone")
+	dm.play_pick = {}
 	dm._set_logic(null)
 	dm._set_edit_mode(true)
 	m.panels.reset_layout()

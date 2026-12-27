@@ -68,10 +68,11 @@ func _ready() -> void:
 
 # At the right side, clear of a question for a roll.
 func _place() -> Vector2:
-	var x: float = panel.get_viewport_rect().size.x - panel.size.x - 16.0
+	var wide := maxf(panel.size.x, win.least.x)  # (the keeper gives it no more room than there is beside its place)
+	var x: float = panel.get_viewport_rect().size.x - wide - 16.0
 	var ask: Control = main.roll_prompt.panel
 	if ask.is_visible_in_tree() and ask.global_position.x > panel.get_viewport_rect().size.x / 2.0:
-		x = minf(x, ask.global_position.x - panel.size.x - 12.0)
+		x = minf(x, ask.global_position.x - wide - 12.0)
 	return Vector2(maxf(x, 8.0), 64.0)
 
 
