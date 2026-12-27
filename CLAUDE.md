@@ -344,7 +344,7 @@ Folders: `client/` (Godot project), `rules-bot/` (Node + Playwright), `foundry-m
 - **Output:** a GLB (skeleton with KayKit bone names + one skinned mesh). glTF renames `upperarm.l` to `upperarm_l` and turns unweighted bones into nodes; `load_rigged` maps both back. A hand-rigged GLB with KayKit bone names also loads. `dress_rig` puts it on a Knight rig instance: rests from the file, mesh + named-bind skin, and a copy of the animation library without position keys except root and hips (hips scaled to the new hip height), cached per ratio.
 - `client/custom_models.gd`: id = first 16 hex of the GLB's SHA-256; cache `user://models/<id>.glb`; download from `<foundry>/foundry3d-models/<id>.glb` (checked against the id); `model-chunk` upload (30 KB pieces, paced) before `look-set`; avatars in group `avatars` rebuild when a model arrives (`refresh_model`).
 - Look format adds `"model": "<id>"` (character_parts `clean`, bot `cleanLook`); with it, head/body/arms/legs parts are skipped, hat/back/hand items stay, tint.body tints the model. Character editor: Import 3D model..., Redo with Up/Turn/Base choices, Use parts; files can be dropped on the window.
-- Bot: `model-chunk` → hash check → `foundry.js saveModel` (FilePicker upload to `foundry3d-models/`, shared by all worlds; glb is an allowed Foundry upload type) → `model-saved {id}`. Max 8 MB.
+- Bot: `model-chunk` → hash check → `foundry.js saveModel` (FilePicker upload to `foundry3d-models/`, shared by all worlds; glb is an allowed Foundry upload type) → `model-saved {id}`. (No size limit any more, see "3D models as whole scenes".)
 - Tested in the cloud: KayKit Knight re-rigged (near identical to the original), Z-up STL with a base, a 1.1M-triangle STL (6 s), OBJ, VRM 1.0 sample (realistic proportions), all in the exported Linux build too. Not tested: real Avaturn and FBX files, Windows, the live upload through Foundry.
 - Gotcha: keeping the built scene alive after export crashed exported (release) builds on the next import; `rig_file` frees it.
 
@@ -896,7 +896,7 @@ Build order (set 2026-12-12; one step per build):
 - Messages: `mix {list:[{id, path, name, layer, v, loop, k, at}]}` to all on every change and to each client on join (k changes when a sound begins anew, at = seconds since then); GM `music-list`, `music-do {what, ...}`, `music-scene`; bot `music-list`, `music-changed {list, gone}`, `music-added {entry}`.
 - Client: `mix_player.gd` (one AudioStreamPlayer per sound, see Fades), `sound_mixer.gd` (the Music window, see below), `sounds.gd open_stream` (cached through asset_cache; web addresses from playlists too, without our login). Buses Music, Ambient, Effects.
 - Scene JSON `mix` [{id, s, n, l, v, loop}]: missing = what plays goes on, [] = silence. Starts on every Show to players.
-- Uploads of pictures and sounds: 256 MB instead of 10 MB.
+- Uploads of pictures and sounds: no size limit of ours.
 - **Fades (built 2026-12-23, awaiting the owner's test):** time = the sound's `fade` in Foundry, else its playlist's, else the GM's usual one (2 s; user flag `foundry3d.fade` on the bot's user). The usual one doesn't fade in ambience that plays once, nor any sound's own ending. `mix` entries carry `in`, `out`, `end` and `g` (seconds this change takes), the message `out {id: s}` for sounds it stops. Music that is still being downloaded: the old track plays on until it is there. `f3dMusic` calls run one after another.
 - **Scripts:** `music.js parseMusic` reads `MUSIC`, `AMBIENCE` and `MIX` lines for triggers.js and macros.js; `bot.js scriptMusic` runs them. The trigger editor lists the sounds (`dm_mode.gd _on_template`). A name Foundry doesn't have is reported by Check script and Save; the trigger still runs its other lines.
 - **Combat music (owner ask, built 2026-12-23, awaiting the owner's test):** a list {on, mode: shuffle|loop|once|one, list: [{id, s, n, v}]}: the world's = flag `foundry3d.combat` of the playlist "3D Combat"; a scene's own = scene JSON `combat` (without `on`), used instead. `bot.js combatMusic` (called by `broadcastTurn`) says for which scene's fight; `music.js steer` / `next` play it, from copies of the tracks in "3D Combat" (`c` in entries; left out of the pick lists), because Foundry's own modes would go on with the wrong playlist and never play "once". The next track starts one fade before the end of the one playing.
@@ -1153,7 +1153,7 @@ Build order (set 2026-12-12; one step per build):
 - Look key `obj`: `asset:...`, a built-in object's kind, or `model:<id>` (a 3D file used as it is). With `turn`, `tip`, `lift`, `walk` (GAITS), `whole` (never its own animations). `client/object_figure.gd` builds it; how a kind was made to fit is kept in `user://creature_fits.json` and used for the next one (`look_for`). It has a box (`avatar.gd body_box`) instead of a body: clicks, outlines and portraits use that.
 - `client/whole_moves.gd`: a move is an entry in MOVES (curves over time) and its name in ACTS in `triggers.js`. `avatar.gd play_action(id)` plays the model's own animation if it has one (`clips`, `words`), else moves the whole body (`pivot`). `keep_action` = until told otherwise.
 - Messages: GM `animate {scene, who:[{userId} or {id}], act, keep}` ("" = stop); bot `act {.., s}` to all, kept ones as `ac` in `positions`. Scripts `ACT` (`parseAct`), also in macros for one's own character.
-- Imported models may be 256 MB instead of 8, like other uploads.
+- Imported models may be of any size.
 - Never name a new message to the bot like an existing one: its switch quietly takes the first (Animate was `act` too, and every use ended in "That character isn't in this scene").
 - Checks: `godot --headless --path client res://tests/moves_check.tscn`, and `node tools/check_animate.js` (every way to start a move, on the GM's and players' screens).
 
@@ -1486,6 +1486,18 @@ Build order (set 2026-12-12; one step per build):
 - While the party walks along a road (`main.gd _travels`), no window stops one's own character: only its own keys rest. A new window that ends `_process` early has to let the walk through, as `dressing` does.
 - The figure in the editor walks too, facing as the others see it.
 - Check: `node tools/check_travel.js` opens every player window on the way; add new ones there.
+
+### 3D models as whole scenes (owner ask, built 2026-12-27, awaiting the owner's test)
+
+- **Owner's words:** "I want to be able to upload LARGE models, to use as entire scenes."; "The important thing is that the import preserves corners, so that porch should be walkable, and not just one giant block." So the triangles themselves count, never a box or a simplified shape, and there is no size limit.
+- `client/scene_model.gd` (`view.hull`, scene JSON `model`) reads the file in the background and answers what is floor, wall, ceiling, sight and light; its header explains names in the file. **Whatever asks about caves asks `view.hollow` (`hollow.gd`)**, which knows both; use `view.rock` only for digging.
+- Bodies are tested in a physics space of its own that never runs; main thread only. Everything else goes by TriangleMesh.
+- Doors: `doors` entries with the part's name as 8th value; `add_hull_doors` finds them. Creatures: `model_ways.gd` (Recast tiles) gives `pathfind.gd` its floors.
+- **Files:** `rules-bot/models.js`. Up to 16 MB one file, else parts and `<id>.json`, because tunnels stop requests over 100 MB. A bot started by the game reads the file itself (`FOUNDRY3D_MODELS`), another one gets it in pieces. The scene is only stored or shown once its model is in Foundry (`dm_mode.gd _model_first`).
+- Messages: GM or player `model-save {id}`, `model-chunk`; bot `model-progress`, `model-want`, `model-saved`, `model-failed`.
+- Players: load step "model" (`main.gd _model_here`), goes on where a broken download stopped.
+- Not there: cellars (the ground at 0 is solid), trapdoors, painting its surfaces, lamps and animations of the file, compressed .glb (Draco, meshopt).
+- Checks: `tests/model_scene_check.tscn` (`-- --file=<glb>` for a model of one's own), `node tools/check_scene_model.js` (`MODEL=<glb> SHOTS=<folder>` with `xvfb-run` for pictures).
 
 ### Weights and carrying too much (owner report, built 2026-12-27, awaiting the owner's test)
 

@@ -202,6 +202,22 @@ What works today: log in as a Gamemaster user (marked "(DM)") to get the bird's-
 - **A room on top of a room:** PgUp, then draw it. The storeys meet. Older scenes can have a gap of half a metre: pick the upper room and pull it down.
 - Auto-scale button: fits a wall to one dimension of the floor it sits on.
 
+### A 3D model as the whole scene
+
+File > New from 3D model... takes a building or a whole place made in a 3D program and makes it the scene. World > 3D model does the same for the open scene, and holds its Size, Turn and Height.
+
+- **Its real shape counts.** Players and creatures walk on its floors, porches, stairs and slopes, on every storey, and through its open doorways. Its walls and railings stop them, and stop sight and light. Glass (see-through material) stops them but not sight.
+- Everything else goes on top as in any scene: spawn points, lights, triggers, creatures, objects, stickers, more walls.
+- **File:** .glb is best; .gltf, .vrm, .fbx, .obj and .stl work too. Files of Blender, Cinema 4D, 3ds Max, SketchUp ... have to be exported as .glb first. There is no size limit; big files take a while to upload, and the bottom line shows how far it is. Players download it from Foundry once.
+- **Export without compression** (Draco, meshopt, KTX2); the game says so if it can't read one. .gltf files need their pictures and .bin beside them; .glb has everything in one file.
+- **Units:** 1 unit = 1 metre, up is up as the export makes it (glTF: Y up, which exporters do by themselves). A square is 1.5 m. If the size is wrong, change Size in World.
+- **Walking:** a player is a body half a square (0.75 m) wide. Doorways should be at least 0.9 m wide, steps at most 0.6 m high, slopes at most 60 degrees.
+- **Doors that open:** make each leaf an object of its own whose name begins with "door", for example "Door_front", with its origin at the hinge. Add "slide" to the name for one that slides. The frame stays a part of the wall. They open with E, can be locked, and scripts can use them. "Find its doors" in World looks again.
+- **Names that mean something** (as in Godot and Unreal): ending in "-colonly" or beginning with "UCX_" = not seen, but in the way; ending in "-nocol" = seen, but not in the way.
+- **A newer version of the same model:** choose the file again. It takes the old one's place and keeps size, turn and the doors with the same names.
+- **Not taken from the file:** lamps, cameras and animations. Use the Light tool. Parts below the ground (cellars) can't be entered, as the world's ground is solid: raise the model with Height instead.
+- Its surfaces keep their own textures: Surfaces doesn't paint them, Stickers stick to them.
+
 ### Procedural generation
 
 Pick the textures and items allowed, click the button, and the scene builds itself. It handles interiors (buildings, caves) and exteriors (open areas with trees).

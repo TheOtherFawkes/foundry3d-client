@@ -140,7 +140,7 @@ func update() -> bool:
 		var id := n.get_instance_id()
 		ids[id] = true
 		var near := darks.filter(func(d): return d.global_position.distance_to(p) < d.radius * 2.0 + n.omni_range)
-		var sig := hash([_walls_gen, fx.view.fog["h"], doors, near.map(func(d): return [d._at, d._sig, d.radius])])
+		var sig := hash([_walls_gen, fx.view.hull.rev, fx.view.fog["h"], doors, near.map(func(d): return [d._at, d._sig, d.radius])])
 		var k = _known.get(id)
 		if k != null and k["sig"] == sig and k["reach"] == n.omni_range and p.distance_to(k["at"]) < MOVED:
 			continue
@@ -265,6 +265,7 @@ func _make_row(row: int, p: Vector3, reach: float, floor_y: float, walls: Array,
 			rim.append(mid + Vector2.from_angle(ang) * minf(d.radius, d._walls[int((i + 0.5) * d.RAYS / 48.0)] - 0.02))
 		for i in 48:
 			_cast(rim[i], rim[(i + 1) % 48], to, none)
+	fog.fx.view.hull.first_walls(p, reach, mist, to)
 	var o := row * DIRS * 2
 	for i in DIRS:
 		_ways[o + i * 2] = from[i]

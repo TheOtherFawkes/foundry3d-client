@@ -511,12 +511,15 @@ World | Button | - 1 h | Play, window World; World with the world clock; Play, W
 World | Button | - 10 min | Play, window World; World with the world clock; Play, World with other weather; Play, World with triggers
 World | Button | Another layout | World of a travel scene
 World | Button | Back to the scene's own | Play, World with other weather; Play, World with triggers
+World | Button | Choose a file... | (often)
 World | Button | Clean up... | Play, window World; Play, World with other weather; Play, World with triggers
 World | Button | Clutter | World of a travel scene
 World | Button | Day and night curves... | Play, window World; World with the world clock; Play, World with other weather; Play, World with triggers
+World | Button | Find its doors | World of a 3D model
 World | Button | Ground | (often)
 World | Button | Hide all names | Play, window World; Play, World with other weather; Play, World with triggers
 World | Button | Path | World of a travel scene
+World | Button | Remove model | World of a 3D model
 World | Button | Reset all triggers | Play, World with triggers
 World | Button | Reset this trigger | Play, World with triggers
 World | Button | Shoulder | World of a travel scene
@@ -525,16 +528,17 @@ World | Button | Sky at dusk | World with a fixed hour; World with the world clo
 World | Button | Sky at night | World with a fixed hour; World with the world clock
 World | Button | Sky | (often)
 World | Button | Travel clutter: one more clutter list, or the object that is | World of a travel scene
-World | CheckBox | Clouds | World with a sky; World with a fixed hour; World with the world clock; World with rain; World of a travel scene
+World | Button | house | World of a 3D model
+World | CheckBox | Clouds | World with a sky; World with a fixed hour; World with the world clock; World with rain; World of a 3D model; World of a travel scene
 World | CheckBox | Fog in this scene | (often)
 World | CheckBox | Gravestones | Play, window World; Play, World with other weather; Play, World with triggers
-World | CheckBox | Hills | World with a sky; World with a fixed hour; World with the world clock; World with rain; World of a travel scene
+World | CheckBox | Hills | World with a sky; World with a fixed hour; World with the world clock; World with rain; World of a 3D model; World of a travel scene
 World | CheckBox | Lighting on | (often)
-World | CheckBox | Mountains | World with a sky; World with a fixed hour; World with the world clock; World with rain; World of a travel scene
+World | CheckBox | Mountains | World with a sky; World with a fixed hour; World with the world clock; World with rain; World of a 3D model; World of a travel scene
 World | CheckBox | On | (often)
 World | CheckBox | Travel scene | (often)
-World | CheckBox | Trees | World with a sky; World with a fixed hour; World with the world clock; World with rain; World of a travel scene
-World | HSlider | Base light | World with lighting; Chat and dice with roll tables; Handouts, for some players; World with a sky; World with a fixed hour; World with the world clock; World with rain; World of a travel scene
+World | CheckBox | Trees | World with a sky; World with a fixed hour; World with the world clock; World with rain; World of a 3D model; World of a travel scene
+World | HSlider | Base light | World with lighting; Chat and dice with roll tables; Handouts, for some players; World with a sky; World with a fixed hour; World with the world clock; World with rain; World of a 3D model; World of a travel scene
 World | HSlider | Hour | World with a fixed hour
 World | LineEdit | World clock | Play, window World; World with the world clock; Play, World with other weather; Play, World with triggers
 World | OptionButton | Paused: the time stands still until you change it. | Play, window World; World with the world clock; Play, World with other weather; Play, World with triggers
@@ -544,11 +548,14 @@ World | OptionButton | Weather | (often)
 World | SpinBox | Clutter per 10 x 10 m | World of a travel scene
 World | SpinBox | Clutter reaches (m) | World of a travel scene
 World | SpinBox | Group spread (m) | World of a travel scene
+World | SpinBox | Height (m) | World of a 3D model
 World | SpinBox | How far the players see, in metres. Things begin to fade a l | (often)
 World | SpinBox | Path width (m) | World of a travel scene
+World | SpinBox | Size (%) | World of a 3D model
 World | SpinBox | Speed (x real time) | World with the world clock; Play, World with other weather; Play, World with triggers
-World | SpinBox | Strength (%) | World with rain; World of a travel scene; Play, World with other weather; Play, World with triggers
-World | SpinBox | Their height (%) | World with a sky; World with a fixed hour; World with the world clock; World with rain; World of a travel scene
+World | SpinBox | Strength (%) | World with rain; World of a 3D model; World of a travel scene; Play, World with other weather; Play, World with triggers
+World | SpinBox | Their height (%) | World with a sky; World with a fixed hour; World with the world clock; World with rain; World of a 3D model; World of a travel scene
+World | SpinBox | Turn (°) | World of a 3D model
 World | SpinBox | Walking speed (m/s) | World of a travel scene
 World | SpinBox | Wind (m/s) | (often)
 World | SpinBox | Wind direction (°) | (often)

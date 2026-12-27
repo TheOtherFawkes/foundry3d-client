@@ -20,6 +20,7 @@ var _then: Callable            # what is done with the file that is picked
 var _task := -1
 var _got: Array = []
 var _syncing := false
+var _look := false              # a new one: the camera goes there once it is built
 
 
 func build(owner_dm, box: VBoxContainer) -> void:
@@ -46,12 +47,20 @@ func build(owner_dm, box: VBoxContainer) -> void:
 	dm._button(row, "Remove model", func():
 		dm._inspect_edit("3D model", "", func(): view().set_hull({}))
 		sync()).tooltip_text = "Takes the model out of the scene. What you built or placed yourself stays."
-	view().hull.finished.connect(sync)
+	view().hull.finished.connect(_shape_done)
 	sync()
 
 
 func view():
 	return dm.view
+
+
+# The model is there, or changed.
+func _shape_done() -> void:
+	sync()
+	if _look and not view().hull.busy():
+		_look = false
+		dm.look_at_built()
 
 
 func _number(text: String, arrow: float, usual: float, tip: String) -> SpinBox:
@@ -217,7 +226,8 @@ func _use(got: Dictionary) -> void:
 			if had.has(info.get("m")):
 				info.merge({"k": had[info["m"]]["k"], "lock": had[info["m"]]["lock"], "name": had[info["m"]]["name"]}, true))
 	sync()
-	dm.look_at_built()
+	_look = true
+	_shape_done()
 	var n: int = got["file"]["doors"].size()
 	var b := box.size * float(spec["s"])
 	dm._status("%s: %.1f x %.1f m, %.1f m high, %s. Size, turn and height: World window." % [got["name"], b.x, b.z, b.y,

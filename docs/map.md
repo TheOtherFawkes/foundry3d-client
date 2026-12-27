@@ -113,6 +113,7 @@ there. "Target" notes below say where a job moves a part.
   suspend()/resume() keep the GM view as it was while the GM plays a character.
 - `client/pathfind.gd`: the ways creatures walk (Godot's navigation). Orders are given
   in `dm_mode.gd` (`_order_move`, `_order_attack`), scripts ask through `main.gd` `_answer_route`.
+- `client/scene_model.gd` (`view.hull`): a 3D model that is the scene: floors, walls, sight, light, its doors. `client/hollow.gd` (`view.hollow`) = the one to ask about it and the carved caves together; `client/model_ways.gd`, `client/hollow_ways.gd` = creatures' ways through both. `client/dm_model.gd` (`dm.model_ui`): File > New from 3D model... and "3D model" in the World window. `rules-bot/models.js`: stores the files in Foundry. Checks: `tests/model_scene_check.tscn`, `tools/check_scene_model.js`.
 - `client/scene_sky.gd`: the sky, the players' draw distance and the landscape on the horizon.
 - `client/dm_gizmo.gd`: the arrows, squares and rings on what Select has picked; `client/shape_axes.gd`: along which lines an object's lie, and its middle
 - `client/dm_builder.gd`: the structure tools and their settings, what Selection

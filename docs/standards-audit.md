@@ -873,3 +873,9 @@ Groups of creatures and characters (built 2026-12-26)
 
 As with Tagger for Foundry and Godot's own groups: a group is only a name, anybody can be in any number of them, and whoever uses one names it. No attitudes between groups, as Unreal's teams have: whom somebody runs from is set on the creature.
 A tick that only some of the picked ones have shows "2 of 5"; a click puts all of them in.
+
+3D model as a scene (built 2026-12-27)
+
+In the File menu beside New, as "New from ..." in office and 3D programs; its settings are in World, because it is the whole scene. Units and directions are those of glTF: metres, Y up.
+Choosing another file replaces the model and keeps its place, as Reimport does in Unity and Unreal.
+Doors are found by name, like collision shapes in Godot and Unreal.

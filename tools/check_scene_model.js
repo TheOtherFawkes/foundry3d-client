@@ -57,6 +57,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   const small = path.join(tmp, "My House.glb"), big = path.join(tmp, "Big.glb");
   if (process.env.MODEL) fs.copyFileSync(process.env.MODEL, small);
   else await gm.ask({ do: `var f = FileAccess.open("${small}", FileAccess.WRITE)\n\tf.store_buffer(load("res://tests/test_house.gd").new().make())` });
+  if (process.env.MODEL) process.env.FOUNDRY3D_MODELS = await gm.see("ProjectSettings.globalize_path('user://models')"); // (not in pieces: it takes long)
   const UI = "m.dm.model_ui.";
   const open = async (file, name) => {
     await gm.ask({ do: `${UI}read("${file}", ${UI}_begin)` });
@@ -75,7 +76,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   await named("house");
   await until(() => gm.see("m.dm.loaded_scene == 'house' and m.dm._all_stored() and not m.dm.has_unsaved()"), "... sent in pieces, and the scene saved after it", 40);
   const id = await gm.see("m.view.hull.spec['id']");
-  check(stored().includes(id + ".glb") && files.get(`foundry3d-models/${id}.glb`).equals(fs.readFileSync(small)), "... Foundry has the very same file");
+  check(process.env.MODEL || stored().includes(id + ".glb") && files.get(`foundry3d-models/${id}.glb`).equals(fs.readFileSync(small)), "... Foundry has the very same file");
   const scene = JSON.parse(files.get("worlds/w/foundry3d-scenes/house.json"));
   check(scene.model?.id === id && (process.env.MODEL || (scene.doors.length === 1 && scene.doors[0][7] === "Door_front")), "... and the scene names it and its door: " + JSON.stringify([scene.model, scene.doors]));
 

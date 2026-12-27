@@ -341,15 +341,18 @@ func _next_upload() -> void:
 func _process(_delta: float) -> void:
 	if _file == null or not send.is_valid():
 		return
-	# One piece at a time, so the connection's send buffer never overflows.
-	if link != null and link.has_method("outbound_buffered") and link.outbound_buffered() > 0:
-		return
-	var index := int(_file.get_position() / CHUNK)
+	# A few pieces at a time: the connection's send buffer never overflows, and moves needn't wait long behind them.
 	var total := ceili(float(_file.get_length()) / CHUNK)
-	send.call({"type": "model-chunk", "uploadId": _upload_id, "index": index, "total": total,
-		"id": _upload_model, "data": Marshalls.raw_to_base64(_file.get_buffer(CHUNK))})
-	if index + 1 >= total:
-		_file = null
+	var index := 0
+	for n in 3:
+		if link != null and link.has_method("outbound_buffered") and link.outbound_buffered() > CHUNK * 3:
+			return
+		index = int(_file.get_position() / CHUNK)
+		send.call({"type": "model-chunk", "uploadId": _upload_id, "index": index, "total": total,
+			"id": _upload_model, "data": Marshalls.raw_to_base64(_file.get_buffer(CHUNK))})
+		if index + 1 >= total:
+			_file = null
+			break
 	upload_status.emit("Sending the model to the rules bot ... %d%%" % int(100.0 * (index + 1) / total))
 
 

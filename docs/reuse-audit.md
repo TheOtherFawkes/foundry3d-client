@@ -282,3 +282,9 @@ For the implementing instance. These briefs only find and check; no code was cha
 
 - **Tagger** (Foundry module) puts names on tokens, tiles and walls, and **Monk's Active Tile Triggers** can filter by them. Both are set in Foundry's own windows, which our GM never opens, and they don't know our triggers. Only the idea is taken over: names, as many as you like. <https://github.com/Haxxer/FoundryVTT-Tagger>
 - Godot's node groups live on one computer only. Doors that some can't open are Godot's own navigation layers (`pathfind.gd CLEAR`).
+
+## 3D models as whole scenes (checked 2026-12-27)
+
+- Convention: **Tabletop Simulator** gives an imported model a box unless a second collision mesh comes with it; **FRAME** and **Tabletop Club** take .glb with 1 unit = 1 m. Godot's importer has the name endings `-col`, `-colonly`, `-navmesh`, Unreal `UCX_`. Copied: .glb, metres, the names; the real shape counts without a second mesh.
+- Reading files: Godot's GLTFDocument and FBXDocument, already used for characters. Rays: Godot's TriangleMesh. Bodies: Godot's physics server. Creatures' ways: Recast, which is in Godot (`NavigationMesh`), in tiles.
+- Uploads: Foundry has no upload in parts, and tunnels such as Cloudflare's stop a request over 100 MB. So the bot stores parts of 16 MB (`rules-bot/models.js`).

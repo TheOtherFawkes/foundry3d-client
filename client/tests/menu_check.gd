@@ -310,6 +310,15 @@ func _windows() -> void:
 	dm.view.set_weather({"k": "rain"})
 	dm.builder.sync_weather()
 	await _look("World with rain")
+	var house := FileAccess.open("user://house.glb", FileAccess.WRITE)
+	house.store_buffer(load("res://tests/test_house.gd").new().make())
+	house.close()
+	dm.model_ui.read("user://house.glb", dm.model_ui._use)
+	while dm.model_ui._task >= 0 or dm.view.hull.busy():
+		await get_tree().process_frame
+	await _look("World of a 3D model")
+	dm.view.set_hull({})
+	dm.model_ui.sync()
 	dm.travel_ui._on.button_pressed = true
 	await _look("World of a travel scene")
 	dm._set_edit_mode(false)

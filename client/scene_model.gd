@@ -828,6 +828,18 @@ func between(a: Vector3, b: Vector3) -> bool:
 	return _seen != null and (_box.intersects_segment(a, b) or _box.has_point(a)) and not _seen.intersect_segment(a, b).is_empty()
 
 
+# How far along the way from a to b its first wall stands, seen from above, for each of the directions `ways`
+# is about (as in mist_light.gd). far = how far to look; b_y = how high it ends there.
+func first_walls(a: Vector3, far: float, b_y: float, ways: PackedFloat32Array) -> void:
+	if _seen == null or not _box.grow(far).has_point(a):
+		return
+	for i in ways.size():
+		var way := Vector2.from_angle((i + 0.5) * TAU / ways.size())
+		var hit := _seen.intersect_segment(a, Vector3(a.x + way.x * far, b_y, a.z + way.y * far))
+		if not hit.is_empty():
+			ways[i] = minf(ways[i], Vector2(hit["position"].x - a.x, hit["position"].z - a.z).length())
+
+
 # Something of it over p?
 func over(p: Vector3) -> bool:
 	return _drawn != null and _over_it(Vector2(p.x, p.z)) and not _drawn.intersect_ray(p + Vector3(0, 1.0, 0), Vector3.UP).is_empty()

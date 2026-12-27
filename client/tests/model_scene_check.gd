@@ -93,6 +93,11 @@ func _house() -> void:
 	ok("a wall stops sight", v.blocks_line(Vector3(-1.5, porch, 4), Vector3(-1.5, porch, 0)), "")
 	ok("a floor stops sight", v.blocks_line(Vector3(2, inner, -1), Vector3(2, 2.02, -1)), "")
 	ok("and light", v.light_blocked(Vector3(-1.5, 1, 4), Vector3(-1.5, 1, 0), "l") and not v.light_blocked(Vector3(-1.5, 1, 1), Vector3(-1.5, 1, 0), "l"), "")
+	var far := PackedFloat32Array()
+	far.resize(256)
+	far.fill(99.0)
+	v.hull.first_walls(Vector3(-1.5, 1, 0.5), 8.0, 1.0, far)
+	ok("areas and light in mist end at its walls", absf(far[64] - (3.0 * M - 0.5)) < 0.05 and far[0] < 5.0, "%s %s" % [far[64], far[0]])
 	# Up the stairs and over the upper floor.
 	at = _walk(Vector3(-3.4 * M, inner, 3.0 * M - 0.3), Vector2(-3.4 * M, -1.7 * M))
 	ok("up the stairs", absf(at.y - (3.0 * M + 0.02)) < 0.05, str(at))

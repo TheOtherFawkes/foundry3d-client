@@ -330,6 +330,7 @@ func free_ways(at: Vector3, size: float) -> PackedFloat32Array:
 			var half: Vector2 = off.normalized().orthogonal() * view.stone_half(o, y)
 			if half != Vector2.ZERO:
 				cast.call(here + off - half, here + off + half)
+	view.hull.first_walls(Vector3(at.x, y, at.z), size, y, out)
 	return out
 
 
