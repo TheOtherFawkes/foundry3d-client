@@ -46,10 +46,10 @@ const cases = (name) => source.match(new RegExp(`^      case "${name}": \\{.*?^ 
 const span = (name, end) => source.match(new RegExp(`^(const|let) ${name}\\b.*?${end}`, "ms"))[0];
 const sent = [];
 const run = async (f, a) => f(a);
-const world = { F, Groups: require(path.join(root, "groups.js")), groups: {}, Files: require(path.join(root, "files.js")), Looks, Bodies, foundry: run, foundryLong: run, sessions: new Map([["p1", { character: { name: "Mike" } }]]), dms: new Map([["gm", {}]]), syncSceneId: "s",
+const world = { F, Groups: require(path.join(root, "groups.js")), groups: {}, Files: require(path.join(root, "files.js")), Looks, Bodies, foundry: run, foundryLong: run, sessions: new Map([["p1", { character: { name: "Mike" } }]]), dms: new Map([["gm", {}]]), permits: require(path.join(root, "permits.js"))({ send: (m) => sent.push(m), gms: () => ["gm"] }), syncSceneId: "s",
   send: (m) => sent.push(m), requireDm: (id) => { if (id !== "gm") throw new Error("Only the GM."); }, pageError: (e) => e.message, sceneOf: () => "hall", stateNow: () => ({}), zoneUpdate() {}, enemyKey: (id) => id,
   broadcastPositions: async () => {}, console: { log() {}, warn: console.warn } };
-const code = [span("ENEMY_TYPES", "^};$"), span("ASSET_TYPES", "^};$"), "const characterRules = () => ({});", span("MAX_MESSAGE", "$"), span("ACTOR_TYPE", "$"), span("LOOK_ID", "$"), span("LOOK_SLOTS", "$"),
+const code = [span("ENEMY_TYPES", "^};$"), span("ASSET_TYPES", "^};$"), "const characterRules = () => ({});", span("MAX_MESSAGE", "$"), span("PICTURE_ASK", "$"), span("ACTOR_TYPE", "$"), span("LOOK_ID", "$"), span("LOOK_SLOTS", "$"),
   span("MODULAR_SLOTS", "$"), span("isPicture", "$"), span("contentLock", "$"), span("looksLock", "$"), span("defaultSaves", "$"), span("bodyLook", "$"), span("drawn", "$"), span("keepHeight", "$"),
   ...["contentLocked", "cleanRef", "cleanModel", "isObjectKind", "cleanText", "cleanLook", "lookFor", "placeFor", "placeEnemies", "sendLooks", "saveDefault"].map(cut),
   "return { ENEMY_TYPES, placeEnemies, handle: async (from, msg) => { switch (msg.type) {", ...["enemy-place", "enemy-draw", "enemy-look", "enemy-height", "looks-default", "looks-get", "looks-change", "asset-chunk", "pictures-list"].map(cases), "} } };"].join("\n");
@@ -69,6 +69,24 @@ const refused = async (from, msg) => { sent.length = 0; try { await bot.handle(f
   check(mine.source === "uploads" && mine.list.length === 1 && mine.list[0].n === "My Hero", "players only get their own list");
   const all = await ask("gm", { type: "pictures-list", source: "uploads" });
   check(all.list.map((e) => e.n).join() === "orc,My Hero (Mike)", "the GM gets everybody's");
+  const big = (name) => ({ type: "asset-chunk", kind: "picture", uploadId: "2", name, index: 0, total: 400, data: "AAAA" });
+  const asked = () => sent.find((m) => m.type === "prompt");
+  check(/asked first/.test(await refused("p1", big("Big-0123abcd.png"))), "a big picture is asked first");
+  const q = asked();
+  check(q?.to === "gm" && /11 MB/.test(q?.text || ""), "the GM is asked about the 11 MB picture");
+  const bigId = q?.id;
+  check(/asked first/.test(await refused("p1", big("Big-0123abcd.png"))), "the same big picture is asked first");
+  check(asked() === undefined, "the same big picture has no new question");
+  check(/already asked/.test(await refused("p1", big("Other-0123abcd.png"))), "another big picture is already asked");
+  check(asked() === undefined, "the other big picture has no question");
+  world.permits.answer(bigId, "yes");
+  check((await refused("p1", big("Big-0123abcd.png"))) === "", "an allowed big picture goes through");
+  check(/asked first/.test(await refused("p1", big("Other-0123abcd.png"))), "the other big picture is asked first");
+  const o = asked();
+  check(o?.to === "gm", "the GM is asked about the other big picture");
+  world.permits.answer(o.id, "no");
+  check(/didn't allow/.test(await refused("p1", big("Other-0123abcd.png"))), "a refused big picture is not allowed");
+  check((await refused("gm", big("Gm-0123abcd.png"))) === "", "the GM's big picture goes through");
   check((await ask("gm", { type: "pictures-list", source: "folder", dir: "" })).list[0]?.d === 1, "... and Foundry's folders");
   check(/used/.test(await refused("p1", { ...pieces[0], name: "a.ogg" })) && /GM/.test(await refused("p1", { ...pieces[0], kind: "texture" })), "players can't send anything else");
 

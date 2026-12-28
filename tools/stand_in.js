@@ -142,6 +142,8 @@ const server = http.createServer((req, res) => {
 
 // ---------- The bot: all of it, only the browser is left out ----------
 // more = what else runs once its page is there; page = what else the page can do.
+// The cleaning of texts needs a real browser and has its own check there (check_clean_text.js).
+const CLEAN = " globalThis.f3dClean = (t) => String(t ?? '');";
 function startBot(more = "", page = {}) {
   const dir = path.join(root, "rules-bot");
   const home = path.join(tmp, "bot");
@@ -150,7 +152,7 @@ function startBot(more = "", page = {}) {
   fs.writeFileSync(path.join(home, "current-scene.json"), JSON.stringify({ name: "hall", path: "hall.json", version: "1", worldId: "w" }));
   globalThis.foundry = { ...globalThis.foundry, utils: { getRoute: (p) => (p.startsWith("systems/") ? "file://" + path.join(tmp, "generator.mjs") : `http://127.0.0.1:${server.address().port}/${p}`), deepClone: clone } };
   let source = fs.readFileSync(path.join(dir, "bot.js"), "utf8").replace(/\r\n/g, "\n");
-  source = source.replace("await startFoundry();", "page = stand.page; gameSystem = await Systems.start(page, game.system.id, {}); await learnSystem(page); await page.evaluate(Turns.install, Systems.METRES); await page.evaluate(Acts.install); await page.evaluate(Turns.sweep); await page.evaluate(Story.install); worldName = 'w';" + more).replace(/^setInterval\(/gm, "stand.timer = setInterval(")
+  source = source.replace("await startFoundry();", "page = stand.page; gameSystem = await Systems.start(page, game.system.id, {}); await learnSystem(page); await page.evaluate(Turns.install, Systems.METRES); await page.evaluate(Acts.install); await page.evaluate(Turns.sweep); await page.evaluate(Story.install); worldName = 'w';" + more + CLEAN).replace(/^setInterval\(/gm, "stand.timer = setInterval(")
     + "\nstand.message = (d, sender = d.from) => onMessage(d, sender); stand.user = onUserConnection; stand.sessions = sessions; stand.making = making; stand.run = (code) => eval(code);";
   const stand = { page: { ...page, evaluate: async (f, a) => (typeof f === "string" ? (0, eval)(f) : clone(await f(clone(a)))) } };
   process.env.FOUNDRY3D_URL ||= "http://stand-in"; // (a check that needs answers about files sets the address of server)
