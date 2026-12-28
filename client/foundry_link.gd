@@ -21,6 +21,7 @@ const DebugLog := preload("res://debug_log.gd")
 const MODULE_EVENT := "module.foundry3d"
 const GAMEMASTER_ROLE := 4
 const MOST := 900000                # bytes in one message
+const FIRST_TRY_TIMEOUT := 6.0      # seconds for guessing https before trying http
 
 var base_url := ""
 var session := "":
@@ -65,35 +66,59 @@ func fetch_users(url_text: String) -> void:
 	_has_list = false
 	_no_list = false
 	_looked = 0
-	base_url = _normalize(url_text)
-	DebugLog.hide_server(base_url)
+	var raw := url_text.strip_edges()
 	session = ""
 	user_id = ""
-	_get_join(func(): _open_socket("users"))
+	if raw == "" or has_scheme(raw):
+		base_url = _normalize(raw)
+		DebugLog.hide_server(base_url)
+		_get_join(func(): _open_socket("users"))
+		return
+	# No scheme typed: try https first with a short limit, then fall back to http.
+	base_url = _normalize(raw, "https://")
+	DebugLog.hide_server(base_url)
+	_get_join(func(): _open_socket("users"), FIRST_TRY_TIMEOUT, func():
+		base_url = _normalize(raw, "http://")
+		DebugLog.hide_server(base_url)
+		_get_join(func(): _open_socket("users")))
 
 
 # The join page, which gives us a session.
-func _get_join(then: Callable) -> void:
+func _get_join(then: Callable, timeout := 30.0, fallback = null) -> void:
 	var http := _new_http()
+	http.timeout = timeout
 	http.max_redirects = 0
+	var try_next := func() -> bool:
+		if fallback is Callable:
+			fallback.call()
+			return true
+		return false
 	http.request_completed.connect(func(result, code, headers, _body):
 		http.queue_free()
+		if _http != http:
+			return
 		if result != HTTPRequest.RESULT_SUCCESS:
-			failed.emit("Could not reach " + base_url + ". Check the address.")
+			if not try_next.call():
+				failed.emit("Could not reach " + base_url + ". Check the address.")
 			return
 		if code >= 300 and code < 400:
 			failed.emit("No game world is running on that Foundry server. Launch the world first.")
 			return
 		if code != 200:
-			failed.emit("That address answered with error %d. Is it a Foundry server?" % code)
+			if not try_next.call():
+				failed.emit("That address answered with error %d. Is it a Foundry server?" % code)
 			return
-		session = _session_from(headers)
-		if session == "":
-			failed.emit("That address didn't behave like a Foundry server (no session).")
+		var s := _session_from(headers)
+		if s == "":
+			if not try_next.call():
+				failed.emit("That address didn't behave like a Foundry server (no session).")
 			return
+		session = s
 		then.call())
 	if http.request(base_url + "/join") != OK:
-		failed.emit("Could not start connecting to " + base_url + ".")
+		http.queue_free()
+		if not try_next.call():
+			failed.emit("Could not start connecting to " + base_url + ".")
 
 
 # After a lost connection: back in with the session we had, or (fresh) by logging in anew, as
@@ -539,13 +564,33 @@ func _new_http() -> HTTPRequest:
 	return http
 
 
+static func has_scheme(text: String) -> bool:
+	var low := text.strip_edges().to_lower()
+	return low.begins_with("http://") or low.begins_with("https://")
+
+
+# Whether a URL is plain http to another computer (not localhost, 127.0.0.1 or ::1).
+static func is_remote_http(url: String) -> bool:
+	if not url.to_lower().begins_with("http://"):
+		return false
+	var host := url.substr(7).get_slice("/", 0).get_slice("?", 0).get_slice("#", 0)
+	if host.contains("@"):
+		host = host.get_slice("@", host.get_slice_count("@") - 1)
+	if host.begins_with("["):
+		host = host.get_slice("]", 0).substr(1)
+	else:
+		host = host.get_slice(":", 0)
+	host = host.to_lower()
+	return host != "" and not host in ["localhost", "127.0.0.1", "::1"]
+
+
 # "foundry.example.com" -> "http://foundry.example.com"; drops "/join", "/game" and trailing slashes.
-func _normalize(text: String) -> String:
+func _normalize(text: String, scheme := "http://") -> String:
 	var t := text.strip_edges()
 	if t == "":
 		t = "http://localhost:30000"
-	if not (t.begins_with("http://") or t.begins_with("https://")):
-		t = "http://" + t
+	if not has_scheme(t):
+		t = scheme + t
 	for suffix in ["/join", "/game"]:
 		if t.ends_with(suffix):
 			t = t.substr(0, t.length() - suffix.length())
