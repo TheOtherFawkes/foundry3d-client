@@ -37,6 +37,17 @@ module.exports = (data) => {
     return true;
   };
 
+  // Does the text say that this die heals? Only the clause the die stands in counts ("Heals d6 HP. d4 doses").
+  const healingDie = (text, die) => {
+    if (!text) return false;
+    const dieRe = new RegExp("\\b" + String(die).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\b", "i");
+    for (const clause of String(text).split(/[.;:!?\n]|, /)) {
+      if (!dieRe.test(clause)) continue;
+      if (/\b(heal|regain|recover|restore)/i.test(clause) && !/\b(damage|lose|loses|hurt|instead of)/i.test(clause)) return true;
+    }
+    return false;
+  };
+
   // The rest of the system's sheet buttons: its own function, and what it posts in chat.
   const load = (file) => import(foundry.utils.getRoute("systems/morkborg/module/" + file));
   const card = async (actor, run, nothing) => ({ text: (await globalThis.foundry3dCards(actor, run)).text || nothing });
@@ -328,7 +339,16 @@ module.exports = (data) => {
       dr, formula: plain ? "d20" : `d20+@abilities.${ability}.value`,
       title: plain ? "1d20" : `1d20 + ${abbrev}`,
       text: `d20${plain ? "" : `${signed(value) || " + 0"} (${abbrev})`} against DR ${dr}`,
-      cards: mods.map(([what, n]) => `${what}: ${t("MB.DR")} ${n > 0 ? "+" : ""}${n}`),
+      cards: (() => {
+        if (!mods.length) return [];
+        let sum = Number(base);
+        const parts = [`${t("MB.DR")} ${dr} = ${sum}`];
+        for (const [what, n] of mods) {
+          sum += n;
+          parts.push(`${n > 0 ? "+" : "-"} ${Math.abs(n)} ${what}`);
+        }
+        return [parts.join(" ") + (sum < 1 ? " (1 at least)" : "")];
+      })(),
     };
   }
 
@@ -746,6 +766,17 @@ module.exports = (data) => {
         if (s.text) x.say("attacker", s.text, true);
         return "end";
       }
+      if (!c && !s.area && !s.said) {
+        const cures = s.dice.filter((d) => healingDie(s.text, d));
+        if (cures.length === 1) {
+          s.said = true;
+          s.heals = true;
+          if (s.text) x.say("attacker", s.text, true);
+          s.die = cures[0];
+          s.dice = [];
+          return "effectRoll";
+        }
+      }
       return { ...ask(x, "attacker", s.name, s.text, [...s.dice.map((d, i) => ({ id: "roll:" + i, label: `Roll ${d}` })), { id: "keep", label: "Done" }]), basic: "" };
     },
     // On an area they are asked first: if it hurts, whoever is in it gets out of the way, or takes it on
@@ -783,7 +814,7 @@ module.exports = (data) => {
         return "effectRoll";
       }
       const omens = omenChoices(attacker, "after", [["reroll", "Roll it again"]]);
-      if (s.area && !c && !omens.length) c = s.heals ? "heal" : "keep"; // (they said what it is for before it was rolled)
+      if ((s.area || s.said) && !c && !omens.length) c = s.heals ? "heal" : "keep"; // (they said what it is for before it was rolled)
       if (c === "damage" || c === "heal") {
         if (!x.targets.length && !s.area) await change(x, -1, c === "heal" ? s.amount : -s.amount);
         for (const o of x.targets) await change(x, o.index, c === "heal" ? s.amount : -s.amount);
@@ -791,7 +822,7 @@ module.exports = (data) => {
       if (c) return s.dice.length ? "effectAsk" : "end";
       const whom = namesOf(x, s.area ? "nobody you can see" : "yourself");
       return { ...ask(x, "attacker", `${s.name}: ${s.amount}`, "", [
-        ...(s.area ? [] : [{ id: "damage", label: `${s.amount} ${t("MB.Damage")} to ${whom}` }]),
+        ...(s.area || s.said ? [] : [{ id: "damage", label: `${s.amount} ${t("MB.Damage")} to ${whom}` }]),
         ...(!s.area || s.heals ? [{ id: "heal", label: `Heal ${whom} by ${s.amount}` }] : []),
         { id: "keep", label: s.heals ? "Leave it" : "Neither: it is only a number" },
         ...omens,

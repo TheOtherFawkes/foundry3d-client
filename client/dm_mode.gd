@@ -246,7 +246,7 @@ var selection: Array = []      # every selected enemy id (box or Shift+click)
 var rings: Array = []          # one ring per selected enemy
 var box_start = null           # screen point where a selection box began
 var box_rect: ColorRect
-var target_mode := false       # "Attack..." pressed: the next click picks a player
+var target_mode := false       # "Attack..." pressed: the next click picks a character or creature
 var sheet_label: Label         # the selected enemy's stats
 var aiming := {}               # an ability waiting for its targets: {by, ability, name, targets}; {} = none
 var enemy_ranges := {}         # enemy id -> how far its own attack reaches (reach.gd), from the rules bot
@@ -5205,15 +5205,21 @@ func _stop_glide() -> void:
 
 # ---------------- GM mode: enemies ----------------
 
-# A right click in Play mode: attack the player there, else move the selection.
+# A right click in Play mode: attack the player there if the picked creatures
+# are all hostile, else move the selection.
 func _gm_right_click(screen: Vector2) -> void:
 	var p = _floor_point(screen)
 	if p != null and gm_tool == "select":
 		target_mode = false
 		_stop_aiming()
 		var uid: String = picker.player_at(screen)
-		if uid != "" and not selection.is_empty():
-			_order_attack(uid)
+		var go := uid != "" and not selection.is_empty()
+		if go:
+			for id in _orderable():
+				if enemies[id].get("attitude", -1) != -1:
+					go = false
+		if go:
+			_order_attack({"userId": uid})
 		else:
 			_order_move(p)
 
@@ -5366,8 +5372,8 @@ func _build_creature_box(box: VBoxContainer) -> void:
 			return
 		_use_gm_tool("select")
 		target_mode = true
-		_gm_status("Click a player to attack (%s cancels)." % InputActions.key_text("cancel")))
-	attack_button.tooltip_text = "Then click a player: the picked creatures go there and attack. The same as a right click on the player."
+		_gm_status("Click a character or creature to attack (%s cancels)." % InputActions.key_text("cancel")))
+	attack_button.tooltip_text = "Then click a character or creature: the picked ones go there and attack. For hostile creatures a right click on a player does the same. Neutral and friendly ones only walk there."
 	creature_rolls = row
 	creature_buttons["status"] = _button(row, "Status effects...", open_status)
 	creature_buttons["status"].tooltip_text = "Puts Foundry's status effects, such as stunned or poisoned, on the picked creatures and characters, and takes them off."
@@ -6390,11 +6396,11 @@ func _gm_input(event: InputEvent) -> bool:
 				return true
 			if target_mode:
 				target_mode = false
-				var uid: String = picker.player_at(event.position)
-				if uid != "":
-					_order_attack(uid)
+				var it: Dictionary = picker.char_at(event.position)
+				if not it.is_empty():
+					_order_attack(it)
 				else:
-					_gm_status("No player there. Press Attack again and click a player.")
+					_gm_status("Nobody there. Press Attack again and click a character or creature.")
 				return true
 			var on: Dictionary = picker.press(event.position, event.double_click, Input.is_action_pressed("select_add"), true)
 			if on.get("t", "") == "laid":
@@ -6768,25 +6774,30 @@ func _reaches(id: String, from: Vector3, q: Vector3) -> bool:
 	return Reach.judge(reach, from.distance_to(q), not view.blocks_line(from, q))["ok"]
 
 
-# Right click on a player (or Attack... then a click): the selected enemies attack
-# them, from where they stand if they reach that far, else they go there first.
-func _order_attack(uid: String) -> void:
+# Right click on a player or a creature (or Attack... then a click): the selected
+# enemies attack them, from where they stand if they reach that far, else they go there first.
+func _order_attack(them: Dictionary) -> void:
 	if not can_defend:
 		_gm_status("There are no attack rules for this game system.")
 		return
 	var ids := _orderable()
+	if them.has("id"):
+		ids.erase(them["id"])  # a creature never attacks itself
 	if ids.is_empty():
+		_gm_status("Pick who attacks first, then click whom.")
 		return
-	var q: Vector3 = (others[uid]["node"] as Node3D).position
+	var att: Variant = them["userId"] if them.has("userId") else {"id": them["id"]}
+	var q: Vector3 = (_node_of(them) as Node3D).position
 	var orders := []
 	var walk := []
 	for id in ids:
 		var here: Vector3 = (enemies[id]["node"] as Node3D).position
 		if _reaches(id, here, q):
-			orders.append({"id": id, "path": [], "attack": uid, "light": _light_pair(here, q)})
+			orders.append({"id": id, "path": [], "attack": att, "light": _light_pair(here, q)})
 		else:
 			walk.append(id)
-	var text := "Attacking %s ..." % str(others[uid].get("name", "the player"))
+	var name := str(others[them["userId"]].get("name", "the player")) if them.has("userId") else str(enemies[them["id"]].get("name", "the creature"))
+	var text := "Attacking %s ..." % name
 	if walk.is_empty():
 		_send_orders(orders, text)
 		return
@@ -6795,11 +6806,11 @@ func _order_attack(uid: String) -> void:
 	var pf := Pathfind.new(view)
 	var ok := await pf.ready(get_tree(), not walk.all(_opens_doors))
 	walk = walk.filter(func(i): return enemies.has(i))
-	if not ok or here != loaded_scene or not others.has(uid):
+	if not ok or here != loaded_scene or _node_of(them) == null:
 		return
 	_clear_stops()
 	_work_from = Time.get_ticks_msec()
-	q = (others[uid]["node"] as Node3D).position
+	q = (_node_of(them) as Node3D).position
 	var standing := _standing(pf, walk)
 	pf.doors = walk.any(_opens_doors)
 	var free := pf.places(q, walk.size() * 2 + 8, standing)
@@ -6834,7 +6845,7 @@ func _order_attack(uid: String) -> void:
 		var end: Vector3 = path[-1] if not path.is_empty() else from
 		var order := _order(id, from, path)
 		if _reaches(id, end, q):
-			order["attack"] = uid
+			order["attack"] = att
 			order["light"] = _light_pair(end, q)
 		elif not way["reached"]:
 			var why := pf.why(way)

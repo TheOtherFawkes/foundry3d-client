@@ -156,6 +156,8 @@ Moving characters as the GM (Play mode, Select): drag a player's character, a cr
 3. The dice are rolled in Foundry by the system's rules, and show up in its chat and, with the dice themselves, on everyone's screen. **T** opens chat and dice with every roll so far (the DM has the window Chat and dice, and the rolls also in the Combat window). There everybody can write, whisper, roll dice of their own (for everyone, or secretly for the DM) and draw from Foundry's roll tables. A player gets the tables they have at least Observer permission for in Foundry; give it there to share one. The DM can hide rolls: **Players see new rolls** in the Combat window for all of them, **Hide roll** on the "Waiting for ..." line for one, **Hide from players** for a roll already made. Players then see only what comes of it, such as damage, and it is whispered in Foundry's chat.
 4. Everyone sees who the game waits for. The GM can call the attack off, or play a disconnected player's character (Play as) and answer for it.
 5. The 3D client animates the result. The DM can undo it in the Combat window.
+- Creatures can attack each other: the GM picks one in Play mode, presses Attack... and clicks a character or another creature. A right click on a player attacks only with hostile ones.
+- While a fight is on, creatures that are not in the turn order wait. The GM can move them, press "Act now", or add them to the fight.
 
 ## Movement and scenes
 

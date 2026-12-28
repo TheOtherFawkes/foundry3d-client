@@ -4575,6 +4575,7 @@ async function handle(from, msg) {
         const attacker = await targetRef(scene, { targetUserId: by.userId, targetId: by.id });
         const [kind, ...rest] = String(msg.ability || "").split(":");
         const itemId = rest.join(":");
+        if (attacker.enemy && kind !== "test" && waitsOutside(scene, attacker.tokenId)) throw new Error(attacker.name + OUTSIDE);
         const mine = turnOfRef(scene, attacker);
         const own = (await foundry(Buttons.kept, attacker))[String(msg.ability || "")];
         if (own?.s) {
@@ -6687,6 +6688,10 @@ const turnFor = (scene, tokenId) => {
   // (also one from outside that acts now, or waits)
   return turn.order.some((o) => o.tokenId === tokenId) || [turn, ...turn.waiting].some((f) => (f.player || f.enemy)?.tokenId === tokenId) ? turn : null;
 };
+
+// A fight is on in this scene and this creature isn't in it: it waits.
+const waitsOutside = (scene, tokenId) => !!turnIn(scene) && !turnFor(scene, tokenId);
+const OUTSIDE = " isn't in this fight. Press \"Act now\", or add it to the fight.";
 // The fight that this user's character (or the token the GM plays) is in.
 const turnOf = (userId) => {
   const s = actingSession(userId);
@@ -7203,6 +7208,10 @@ async function planOrder(sc, order, positions, notes) {
   // From where the DM sees it: it may still be on its way somewhere.
   const from = cleanPath([order.from])[0] || [e.x, e.z, e.y || 0];
   let path = cleanPath(order.path);
+  if ((order.attack || order.strike) && waitsOutside(sc.name, id)) {
+    notes.push(e.name + OUTSIDE);
+    if (!path.length) return null; else order = { ...order, attack: null, strike: null };
+  }
   if (!path.length && !order.attack && !order.strike) { notes.push(e.name + " got no usable way."); return null; }
   let short = false;
   const b = sc.beings.get(id), opens = !b || behave.opens(b);
@@ -7467,24 +7476,38 @@ async function runEnemyOrders(sc, orders, positions, notes) {
     // Stopped short: what was measured for the end of the way doesn't hold there.
     if (p.short) notes.push(p.e.name + " didn't get there, so no attack yet.");
     else if (p.order.strike) await p.order.strike();
-    else await enemyAttack(sc, p.id, p.e.name, { x: p.at[0], z: p.at[1] }, String(p.order.attack), notes, p.order.light);
+    else await enemyAttack(sc, p.id, p.e.name, { x: p.at[0], z: p.at[1] }, p.order.attack, notes, p.order.light);
   }
 }
 
-async function enemyAttack(sc, id, name, at, targetUserId, notes, rawLight, by) {
+async function enemyAttack(sc, id, name, at, victim, notes, rawLight, by) {
   const turn = turnIn(sc.name);
-  const s = sessions.get(targetUserId);
-  if (!s) { notes.push("That player has left."); return; }
-  if (s.scene !== sc.name) { notes.push(s.character.name + " is in another scene."); return; }
-  await flushMoves(); // the player's latest steps
-  const pos = await foundry(F.tokenPosition, { sceneId: s.sceneId, tokenId: s.tokenId });
-  if (!pos) { notes.push("That player has left."); return; }
+  const turnPlayer = turn && turn.enemy && turn.enemy.id === id ? turn.enemy : null;
+  let pos = null;
+  if (victim && typeof victim === "object") {
+    if (victim.id === id) { notes.push(name + " can't attack itself."); return; }
+  } else {
+    const s = sessions.get(String(victim || ""));
+    if (!s) { notes.push("That player has left."); return; }
+    if (s.scene !== sc.name) { notes.push(s.character.name + " is in another scene."); return; }
+    await flushMoves(); // the player's latest steps
+    pos = await foundry(F.tokenPosition, { sceneId: s.sceneId, tokenId: s.tokenId });
+    if (!pos) { notes.push("That player has left."); return; }
+  }
   try {
-    await startAttack({
-      scene: sc.name, by, itemId: "", light: rawLight, attacker: enemyRef(id, name), target: playerRef(targetUserId),
-      turnPlayer: turn && turn.enemy && turn.enemy.id === id ? turn.enemy : null,
-      face: [{ tokenId: id, rot: Math.round(Math.atan2(-(pos.x - at.x), -(pos.z - at.z)) * 100) / 100 }],
-    });
+    if (victim && typeof victim === "object") {
+      const attacker = enemyRef(id, name), target = await targetRef(sc.name, { targetId: victim.id });
+      await startAttack({
+        scene: sc.name, by, itemId: "", light: rawLight, attacker, target, turnPlayer,
+        face: await facing(sc.name, attacker, target),
+      });
+    } else {
+      await startAttack({
+        scene: sc.name, by, itemId: "", light: rawLight, attacker: enemyRef(id, name), target: playerRef(String(victim || "")),
+        turnPlayer,
+        face: [{ tokenId: id, rot: Math.round(Math.atan2(-(pos.x - at.x), -(pos.z - at.z)) * 100) / 100 }],
+      });
+    }
   } catch (e) {
     notes.push(name + " can't attack: " + pageError(e).replace(name + ": ", ""));
   }
@@ -8663,9 +8686,11 @@ async function nextTurn(name, userId, enemyId, turnId = 0) {
 }
 
 // Is it this player's turn (or is turn-based mode off)?
+// Somebody plays a creature that isn't in the fight.
+const playsOutsider = (userId) => { const s = actingSession(userId); return !!s?.enemy && waitsOutside(s.scene, s.tokenId); };
 function mayAct(userId) {
   const turn = turnOf(userId);
-  if (!turn) return true;
+  if (!turn) return !playsOutsider(userId);
   if (turn.hold) return false; // the GM is just letting somebody else act
   // The GM playing a token acts on that token's turn: an enemy's, or its player's.
   const p = possessed.get(userId);
@@ -8692,7 +8717,7 @@ function maySteer(userId, v) {
 }
 function mayMove(userId) {
   const uid = possessed.get(userId)?.ownerId || userId;
-  return mayAct(userId) || !!(moveGrace && moveGrace.userId === uid && Date.now() < moveGrace.until);
+  return mayAct(userId) || !!(dms.has(userId) && playsOutsider(userId)) || !!(moveGrace && moveGrace.userId === uid && Date.now() < moveGrace.until);
 }
 
 // ---------- Triggers ----------
