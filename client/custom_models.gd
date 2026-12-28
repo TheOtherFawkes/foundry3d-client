@@ -339,6 +339,13 @@ func _finish_import(r: Dictionary) -> void:
 
 # ---------------------------------------------------------------- sharing
 
+func _size_of(id: String) -> int:
+	var f := FileAccess.open(CACHE_DIR.path_join(id + ".glb"), FileAccess.READ)
+	if f == null:
+		return 0
+	return f.get_length()
+
+
 # Has the rules bot store a model in Foundry unless it's there already; then calls done, or
 # if_not(why). A bot beside this game reads the file itself; another one gets it in pieces.
 func upload(id: String, done: Callable, if_not := Callable()) -> void:
@@ -354,7 +361,7 @@ func upload(id: String, done: Callable, if_not := Callable()) -> void:
 	if not FileAccess.file_exists(CACHE_DIR.path_join(id + ".glb")):
 		on_failed(id, "That model is missing on this computer: import it again.")
 		return
-	send.call({"type": "model-save", "id": id})
+	send.call({"type": "model-save", "id": id, "bytes": _size_of(id)})
 
 
 # One is on its way to Foundry.
@@ -402,7 +409,7 @@ func on_failed(id: String, why: String) -> void:
 func restart() -> void:
 	_file = null
 	if _upload_model != "":
-		send.call({"type": "model-save", "id": _upload_model})
+		send.call({"type": "model-save", "id": _upload_model, "bytes": _size_of(_upload_model)})
 
 
 # Another server, or none: what waited for this one is given up.

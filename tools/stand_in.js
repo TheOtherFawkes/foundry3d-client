@@ -117,6 +117,7 @@ Object.assign(globalThis, {
   CONST: { USER_ROLES: { GAMEMASTER: 4 }, DOCUMENT_OWNERSHIP_LEVELS: { OWNER: 3 }, TOKEN_DISPOSITIONS: { HOSTILE: -1, NEUTRAL: 0, FRIENDLY: 1 } },
   CONFIG: { statusEffects: [], Actor: { typeLabels: {} }, MB: { abilitySheetOrder: ["strength", "agility", "presence", "toughness"], armorTiers: {}, itemEquipmentTypes: [], handed: {}, weaponTypes: {} }, Canvas: { detectionModes: {} } },
   document: { createElement: () => ({ set innerHTML(t) { this.textContent = t.replace(/<[^>]*>/g, ""); } }) },
+  DOMParser: class { parseFromString(t) { return { body: { textContent: t.replace(/<[^>]*>/g, "") } }; } },
 });
 // The game system's own generator, as in characters.json.
 fs.writeFileSync(path.join(tmp, "generator.mjs"), `

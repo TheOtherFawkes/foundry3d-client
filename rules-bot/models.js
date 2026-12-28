@@ -36,6 +36,25 @@ class Models {
     return path.join(os.tmpdir(), `foundry3d-${id}-${String(from).replace(/\W/g, "")}.glb`);
   }
 
+  // Delete temp files of models, named foundry3d-<16 hex>-<user>.glb (as tempFile makes
+  // them). With `from`, only those of that user. A file whose id is in this.jobs (it is
+  // being stored) is kept. Files changed less than `age` milliseconds ago are kept.
+  // Any error is ignored.
+  clean(from = "", age = 0) {
+    try {
+      const user = String(from).replace(/\W/g, "");
+      const re = /^foundry3d-([0-9a-f]{16})-([A-Za-z0-9_]+)\.glb$/;
+      for (const n of fs.readdirSync(os.tmpdir())) {
+        const m = re.exec(n);
+        if (!m || (from && m[2] !== user) || this.jobs.has(m[1])) continue;
+        try {
+          if (Date.now() - fs.statSync(path.join(os.tmpdir(), n)).mtimeMs < age) continue;
+          fs.unlinkSync(path.join(os.tmpdir(), n));
+        } catch {}
+      }
+    } catch {}
+  }
+
   // Checks it and stores it. onPart(0 to 1).
   store(id, file, onPart = () => {}) {
     const running = this.jobs.get(id);

@@ -70,7 +70,8 @@ function install() {
     if (!html) return [];
     if (!gm) html = await allowed(html, game.users.get(userId));
     const editor = foundry.applications?.ux?.TextEditor?.implementation ?? globalThis.TextEditor;
-    return globalThis.f3dBlocks((await editor?.enrichHTML?.(html, { secrets: gm, relativeTo: of })) ?? html, gm);
+    const text = globalThis.f3dClean(html);
+    return globalThis.f3dBlocks((await editor?.enrichHTML?.(text, { secrets: gm, relativeTo: of })) ?? text, gm);
   };
 }
 

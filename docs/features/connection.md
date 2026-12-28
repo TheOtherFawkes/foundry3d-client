@@ -91,3 +91,18 @@ Folders: `client/` (Godot project), `rules-bot/` (Node + Playwright), `foundry-m
 - Messages: `log-hello` -> `log-ready`; `log-part {id, i, of, kind, session, n, data}` -> `log-got` / `log-again`; only to the bot's user (`recipients`).
 - **Builds use Godot's debug templates** (`build.sh`): release ones say nothing at all about script errors, so logs would miss them. About a tenth slower to work out a picture, drawing is the same. `RELEASE=1` = the old kind. Without the debug templates installed it builds the old kind and says so.
 - Check: `node tools/check_player_logs.js` (`BUILT=<folder of a build>`).
+
+### The bot asks the GM before something very big (owner's decision, built 2026-12-28, awaiting the owner's test)
+
+- **Owner's words:** size limits "send a prompt to the GM to ask permission". Nothing is refused by size alone, and GMs are never asked about their own files.
+- `rules-bot/permits.js`: `need(key, {name, title, text})` -> promise of yes/no, `allowed(key)`, `here(gm)` for a GM who joins later. The question is an ordinary `prompt` to every GM (ids from -3000000001 down); the first answer counts, until the bot restarts.
+- What asks (`MODEL_ASK`, `PICTURE_ASK`, `EYES_ASK` in `bot.js`, `ASK` in `player_logs.js`): a player's 3D model over 100 MB, a player's picture over 10 MB, a player's new eye height once 5000 are stored, a player's logs over 1 GB. A model waits for the answer by itself; a picture has to be sent again after a yes. Logs: the oldest are deleted until the GM says yes.
+- Big pictures from the web or Foundry have their own question (`big_pictures.js`, see `character-looks.md`).
+- Leftover pieces of model uploads are deleted: when one breaks off, when the player leaves, and at the bot's start when older than a day (`models.js clean`).
+
+### Protecting the GM's computer (audit, built 2026-12-28, awaiting the owner's test)
+
+- The bot's browser starts with Chromium's own sandbox; where a computer can't do that, without it, and the log says so (`openTab`).
+- Text from Foundry is cleaned before the bot's browser works on it (`journal.js f3dClean`): no scripts, frames, forms or event attributes. What is read out of a text goes through `DOMParser`, never `innerHTML` on the live page.
+- A rolled character that any player already owns is never shown as, or deleted with, untaken rolls (`charShow`, `charDrop`).
+- Feats that run a macro: see `combat.md`.

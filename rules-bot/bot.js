@@ -43,6 +43,7 @@ const Buttons = require("./buttons.js");
 const Imp = require("./sheet_import.js");
 const { Library } = require("./library.js");
 const Models = require("./models");
+const Permits = require("./permits.js");
 const { PlayerLogs } = require("./player_logs.js");
 const Systems = require("./systems.js");
 const { Music, cleanMix, cleanCombat } = require("./music.js");
@@ -107,9 +108,19 @@ async function startFoundry() {
 async function openTab() {
   const { chromium } = require("playwright");
   const profileDir = path.join(__dirname, ".browser-profile");
-  const context = await chromium.launchPersistentContext(profileDir, {
-    headless: !config.showBrowser,
-  });
+  let context;
+  try {
+    context = await chromium.launchPersistentContext(profileDir, {
+      headless: !config.showBrowser,
+      chromiumSandbox: true,
+    });
+  } catch (e) {
+    // The browser's own protection can't start on this computer, so try without it.
+    console.warn("The browser's own protection can't be used on this computer: " + (e && e.message ? e.message.split("\n")[0] : String(e)));
+    context = await chromium.launchPersistentContext(profileDir, {
+      headless: !config.showBrowser,
+    });
+  }
   try {
     await useTab(context, context.pages()[0] || (await context.newPage()));
   } catch (e) {
@@ -556,6 +567,7 @@ function tellHidden(userId) {
 
 // The asset library players download from (library.js).
 const models = new Models.Models((arg) => foundryLong(F.saveModel, arg, 300000), (arg) => foundry(F.modelFiles, arg));
+models.clean("", 24 * 3600 * 1000);
 const library = new Library(config.foundryUrl, (arg) => foundryLong(F.uploadLibraryFile, arg, 300000));
 
 // Music and ambience (music.js): everyone hears the mix, GMs see the playlists.
@@ -2552,7 +2564,7 @@ function senderOf(data, sender) {
 }
 
 // Logs that players' games send, for those who want that (client/log_sender.gd).
-const playerLogs = new PlayerLogs(process.env.FOUNDRY3D_LOGS || path.join(__dirname, "player-logs"), { send, people: () => foundry(Chat.people) });
+const playerLogs = new PlayerLogs(process.env.FOUNDRY3D_LOGS || path.join(__dirname, "player-logs"), { send, people: () => foundry(Chat.people), need: (key, q) => permits.need(key, q) });
 
 // Each player's messages are handled in the order they arrive.
 const queues = new Map(); // user id -> Promise
@@ -3955,6 +3967,10 @@ const newChars = NewCharacters({
   here: isHere,
   busy: () => [...making.keys(), ...[...sessions.keys()].filter(isHere)],
 });
+const MODEL_ASK = 100 * 1048576;
+const PICTURE_ASK = 10 * 1048576;
+const EYES_ASK = 5000;
+const permits = Permits({ send, gms: () => [...dms.keys()] });
 bigPictures = BigPictures({
   foundry, send,
   gms: () => [...dms.keys()],
@@ -4067,6 +4083,7 @@ async function handle(from, msg) {
           groupsTold.delete(from);
           console.log("DM joined: " + info.name);
           send({ to: from, type: "joined", role: "dm", name: info.name }); // what goes on in a scene comes with "scene-view"
+          permits.here(from);
           send({ to: from, type: "looks", list: [...sessions].map(([userId, s]) => lookOf(userId, s)) });
           send({ to: from, type: "turn-state", active: false });
           send(levelsMessage(from));
@@ -4596,7 +4613,10 @@ async function handle(from, msg) {
         break;
       }
       case "prompt-answer": {
-        if (bigPictures.has(Number(msg.id))) {
+        if (permits.has(Number(msg.id))) {
+          requireDm(from);
+          permits.answer(Number(msg.id), String(msg.choice || ""));
+        } else if (bigPictures.has(Number(msg.id))) {
           requireDm(from);
           await bigPictures.answer(Number(msg.id), String(msg.choice || ""));
         } else if (newChars.has(Number(msg.id))) {
@@ -4719,16 +4739,32 @@ async function handle(from, msg) {
         const key = String(msg.key || "");
         const y = msg.y === null ? null : Number(msg.y);
         if (!EYE_KEY.test(key) || (y !== null && !Number.isFinite(y))) throw new Error("That eye height is damaged.");
-        const run = eyeLock.then(async () => {
+        const run = (async () => {
+          // A new eye height, when the list is full (or the key is too long), needs the GM's say-so.
           const all = { ...(await eyesOf()) };
-          if (y === null) delete all[key];
-          else all[key] = Math.round(y * 10000) / 10000;
-          await foundry(F.saveEyes, { eyes: all });
-          eyeHeights = Promise.resolve(all);
-          send({ to: "all", type: "eyes", all: false, list: { [key]: y === null ? null : all[key] } });
-        });
-        eyeLock = run.catch(() => {});
-        await run;
+          if (!dms.has(from) && y !== null && !(key in all) && (Object.keys(all).length >= EYES_ASK || key.length > 300)) {
+            const name = (sessions.get(from) || {}).character?.name || "A player";
+            if (!(await permits.need(`eyes ${from}`, {
+              name,
+              title: "More eye heights?",
+              text: `${name} wants to add another eye height; ${Object.keys(all).length} are stored already. Allow it?`,
+            }))) {
+              send({ to: from, type: "error", message: "The GM didn't allow another eye height." });
+              return;
+            }
+          }
+          const inner = eyeLock.then(async () => {
+            const all = { ...(await eyesOf()) };
+            if (y === null) delete all[key];
+            else all[key] = Math.round(y * 10000) / 10000;
+            await foundry(F.saveEyes, { eyes: all });
+            eyeHeights = Promise.resolve(all);
+            send({ to: "all", type: "eyes", all: false, list: { [key]: y === null ? null : all[key] } });
+          });
+          eyeLock = inner.catch(() => {});
+          await inner;
+        })();
+        run.catch((e) => send({ to: from, type: "error", message: e.message }));
         break;
       }
       case "death-seen": {
@@ -6119,22 +6155,52 @@ async function handle(from, msg) {
             const file = models.local(id);
             if (await models.has(id)) send({ to: from, type: "model-saved", id });
             else if (file) store(file, false);
-            else send({ to: from, type: "model-want", id });
+            else {
+              const size = Number(msg.bytes) || 0;
+              if (!dms.has(from) && size > MODEL_ASK) {
+                const name = s?.character?.name || "A player";
+                permits.need(`model ${from} ${id}`, {
+                  name,
+                  title: "A large model?",
+                  text: `${name} wants to share a 3D model of ${Math.round(size / 1048576)} MB (above ${MODEL_ASK / 1048576} MB the GM is asked). Allow it?`,
+                }).then((ok) => {
+                  if (ok) send({ to: from, type: "model-want", id });
+                  else failed(new Error("The GM didn't allow this model."));
+                });
+              } else send({ to: from, type: "model-want", id });
+            }
             break;
           }
           const total = Math.round(Number(msg.total));
           const index = Math.round(Number(msg.index));
           const file = models.tempFile(id, from);
           if (index === 0) {
+            if (!dms.has(from) && total * 30000 > MODEL_ASK + 30000 && !permits.allowed(`model ${from} ${id}`)) {
+              const name = s?.character?.name || "A player";
+              permits.need(`model ${from} ${id}`, {
+                name,
+                title: "A large model?",
+                text: `${name} wants to share a 3D model of ${Math.round(total * 30000 / 1048576)} MB (above ${MODEL_ASK / 1048576} MB the GM is asked). Allow it?`,
+              });
+              throw new Error("The GM is asked first, because the model is large. Try again once they have allowed it.");
+            }
+            models.clean(from);
             fs.writeFileSync(file, "");
             s.modelUpload = { id: String(msg.uploadId || ""), model: id, next: 0 };
           }
           const up = s.modelUpload;
           if (!up || up.id !== String(msg.uploadId || "") || up.model !== id || index !== up.next || !(index < total)) {
             s.modelUpload = null;
+            if (!up || up.id === String(msg.uploadId || "")) models.clean(from);
             throw new Error("Part of the model got lost. Try again.");
           }
-          fs.appendFileSync(file, Buffer.from(String(msg.data || ""), "base64"));
+          const part = Buffer.from(String(msg.data || ""), "base64");
+          if (part.length > 30000) {
+            s.modelUpload = null;
+            models.clean(from);
+            throw new Error("Part of the model got lost. Try again.");
+          }
+          fs.appendFileSync(file, part);
           if (++up.next < total) break;
           s.modelUpload = null;
           store(file, true);
@@ -6198,13 +6264,28 @@ async function handle(from, msg) {
           const total = Math.round(Number(msg.total));
           const index = Math.round(Number(msg.index));
           if (!(index >= 0 && index < total)) throw new Error("Part of the file got lost. Try again.");
-          if (index === 0) s[slot] = { id: String(msg.uploadId || ""), name, total, parts: [], bytes: 0 };
+          if (index === 0) {
+            if (picture && !dms.has(from) && total * 30000 > PICTURE_ASK + 30000 && !permits.allowed(`picture ${from}`)) {
+              const name = s?.character?.name || "A player";
+              permits.need(`picture ${from}`, {
+                name,
+                title: "A large picture?",
+                text: `${name} wants to share a picture of ${Math.round(total * 30000 / 1048576)} MB (above ${PICTURE_ASK / 1048576} MB the GM is asked). Allow it?`,
+              });
+              throw new Error("The GM is asked first, because the file is large. Try again once they have allowed it.");
+            }
+            s[slot] = { id: String(msg.uploadId || ""), name, total, parts: [], bytes: 0 };
+          }
           const up = s[slot];
           if (!up || up.id !== String(msg.uploadId || "") || up.name !== name || index !== up.parts.length) {
             s[slot] = null;
             throw new Error("Part of the file got lost. Try again.");
           }
           const part = Buffer.from(String(msg.data || ""), "base64");
+          if (part.length > 30000) {
+            s[slot] = null;
+            throw new Error("Part of the file got lost. Try again.");
+          }
           up.bytes += part.length;
           up.parts.push(part);
           if (up.parts.length < up.total) break;
@@ -9861,6 +9942,7 @@ async function sendAllToSpawn(sc, spots, going) {
 // until they rejoin or the GM removes it. A GM may play it meanwhile ("Play as").
 function onUserConnection(userId, connected) {
   if (connected) return;
+  models.clean(userId);
   aims.get(userId)?.done(null);
   if (rolled.has(userId)) dropRolls(userId);
   if (making.delete(userId)) tellMaking();

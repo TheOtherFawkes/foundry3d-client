@@ -18,6 +18,25 @@ module.exports = (data) => {
     return run;
   };
 
+  // A rollMacro may only run when no player can change it: its author must be
+  // a GM, its default ownership must be below 3, and nobody with a lower
+  // role may hold ownership 3 on it. A name that names no macro runs nothing.
+  const macroSafe = (name) => {
+    if (name.includes(",")) return true;
+    let macro = game.macros.find((m) => m.name === name);
+    if (!macro) return true;
+    const GM = CONST.USER_ROLES.GAMEMASTER;
+    let user = null;
+    if (typeof macro.author === "string") user = game.users?.get?.(macro.author) ?? null;
+    else if (macro.author && typeof macro.author === "object") user = game.users?.get?.(macro.author.id) ?? macro.author;
+    if (!user || user.role < GM) return false;
+    if (!(macro.ownership?.default < 3)) return false;
+    for (const u of game.users ?? []) {
+      if (u.role < GM && macro.ownership?.[u.id] === 3) return false;
+    }
+    return true;
+  };
+
   // The rest of the system's sheet buttons: its own function, and what it posts in chat.
   const load = (file) => import(foundry.utils.getRoute("systems/morkborg/module/" + file));
   const card = async (actor, run, nothing) => ({ text: (await globalThis.foundry3dCards(actor, run)).text || nothing });
@@ -649,6 +668,10 @@ module.exports = (data) => {
       }
       x.out.worked = true;
       if (item?.system?.rollMacro) {
+        if (!macroSafe(item.system.rollMacro)) {
+          x.say("attacker", `The macro "${item.system.rollMacro}" was not run: a player can change it. The GM can make it their own in Foundry.`, true);
+          return "end";
+        }
         const m = await load("actor/feats.js");
         const r = await alone(() => card(attacker, () => m.useFeat(attacker, item.id), ""));
         if (r.text) x.say("attacker", r.text, true);

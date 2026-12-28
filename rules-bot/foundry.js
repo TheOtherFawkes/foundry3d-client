@@ -2306,7 +2306,9 @@ async function charCreate({ userId, name, type, choice, rules, npc, attitude, as
 
 // The finished roll a player hasn't taken yet, with what to show of it, or null.
 async function charShow({ userId }) {
-  const actor = game.actors.find((a) => a.getFlag("foundry3d", "draftChoice") && String(a.getFlag("foundry3d", "draft") || "").startsWith(userId + " "));
+  // A character any player owns is never an untaken roll.
+  const skip = (a) => game.users.some((u) => u.role < CONST.USER_ROLES.GAMEMASTER && a.ownership?.[u.id] === 3);
+  const actor = game.actors.find((a) => !skip(a) && a.getFlag("foundry3d", "draftChoice") && String(a.getFlag("foundry3d", "draft") || "").startsWith(userId + " "));
   if (!actor) return null;
   const draft = actor.getFlag("foundry3d", "draft");
   let hud = null; // hit points, tests and resources, by the game system's rules
@@ -2315,10 +2317,10 @@ async function charShow({ userId }) {
   } catch (e) {
     console.error("The rules module's hud failed: " + e.message);
   }
-  const el = document.createElement("div");
   const plain = (html) => {
-    el.innerHTML = String(html || "").replace(/\s+/g, " ").replace(/<\/(p|div|li|h\d)>|<br\s*\/?>/gi, "\n");
-    return el.textContent.replace(/[^\S\n]+/g, " ").replace(/\s*\n\s*/g, "\n").trim();
+    const markup = String(html || "").replace(/\s+/g, " ").replace(/<\/(p|div|li|h\d)>|<br\s*\/?>/gi, "\n");
+    return new DOMParser().parseFromString(markup, "text/html").body.textContent
+      .replace(/[^\S\n]+/g, " ").replace(/\s*\n\s*/g, "\n").trim();
   };
   const text = actor.system?.description;
   return {
@@ -2350,10 +2352,12 @@ async function charKeep({ userId, id, name, assign }) {
 // Throws away rolled characters nobody took: of one player (userId), or all of them;
 // keep = the roll that stays; finished: only those that were cut off in the middle go.
 async function charDrop({ userId = "", keep = "", finished = false }) {
-  const whole = finished ? game.actors.filter((a) => a.getFlag("foundry3d", "draftChoice")).map((a) => a.getFlag("foundry3d", "draft")) : [];
+  // A character any player owns is never an untaken roll.
+  const skip = (a) => game.users.some((u) => u.role < CONST.USER_ROLES.GAMEMASTER && a.ownership?.[u.id] === 3);
+  const whole = finished ? game.actors.filter((a) => !skip(a) && a.getFlag("foundry3d", "draftChoice")).map((a) => a.getFlag("foundry3d", "draft")) : [];
   const old = game.actors.filter((a) => {
     const draft = String(a.getFlag("foundry3d", "draft") || "");
-    return draft && draft !== keep && !whole.includes(draft) && (!userId || draft.startsWith(userId + " "));
+    return draft && draft !== keep && !whole.includes(draft) && (!userId || draft.startsWith(userId + " ")) && !skip(a);
   });
   for (const a of old) await a.delete();
 }

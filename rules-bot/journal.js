@@ -57,6 +57,25 @@ function install() {
     return { img: img[0]?.src || "", text: words.trim() };
   };
 
+  // Foundry's HTML without anything that can run code.
+  globalThis.f3dClean = (html) => {
+    const doc = new DOMParser().parseFromString(String(html ?? ""), "text/html");
+    const BAD = /^(script|style|iframe|frame|object|embed|link|meta|base|form|svg|math|template)$/i;
+    for (const el of doc.querySelectorAll("*")) {
+      if (BAD.test(el.tagName || "")) {
+        el.remove();
+        continue;
+      }
+      for (const a of [...el.attributes]) {
+        if (a.name.startsWith("on") || a.name === "srcdoc" || a.name === "style") el.removeAttribute(a.name);
+        else if (["href", "src", "action", "formaction", "xlink:href", "srcset", "poster"].includes(a.name)) {
+          const v = a.value.replace(/[\s\u0000-\u001F\u007F]/g, "").toLowerCase();
+          if (/^(javascript:|vbscript:|data:text)/.test(v)) el.removeAttribute(a.name);
+        }
+      }
+    }
+    return doc.body.innerHTML;
+  };
   // Foundry's HTML -> what the game shows, in order: [{ h: heading } | { t: BBCode } | { img: path, cap }].
   globalThis.f3dBlocks = (html, gm) => {
     const out = [];
@@ -162,7 +181,10 @@ async function read({ id, userId, gm }) {
   for (const p of pages) {
     if (pages.length > 1 && p.title?.show !== false) out.push({ h: p.name.replace(/\[/g, "[lb]"), n: p.title?.level || 1 });
     if (p.type === "image" && p.src) out.push({ img: p.src, cap: p.image?.caption || "" });
-    else if (p.text?.content) out.push(...globalThis.f3dBlocks((await editor?.enrichHTML?.(p.text.content, { secrets: !!gm, relativeTo: p })) ?? p.text.content, !!gm));
+    else if (p.text?.content) {
+      const text = globalThis.f3dClean(p.text.content);
+      out.push(...globalThis.f3dBlocks((await editor?.enrichHTML?.(text, { secrets: !!gm, relativeTo: p })) ?? text, !!gm));
+    }
     else if (p.type !== "text" && p.type !== "image") out.push({ t: `[i]This page is a ${p.type}, which only Foundry itself can show.[/i]` });
   }
   return { id, name: d.pages ? d.name : pages[0].name, list: out };

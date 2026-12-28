@@ -12,11 +12,15 @@ const MOST_TEXT = 200 * 1024 * 1024;
 const KEEP = 60; // files per player
 const PIECE = 30000;
 
+const ASK = 1024 * 1024 * 1024; // bytes over which the logs of one folder ask before the oldest are deleted
+
 class PlayerLogs {
-  // send(message); people() -> [{ id, name }]
-  constructor(folder, { send, people }) {
-    Object.assign(this, { folder, send, people });
+  // send(message); people() -> [{ id, name }]; need(key, q) -> Promise of true/false; ask = the byte limit to compare with
+  constructor(folder, { send, people, need, ask }) {
+    Object.assign(this, { folder, send, people, need, ask: ask || ASK });
     this.coming = new Map(); // user id -> the log on its way from them
+    this.yes = new Set(); // folders the GM said yes to keep more than ASK
+    this.asked = new Set(); // folders whose need has already been called
   }
 
   // True: the message was one of ours.
@@ -55,6 +59,29 @@ class PlayerLogs {
     const all = fs.readdirSync(dir).filter((f) => f.endsWith(".log")).sort();
     for (const f of all.slice(0, Math.max(0, all.length - KEEP))) if (f !== file) fs.unlinkSync(path.join(dir, f));
     console.log("A player's log came in: " + path.join(path.basename(dir), file));
+    this.sizeRule(dir, file);
+  }
+
+  // After the new file: if the folder's logs are over ask and it has not said yes, ask, then delete the oldest (never the new file) until they fit.
+  sizeRule(dir, file) {
+    if (this.total(dir) <= this.ask || this.yes.has(path.basename(dir))) return;
+    const name = path.basename(dir);
+    if (this.need && !this.asked.has(name)) {
+      this.asked.add(name);
+      this.need(`logs ${name}`, { name: name, title: "Many logs?", text: `The logs of ${name} take more than 1024 MB on this computer. Keep more? Otherwise the oldest are deleted.` }).then((ok) => { if (ok) this.yes.add(name); });
+    }
+    while (this.total(dir) > this.ask && !this.yes.has(name)) {
+      const victim = fs.readdirSync(dir).filter((f) => f.endsWith(".log") && f !== file).sort()[0];
+      if (!victim) break;
+      fs.unlinkSync(path.join(dir, victim));
+    }
+  }
+
+  // The bytes the folder's .log files take.
+  total(dir) {
+    let t = 0;
+    for (const f of fs.readdirSync(dir).filter((f) => f.endsWith(".log"))) t += fs.statSync(path.join(dir, f)).size;
+    return t;
   }
 }
 
