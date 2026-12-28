@@ -41,11 +41,14 @@ var _login := []         # [id, name, password] we got in with, for going back i
 var _again := false      # going back in with the session we had
 var _http: HTTPRequest = null
 var gms := {}            # user id -> Gamemaster or Assistant (the bot may be either), from the user list
+var _has_list := false   # any user list was received from this server
+var _no_list := false    # server never gave a user list: believe senders as before
 var _bot := ""           # the rules bot's user, known from its messages: ours go only to it
 var _told := false       # this server says who sent a message
 var _looking := false   # the user list is being read again; what came meanwhile: _held
 var _held: Array = []
 var _looked := 0         # when the user list was last read again (_look_again)
+var _looker: Node = null
 var _part := {}          # a message that comes in pieces: {id, n: how many are here, data}
 var _said := {}          # what the log was told already
 var _silence := 0.0      # seconds without anything from the server
@@ -58,6 +61,10 @@ var _silence_max := 60.0 # more than that, and nobody is there any more (the ser
 
 func fetch_users(url_text: String) -> void:
 	close()
+	gms = {}
+	_has_list = false
+	_no_list = false
+	_looked = 0
 	base_url = _normalize(url_text)
 	DebugLog.hide_server(base_url)
 	session = ""
@@ -168,6 +175,8 @@ func twin() -> Node:
 	o.base_url = base_url
 	o.session = session
 	o.gms = gms.duplicate()
+	o._has_list = _has_list or not gms.is_empty()
+	o._no_list = _no_list
 	o._login = _login.duplicate()
 	return o
 
@@ -192,7 +201,12 @@ func close() -> void:
 	_acks.clear()
 	_bot = ""
 	_told = false
+	_looking = false
 	_held = []
+	if is_instance_valid(_looker):
+		_looker.close()
+		_looker.queue_free()
+	_looker = null
 	if is_instance_valid(_http):
 		_http.cancel_request()
 		_http.queue_free()
@@ -352,8 +366,9 @@ func _is_from_bot(args: Array) -> bool:
 	var sender := str(args[-1]) if args.size() > 1 and args[-1] is String else ""
 	if sender != "":
 		_told = true
-		if not gms.get(sender, true):  # (somebody the list didn't have yet: a new user)
-			_say_once("Left out a message in the rules bot's name from user " + sender)
+		if not _no_list and not gms.get(sender, false):
+			if gms.has(sender):
+				_say_once("Left out a message in the rules bot's name from user " + sender)
 			_look_again(sender, args)
 			return false
 		if gms.get(sender, false):
@@ -371,36 +386,58 @@ func _is_from_bot(args: Array) -> bool:
 	return true
 
 
-# They may have become a Gamemaster since the user list was read: it is read anew, over a connection of its own.
-# What they said waits for it, and is only heard if they really are one.
+# They may have become a Gamemaster (or are a new user) since the user list was read:
+# read it anew, over a connection of its own. What they said waits for it.
 func _look_again(sender: String, args: Array) -> void:
+	if gms.has(sender) and _looked > 0 and Time.get_ticks_msec() < _looked + 20000:
+		return
 	if _looking:
 		if _held.size() < 1000:
 			_held.append(args)
 		return
-	if _looked > 0 and Time.get_ticks_msec() < _looked + 20000:
-		return
 	_looking = true
 	_held = [args]
 	var other: Node = (get_script() as GDScript).new()
+	_looker = other
 	add_child(other)
 	var end := func(_x = null):
 		if other.is_queued_for_deletion():
 			return
+		other.close()
 		other.queue_free()
+		if _looker == other:
+			_looker = null
 		_looking = false
 		var held := _held
 		_held = []
 		if other.gms.is_empty():
-			return  # no answer: the next message asks again
+			if not _has_list and gms.is_empty():
+				_no_list = true
+				_say_once("Foundry didn't send a user list; accepting messages without checking who sent them")
+				for a in held:
+					_on_event(MODULE_EVENT, a)
+			return  # no answer: drop held messages once a list was known
+		_has_list = true
+		_no_list = false
 		_looked = Time.get_ticks_msec()
 		for id in other.gms:
 			if other.gms[id] and not gms.get(id, false):
-				gms[id] = true
 				print("User %s is a Gamemaster now" % id)
+		gms = other.gms
+		var retry: Array = []
 		for a in held:
-			if gms.get(str(a[-1]), false):
+			var s := str(a[-1])
+			if gms.get(s, false):
 				_on_event(MODULE_EVENT, a)
+			elif not gms.has(s) and s != sender and retry.size() < 1000:
+				retry.append(a)
+			else:
+				_say_once("Left out a message in the rules bot's name from user " + s)
+		if not retry.is_empty():
+			_look_again(str(retry[0][-1]), retry[0])
+			for i in range(1, retry.size()):
+				if _held.size() < 1000:
+					_held.append(retry[i])
 	other.failed.connect(end)
 	other.users_received.connect(end)
 	other.fetch_users(base_url)
@@ -430,7 +467,7 @@ func _on_join_data(args: Array) -> void:
 	for a in data.get("activeUsers", []):
 		active_ids.append(str(a))
 	var users := []
-	gms.clear()
+	var new_gms := {}
 	for u in data.get("users", []):
 		if not u is Dictionary:
 			continue
@@ -440,7 +477,7 @@ func _on_join_data(args: Array) -> void:
 		var id := str(u.get("_id", u.get("id", "")))
 		if id == "":
 			continue
-		gms[id] = int(u.get("role", 0)) >= GAMEMASTER_ROLE - 1
+		new_gms[id] = int(u.get("role", 0)) >= GAMEMASTER_ROLE - 1
 		DebugLog.hide_user(str(u.get("name", "")))
 		users.append({
 			"id": id,
@@ -448,6 +485,10 @@ func _on_join_data(args: Array) -> void:
 			"active": active_ids.has(id) or bool(u.get("active", false)),
 			"gm": gm,
 		})
+	gms = new_gms
+	if not gms.is_empty():
+		_has_list = true
+		_no_list = false
 	users_received.emit(users)
 
 
