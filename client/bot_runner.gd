@@ -7,7 +7,7 @@
 #   Node:             a "node" folder next to the game (the builds ship a portable Node
 #                     there) or inside rules-bot, otherwise "node" on the PATH.
 # The builds ship rules-bot/node_modules too; from source, the first start runs
-# "npm install". Playwright's Chromium is downloaded once per computer, automatically.
+# "npm ci". Playwright's Chromium is downloaded once per computer, automatically.
 # Everything the bot prints goes to user://rules-bot.log.
 extends Node
 
@@ -83,9 +83,9 @@ func _start_later() -> void:
 
 
 func _launch(log_mode: FileAccess.ModeFlags) -> void:
-	var url: String = _login[0]
-	var bot_user: String = _login[1]
-	var bot_password: String = _login[2]
+	OS.unset_environment("FOUNDRY3D_URL")
+	OS.unset_environment("FOUNDRY3D_BOT_USER")
+	OS.unset_environment("FOUNDRY3D_BOT_PASSWORD")
 	_bot_ready = false
 	if bot_dir == "":
 		bot_dir = _find_bot_dir()
@@ -99,9 +99,6 @@ func _launch(log_mode: FileAccess.ModeFlags) -> void:
 	_log = FileAccess.open("user://rules-bot.log", log_mode)
 	if _log != null:
 		_log.seek_end()
-	OS.set_environment("FOUNDRY3D_URL", url)
-	OS.set_environment("FOUNDRY3D_BOT_USER", bot_user)
-	OS.set_environment("FOUNDRY3D_BOT_PASSWORD", bot_password)
 	OS.set_environment("FOUNDRY3D_CHILD", "1")
 	if DebugLog.folder_path() != "":
 		OS.set_environment("FOUNDRY3D_LOGS", DebugLog.folder_path().path_join("from players"))  # rules-bot/player_logs.js
@@ -114,7 +111,7 @@ func _launch(log_mode: FileAccess.ModeFlags) -> void:
 			break
 	_steps.clear()
 	if not DirAccess.dir_exists_absolute(bot_dir.path_join("node_modules/playwright")):
-		_steps.append(["Installing the rules bot (first start, takes a minute) ...", _npm_program(), _npm_args(["install", "--no-audit", "--no-fund"])])
+		_steps.append(["Installing the rules bot (first start, takes a minute) ...", _npm_program(), _npm_args(["ci", "--no-audit", "--no-fund"])])
 	# Playwright's Chromium is downloaded once per computer (about a minute); later this is a quick check.
 	# Not fatal: offline with the browser already there, the bot still starts.
 	_steps.append(["Checking the bot's browser (the first time it downloads, about a minute) ...", node_path, [bot_dir.path_join("node_modules/playwright/cli.js"), "install", "chromium"], true])
@@ -146,7 +143,16 @@ func _next_step() -> void:
 	_step_optional = step.size() > 3
 	status.emit(_step_label)
 	_write_log("> " + str(step[1]) + " " + " ".join(PackedStringArray(step[2])))
+	var starting_bot: bool = step[0] == "Starting the rules bot ..."
+	if starting_bot:
+		OS.set_environment("FOUNDRY3D_URL", _login[0])
+		OS.set_environment("FOUNDRY3D_BOT_USER", _login[1])
+		OS.set_environment("FOUNDRY3D_BOT_PASSWORD", _login[2])
 	var r := OS.execute_with_pipe(step[1], step[2], false)
+	if starting_bot:
+		OS.unset_environment("FOUNDRY3D_URL")
+		OS.unset_environment("FOUNDRY3D_BOT_USER")
+		OS.unset_environment("FOUNDRY3D_BOT_PASSWORD")
 	if r.is_empty():
 		failed.emit("Could not run " + str(step[1]) + ".")
 		return
