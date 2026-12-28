@@ -3960,6 +3960,7 @@ bigPictures = BigPictures({
   gms: () => [...dms.keys()],
   sessions: () => sessions,
   who: (user) => userNames.get(user) || sessions.get(user)?.character.name || "",
+  players: (id) => playersOf(id),
 });
 
 // A new character (make(assign) makes it) enters the scene, with its player in it, in place of the one they
@@ -4062,11 +4063,11 @@ async function handle(from, msg) {
         if (info.isGM) {
           // Gamemaster users get the DM layer: no character or token.
           dms.set(from, { name: info.name });
-          bigPictures.here(from);
           whereSent.delete(from);
           groupsTold.delete(from);
           console.log("DM joined: " + info.name);
           send({ to: from, type: "joined", role: "dm", name: info.name }); // what goes on in a scene comes with "scene-view"
+          bigPictures.here(from);
           send({ to: from, type: "looks", list: [...sessions].map(([userId, s]) => lookOf(userId, s)) });
           send({ to: from, type: "turn-state", active: false });
           send(levelsMessage(from));

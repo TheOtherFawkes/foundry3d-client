@@ -335,8 +335,13 @@ func _stale(key: String) -> bool:
 
 # Downloads the files of these keys that aren't here; cb runs when all are done
 # (or found missing). Returns false (and cb won't run) when nothing was needed.
-func ensure(keys: Array, cb: Callable) -> bool:
+func ensure(keys: Array, cb: Callable, look := false) -> bool:
 	var need := missing(keys)
+	if not look:
+		for k in need:
+			_look_keys.erase(k)
+			_big_stopped.erase(k)
+			_big_reported.erase(k)
 	if need.is_empty() or base_url == "":
 		return false
 	_jobs.append({"keys": need, "cb": cb, "req": "", "asked": false, "replies": 0, "deadline": 0.0})
@@ -476,7 +481,7 @@ func _done(result: int, code: int, headers: PackedStringArray, _body: PackedByte
 		DirAccess.remove_absolute(path + ".part")
 		_queue.erase(key)
 		_batch.erase(key)
-		_big_stopped[key] = true
+		_big_stopped[key] = expect if expect > 0 else 0
 		if not _big_reported.has(key):
 			_big_reported[key] = true
 			send.call({"type": "picture-big", "path": _picture_path(key), "bytes": expect if expect > 0 else 0})
@@ -534,6 +539,13 @@ func _done(result: int, code: int, headers: PackedStringArray, _body: PackedByte
 				failed_changed.emit(_errors.size())
 	_check_jobs()
 	_pump()
+
+
+# Reports every picture that is still stopped once more: the rules bot may have restarted and forgotten them.
+func report_big_again() -> void:
+	for key in _big_stopped.keys():
+		var path := _picture_path(key)
+		send.call({"type": "picture-big", "path": path, "bytes": _big_stopped[key]})
 
 
 # Counts a failed try. True: it is in the queue again, after a wait.
@@ -712,12 +724,12 @@ func want_look(need: Array) -> void:
 		return
 	for k in fresh:
 		_look_wait[k] = true
-		if (str(k).begins_with("files/") or str(k).begins_with("web/")) and not FileAccess.file_exists(local_path(str(k))):
+		if str(k).begins_with("files/") or str(k).begins_with("web/"):
 			_look_keys[k] = true
 	ensure(fresh, func():
 		for k in fresh:
 			_look_wait.erase(k)
-		refresh_avatars())
+		refresh_avatars(), true)
 
 
 func pictures_rule(allowed: Array, limit: float, retry: Array) -> void:
@@ -727,7 +739,7 @@ func pictures_rule(allowed: Array, limit: float, retry: Array) -> void:
 		_big_allowed[str(path)] = true
 	for key in _look_keys:
 		var path := _picture_path(key)
-		if _big_allowed.has(path) and _active.has(key) and not _head.has(key):
+		if _big_allowed.has(path) and _active.has(key) and not _head.has(key) and (_active[key] as HTTPRequest).body_size_limit > 0:
 			var http: HTTPRequest = _active[key]
 			http.cancel_request()
 			_active.erase(key)
