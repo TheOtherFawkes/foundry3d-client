@@ -113,6 +113,8 @@ var is_gm: Callable            # set by main: true for the GM, in a world
 var _new_character: OptionButton
 var _no_rerolls: CheckBox
 var _reach: SpinBox            # how far players place items, in metres
+var _picture_limit: SpinBox
+var _picture_refused: Button
 var _throw_far := {}           # light, medium, heavy -> SpinBox, in metres
 var _throw_strong: CheckBox
 var _again_box: VBoxContainer  # who may roll once more
@@ -490,6 +492,18 @@ func _build_gameplay() -> void:
 	_reach.tooltip_text = tip
 	_reach.value_changed.connect(func(v: float): send.call({"type": "gameplay-set", "set": {"reach": v / Models.SQUARE}}))
 	g.add_child(_reach)
+	_row_label(g, "Character pictures up to (MB)", "Pictures above this size need the GM's permission.")
+	_picture_limit = SpinBox.new()
+	_picture_limit.min_value = 0.000001
+	_picture_limit.step = 0.001
+	_picture_limit.allow_greater = true
+	_picture_limit.suffix = " MB"
+	_picture_limit.value_changed.connect(func(v: float): send.call({"type": "gameplay-set", "set": {"pictureLimit": v}}))
+	g.add_child(_picture_limit)
+	_picture_refused = Button.new()
+	_picture_refused.text = "Ask again about refused pictures"
+	_picture_refused.pressed.connect(func(): send.call({"type": "pictures-forget"}))
+	g.add_child(_picture_refused)
 	tip = "How far things can be thrown, by how heavy they are, in a straight line. Without a weight in Foundry an item counts as medium.\nYou can say how heavy an item counts in Play mode: the Item tool's settings, or Selection of one that lies in the scene."
 	_row_label(g, "Throwing distance", tip)
 	var flow := HFlowContainer.new()
@@ -572,6 +586,12 @@ func set_gameplay(msg: Dictionary) -> void:
 		b.set_pressed_no_signal(bool(p.get("on", false)))
 		b.toggled.connect(func(on: bool): send.call({"type": "gameplay-set", "player": str(p.get("id", "")), "on": on}))
 		_again_box.add_child(b)
+
+
+func set_picture_rule(msg: Dictionary) -> void:
+	if is_gm.call() and not _picture_limit.get_line_edit().has_focus():
+		_picture_limit.set_value_no_signal(maxf(float(msg.get("limit", 10.0)), 0.000001))
+	_picture_refused.visible = int(msg.get("refusedCount", 0)) > 0
 
 
 func _tab(title: String) -> GridContainer:

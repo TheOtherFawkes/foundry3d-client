@@ -90,6 +90,11 @@ name field.
 
 ## 4. Windows, each with one job
 
+Settings > Gameplay includes the GM's "Character pictures up to (MB)" number.
+It starts at 10 and accepts any value above 0. Pictures above it ask the GM
+before players download them. "Ask again about refused pictures" appears only
+when a picture has been refused.
+
 | Window | Its one job |
 |---|---|
 | Tool settings | The settings of the tool in use, for what it makes next. Nothing of any other tool |

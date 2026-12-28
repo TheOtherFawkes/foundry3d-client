@@ -32,6 +32,7 @@ const ASK_WAIT := 240.0             # seconds to wait for the rules bot's upload
 const TRIES := 4                    # tries per file before it counts as failed (network errors, 5xx, 429)
 const BACKOFF := [1.0, 2.0, 4.0, 8.0]  # seconds before each new try (plus up to 50% jitter)
 const STALL := 15.0                 # no bytes for this long: the download is cancelled and tried again
+const BIG_PICTURE_BYTES := 10 * 1024 * 1024
 
 const SIDES := [512, 1024, 2048]    # the setting "Downloads" (settings.gd)
 
@@ -74,6 +75,11 @@ var _sides_wait := 0                # seconds since they were written
 var _sides_new := false             # still to be written to _sides_file()
 var _plain := {}                    # pictures there is no small copy of
 var _head := {}                     # key -> true while a HEAD request checks a cached copy
+var _look_keys := {}                # files requested by flat character pictures
+var _big_allowed := {}              # picture paths the GM allowed
+var _big_stopped := {}              # oversized picture paths awaiting a GM
+var _big_reported := {}             # paths already reported this session
+var _big_limit_bytes := BIG_PICTURE_BYTES
 
 
 func _ready() -> void:
@@ -117,6 +123,10 @@ func setup(url: String, sess: String) -> void:
 	_none.clear()
 	_checked.clear()
 	_head.clear()
+	_look_keys.clear()
+	_big_stopped.clear()
+	_big_reported.clear()
+	_big_limit_bytes = BIG_PICTURE_BYTES
 	_plain.clear()
 	_keep_sides()
 	_sides = {}
@@ -392,10 +402,14 @@ func _pump() -> void:
 		_queue.remove_at(i)
 		var path := local_path(key)
 		var head := path != "" and FileAccess.file_exists(path) and _stale(key)
+		if _look_keys.has(key) and _big_stopped.has(key):
+			continue
 		if path == "" or (_have(key) and not head):
 			continue
 		DirAccess.make_dir_recursive_absolute(path.get_base_dir())
 		var http := HTTPRequest.new()
+		if not head and _look_keys.has(key) and not _big_allowed.has(key):
+			http.body_size_limit = _big_limit_bytes
 		if not head:
 			http.download_file = path + ".part"
 		http.set_meta("side", side)
@@ -424,6 +438,7 @@ func _done(result: int, code: int, headers: PackedStringArray, _body: PackedByte
 	_seen.erase(key)
 	var expect := http.get_body_size()
 	var got_bytes := http.get_downloaded_bytes() if not _head.has(key) else 0
+	var limited_picture := _look_keys.has(key) and not _big_allowed.has(key)
 	http.queue_free()
 	var path := local_path(key)
 	if path == "":
@@ -437,6 +452,17 @@ func _done(result: int, code: int, headers: PackedStringArray, _body: PackedByte
 			DirAccess.remove_absolute(path)  # changed on the server: download it again
 			DirAccess.remove_absolute(path + ".meta")
 			_queue.append(key)
+		_check_jobs()
+		_pump()
+		return
+	if limited_picture and result == HTTPRequest.RESULT_BODY_SIZE_LIMIT_EXCEEDED:
+		DirAccess.remove_absolute(path + ".part")
+		_queue.erase(key)
+		_batch.erase(key)
+		_big_stopped[key] = true
+		if not _big_reported.has(key):
+			_big_reported[key] = true
+			send.call({"type": "picture-big", "path": key.substr(6) if key.begins_with("files/") else key.substr(4) if key.begins_with("web/") else key, "bytes": expect if expect > 0 else 0})
 		_check_jobs()
 		_pump()
 		return
@@ -652,15 +678,46 @@ static func _meta(headers: PackedStringArray) -> String:
 # A character look's files (character_parts.gd): downloaded once, however often
 # the stand-in is rebuilt meanwhile; characters refresh when they arrive.
 func want_look(need: Array) -> void:
-	var fresh: Array = need.filter(func(k): return not _look_wait.has(k))
+	var fresh: Array = need.filter(func(k): return not _look_wait.has(k) and not _big_stopped.has(k))
 	if fresh.is_empty():
 		return
 	for k in fresh:
 		_look_wait[k] = true
+		if (str(k).begins_with("files/") or str(k).begins_with("web/")) and not FileAccess.file_exists(local_path(str(k))):
+			_look_keys[k] = true
 	ensure(fresh, func():
 		for k in fresh:
 			_look_wait.erase(k)
 		refresh_avatars())
+
+
+func pictures_rule(allowed: Array, limit: float, retry: Array) -> void:
+	_big_limit_bytes = maxi(1, int(limit * 1024.0 * 1024.0))
+	_big_allowed.clear()
+	for path in allowed:
+		_big_allowed[str(path)] = true
+	for key in _look_keys:
+		var path: String = key.substr(6) if key.begins_with("files/") else key.substr(4)
+		if _big_allowed.has(path) and _active.has(key) and not _head.has(key):
+			var http: HTTPRequest = _active[key]
+			http.cancel_request()
+			_active.erase(key)
+			_seen.erase(key)
+			http.queue_free()
+			var local := local_path(key)
+			if local != "":
+				DirAccess.remove_absolute(local + ".part")
+			if not _queue.has(key):
+				_queue.append(key)
+	for key in _big_stopped.keys():
+		var path: String = key.substr(6) if key.begins_with("files/") else key.substr(4) if key.begins_with("web/") else key
+		if _big_allowed.has(path) or str(path) in retry:
+			_big_stopped.erase(key)
+			_big_reported.erase(key)
+			if not _active.has(key) and not _queue.has(key):
+				_queue.append(key)
+	refresh_avatars()
+	_pump()
 
 
 # Characters shown with a stand-in get their real look once its files are here

@@ -2032,6 +2032,13 @@ func _on_module_message(msg: Dictionary) -> void:
 		"gameplay":
 			if is_dm:
 				settings.set_gameplay(msg)
+		"pictures-rule":
+			assets.pictures_rule(msg.get("allowed", []), float(msg.get("limit", 10.0)), msg.get("retry", []))
+			if is_dm:
+				settings.set_picture_rule(msg)
+		"picture-refused":
+			if joined and not is_dm and str(msg.get("userId", "")) == link.user_id:
+				roll_label.text = "The GM didn't allow this picture."
 		"making-list":
 			if is_dm:
 				roll_prompt.on_message(msg)

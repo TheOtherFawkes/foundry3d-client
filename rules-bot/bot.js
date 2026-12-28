@@ -35,6 +35,7 @@ const Groups = require("./groups.js");
 const Riders = require("./riders.js");
 const Companions = require("./companions.js");
 const NewCharacters = require("./new_characters.js");
+const BigPictures = require("./big_pictures.js");
 const Followers = require("./followers.js");
 const Travel = require("./travel.js");
 const Mac = require("./macros.js");
@@ -1593,7 +1594,12 @@ function cleanLook(look) {
 const isPicture = (p) => typeof p === "string" && p.length <= 400 && !/\.\.|[:\u0000-\u001f]/.test(p) && /\.(png|jpe?g|webp|bmp|svg)$/i.test(p);
 
 // A character's look as the clients get it, with where its Foundry avatar is.
-const lookOf = (userId, s) => ({ userId, look: s.look || null, art: s.art || "" });
+let bigPictures = null;
+const lookOf = (userId, s) => {
+  bigPictures?.remember(s.art || "", userId);
+  bigPictures?.remember(s.look?.pic || "", userId);
+  return { userId, look: s.look || null, art: s.art || "" };
+};
 const artOf = async (actorId) => (await foundry(F.artPaths, { list: [{ actorId }] }).catch(() => [""]))[0];
 
 // Eye heights clicked on 3D models (client/eyes.gd): model key -> height in the model's
@@ -3902,6 +3908,12 @@ const newChars = NewCharacters({
   here: isHere,
   busy: () => [...making.keys(), ...[...sessions.keys()].filter(isHere)],
 });
+bigPictures = BigPictures({
+  foundry, send,
+  gms: () => [...dms.keys()],
+  sessions: () => sessions,
+  who: (user) => userNames.get(user) || sessions.get(user)?.character.name || "",
+});
 
 // A new character (make(assign) makes it) enters the scene, with its player in it, in place of the one they
 // had. That one, if it lives, dies for it, unless the GM lets it live (new_characters.js): then it leaves the
@@ -3993,6 +4005,7 @@ async function handle(from, msg) {
     switch (msg.type) {
       case "join": {
         const info = await foundry(F.userInfo, { userId: from });
+        bigPictures.sync(from);
         greet(from);
         peopleSent.delete(from);
         if (possessed.has(from)) {
@@ -4002,6 +4015,7 @@ async function handle(from, msg) {
         if (info.isGM) {
           // Gamemaster users get the DM layer: no character or token.
           dms.set(from, { name: info.name });
+          bigPictures.here(from);
           whereSent.delete(from);
           groupsTold.delete(from);
           console.log("DM joined: " + info.name);
@@ -4535,7 +4549,10 @@ async function handle(from, msg) {
         break;
       }
       case "prompt-answer": {
-        if (newChars.has(Number(msg.id))) {
+        if (bigPictures.has(Number(msg.id))) {
+          requireDm(from);
+          await bigPictures.answer(Number(msg.id), String(msg.choice || ""));
+        } else if (newChars.has(Number(msg.id))) {
           requireDm(from);
           await newChars.answer(Number(msg.id), String(msg.choice || ""));
         } else if (Number(msg.id) < 0) await trades.answer(from, Number(msg.id), String(msg.choice || ""));
@@ -5254,8 +5271,20 @@ async function handle(from, msg) {
         requireDm(from);
         // Also { switches: { id: on or a number } }: those of the game system's rules.
         await newChars.gm(from, msg.type === "gameplay-set" ? { ...msg, switches: isRecord(msg.switches) ? msg.switches : undefined } : {});
+        if (msg.type === "gameplay-set") await bigPictures.gm(from, msg.set);
         if (msg.type === "gameplay-set" && (msg.set === null || msg.set?.reach !== undefined)) await looksChanged(); // (how far they reach comes along)
         if (msg.switches || msg.set === null) for (const key of sessions.keys()) await sendSheets(key);
+        break;
+      }
+      case "pictures-forget": {
+        requireDm(from);
+        await bigPictures.gm(from, { resetPictures: true });
+        break;
+      }
+      case "picture-big": {
+        const path = String(msg.path || "");
+        const bytes = Number(msg.bytes) || 0;
+        await bigPictures.report(from, path, bytes);
         break;
       }
       case "npc-new": {
@@ -9945,6 +9974,7 @@ const BOOT = Date.now().toString(36) + Math.random().toString(36).slice(2, 8); /
     await clock.start().catch((e) => console.warn("Could not read Foundry's world time: " + e.message));
     await travel.players().catch((e) => console.warn("Could not read who may set off: " + e.message));
     await newChars.load().catch((e) => console.warn("Could not read the settings for new characters: " + e.message));
+    await bigPictures.load().catch((e) => console.warn("Could not read the picture rule: " + e.message));
     await foundry(F.charDrop, { finished: !newChars.rerolls() }).catch((e) => console.warn("Could not delete old rolled characters: " + e.message));
     await restorePlayers().catch((e) => console.warn("Could not bring back the disconnected characters: " + e.message));
     await takeUpFights().catch((e) => console.error("Could not go on with a fight: " + e.message));
