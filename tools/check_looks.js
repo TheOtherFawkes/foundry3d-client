@@ -46,10 +46,11 @@ const cases = (name) => source.match(new RegExp(`^      case "${name}": \\{.*?^ 
 const span = (name, end) => source.match(new RegExp(`^(const|let) ${name}\\b.*?${end}`, "ms"))[0];
 const sent = [];
 const run = async (f, a) => f(a);
+const allowedPics = [];
 const world = { F, Groups: require(path.join(root, "groups.js")), groups: {}, Files: require(path.join(root, "files.js")), Looks, Bodies, foundry: run, foundryLong: run, sessions: new Map([["p1", { character: { name: "Mike" } }]]), dms: new Map([["gm", {}]]), permits: require(path.join(root, "permits.js"))({ send: (m) => sent.push(m), gms: () => ["gm"] }), syncSceneId: "s",
   send: (m) => sent.push(m), requireDm: (id) => { if (id !== "gm") throw new Error("Only the GM."); }, pageError: (e) => e.message, sceneOf: () => "hall", stateNow: () => ({}), zoneUpdate() {}, enemyKey: (id) => id,
-  broadcastPositions: async () => {}, console: { log() {}, warn: console.warn } };
-const code = [span("ENEMY_TYPES", "^};$"), span("ASSET_TYPES", "^};$"), "const characterRules = () => ({});", span("MAX_MESSAGE", "$"), span("PICTURE_ASK", "$"), span("ACTOR_TYPE", "$"), span("LOOK_ID", "$"), span("LOOK_SLOTS", "$"),
+  broadcastPositions: async () => {}, console: { log() {}, warn: console.warn }, bigPictures: { limitBytes: () => 10 * 1048576, allow: async (p) => { allowedPics.push(p); } } };
+const code = [span("ENEMY_TYPES", "^};$"), span("ASSET_TYPES", "^};$"), "const characterRules = () => ({});", span("MAX_MESSAGE", "$"), span("ACTOR_TYPE", "$"), span("LOOK_ID", "$"), span("LOOK_SLOTS", "$"),
   span("MODULAR_SLOTS", "$"), span("isPicture", "$"), span("contentLock", "$"), span("looksLock", "$"), span("defaultSaves", "$"), span("bodyLook", "$"), span("drawn", "$"), span("keepHeight", "$"),
   ...["contentLocked", "cleanRef", "cleanModel", "isObjectKind", "cleanText", "cleanLook", "lookFor", "placeFor", "placeEnemies", "sendLooks", "saveDefault"].map(cut),
   "return { ENEMY_TYPES, placeEnemies, handle: async (from, msg) => { switch (msg.type) {", ...["enemy-place", "enemy-draw", "enemy-look", "enemy-height", "looks-default", "looks-get", "looks-change", "asset-chunk", "pictures-list"].map(cases), "} } };"].join("\n");

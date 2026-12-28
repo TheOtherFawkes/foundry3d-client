@@ -3968,7 +3968,6 @@ const newChars = NewCharacters({
   busy: () => [...making.keys(), ...[...sessions.keys()].filter(isHere)],
 });
 const MODEL_ASK = 100 * 1048576;
-const PICTURE_ASK = 10 * 1048576;
 const EYES_ASK = 5000;
 const permits = Permits({ send, gms: () => [...dms.keys()] });
 bigPictures = BigPictures({
@@ -6277,14 +6276,15 @@ async function handle(from, msg) {
           if (!(index >= 0 && index < total)) throw new Error("Part of the file got lost. Try again.");
           const key = picture ? `picture ${from} ${name} ${total}` : null;
           if (index === 0) {
-            if (picture && !dms.has(from) && total * 30000 > PICTURE_ASK + 30000) {
+            const most = bigPictures.limitBytes();
+            if (picture && !dms.has(from) && total * 30000 > most + 30000) {
               if (permits.refused(key)) throw new Error("The GM didn't allow this picture.");
               if (!permits.allowed(key)) {
                 const who = s?.character?.name || "A player";
                 const p = permits.need(key, {
                   name: who,
                   title: "A large picture?",
-                  text: `${who} wants to share a picture of ${Math.round(total * 30000 / 1048576)} MB (above ${PICTURE_ASK / 1048576} MB the GM is asked). Allow it?`,
+                  text: `${who} wants to share a picture of ${Math.round(total * 30000 / 1048576)} MB (above ${Math.round(most / 1048576)} MB the GM is asked). Allow it?`,
                   one: "picture " + from,
                 });
                 if (p === null) throw new Error("The GM is already asked about another large picture. Try again after that.");
@@ -6313,6 +6313,9 @@ async function handle(from, msg) {
           // Not waited for: the GM's other messages go on meanwhile.
           foundryLong(F.saveAsset, { folder, name, base64: buffer.toString("base64"), mime: type.mime }, 300000).then((where) => {
             console.log(`${picture ? s.character?.name || "The GM" : "The DM"} saved ${where} (${Math.round(buffer.length / 1024)} KB)`);
+            if (picture && permits.allowed(key)) {
+              bigPictures.allow(where).catch((e) => console.warn("Could not note the allowed picture: " + e.message));
+            }
             send({ to: from, type: "asset-saved", kind: msg.kind, uploadId: up.id, name, path: where });
           }).catch(failed);
         } catch (e) {

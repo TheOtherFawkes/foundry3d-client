@@ -139,6 +139,16 @@ module.exports = (d) => {
       rule();
     },
     sync: rule,
+    limitBytes: () => limit * 1024 * 1024,
+    // The GM already allowed this picture elsewhere: close any open question for it, mark it allowed, persist.
+    async allow(path) {
+      path = plain(path);
+      if (answers[path] === true) return;
+      for (const id of [...asks.keys()]) if (asks.get(id).path === path) close(id);
+      answers[path] = true;
+      await d.foundry(state, { answers });
+      rule();
+    },
     here(gm) { rule(gm); for (const a of asks.values()) d.send({ ...a.prompt, to: gm }); },
     has: (id) => id <= MIN_ID,
     async report(user, path, bytes) {
