@@ -12,12 +12,18 @@ func _ready() -> void:
 	cache.server_dir = ProjectSettings.globalize_path("user://cache_path_check/files")
 	for key in ["files/../../x", "assets/../../x", "assets/..\\x"]:
 		_check(key, cache.local_path(key) == "")
-	for key in ["files/a.png", "files/a..b.png", "files/a name ü%#.png", "assets/a.png", "assets-external/a.png", "modular.json", "web/https://example.test/a/../b"]:
+	for key in ["files/a.png", "files/a..b.png", "files/a name ü%#.png", "files/C:x", "assets/a.png", "assets-external/a.png", "modular.json", "web/https://example.test/a/../b"]:
 		var path := cache.local_path(key)
 		_check(key, path != "" and _inside(key, path, cache))
+	var odd_root := cache._cache_path("user://cache_path_check/root/../library", "safe/a.png", false)
+	_check("library root with ..", odd_root != "")
 	var look := {"flat": true, "pic": "foundry3d-library/files/../../x"}
 	var keys: Array = cache.look_files(look)
 	_check("bad look is unavailable", keys.is_empty() and cache.missing(keys).is_empty())
+	var start := Time.get_ticks_usec()
+	for i in 10000:
+		cache.local_path("files/a.png")
+	print("CACHE PATH CHECK: 10000 calls in %.2f ms" % ((Time.get_ticks_usec() - start) / 1000.0))
 	print("CACHE PATH CHECK: ", "all good" if bad == 0 else "%d wrong" % bad)
 	cache.free()
 	get_tree().quit(1 if bad else 0)

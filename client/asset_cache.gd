@@ -173,23 +173,25 @@ func local_path(key: String) -> String:
 	if key.begins_with("web/"):  # a file on another site (music in a Foundry playlist)
 		return "" if server_dir == "" else ProjectSettings.globalize_path(server_dir.path_join("web/" + key.md5_text()))
 	if key == "modular.json":
-		return _cache_path(Textures.cache_base, "modular.json")
+		return _cache_path(Modular.catalog_path().get_base_dir(), "modular.json")
 	var i := Textures.LIBRARIES.find(key.get_slice("/", 0))
 	if i < 0:
 		return ""
-	return _cache_path(Textures.library_roots()[i], key.substr(key.find("/") + 1))
+	return _cache_path(Textures.library_roots()[i], key.substr(key.find("/") + 1), false)
 
 
-func _cache_path(root: String, relative: String) -> String:
+func _cache_path(root: String, relative: String, globalize := true) -> String:
 	if root == "" or relative == "" or relative.contains("\\") or relative.is_absolute_path() \
-			or relative.begins_with("/") or RegEx.create_from_string("^[A-Za-z]:").search(relative) != null:
+			or relative.begins_with("/"):
 		return ""
 	for segment in relative.split("/"):
 		if segment == "..":
 			return ""
 	var base := ProjectSettings.globalize_path(root).simplify_path().trim_suffix("/") + "/"
 	var path := ProjectSettings.globalize_path(root.path_join(relative)).simplify_path()
-	return path if path.begins_with(base) else ""
+	if not path.begins_with(base):
+		return ""
+	return ProjectSettings.globalize_path(root.path_join(relative)) if globalize else root.path_join(relative)
 
 
 func _sides_file() -> String:
