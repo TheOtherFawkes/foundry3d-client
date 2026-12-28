@@ -3,7 +3,7 @@
 // stand-in for Foundry, together with the real game, which is played with mouse clicks:
 //   node tools/check_creation.js        (SHOTS=<folder>: in a window, with pictures of the screens)
 const fs = require("fs");
-const { tmp, shots, wait, check, until, Actor, relay, newWorld, server, startBot, startGame, problems, sceneAsked } = require("./stand_in");
+const { tmp, wait, check, until, Actor, relay, newWorld, server, startBot, startGame, problems, sceneAsked } = require("./stand_in");
 
 // What the stand-in doesn't have (files, playlists) the bot complains about; LOG=1 shows it.
 if (!process.env.LOG) console.warn = console.error = () => {};

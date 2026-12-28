@@ -40,7 +40,6 @@ if (!process.env.LOG) console.warn = console.error = () => {};
   };
   const ogre = await place("Ogre", low), dog = await place("Dog", low, { behave: JSON.stringify({ move: "follow", whom: "Mike" }) });
   const cart = await place("Cart", low, { ride: { m: "haul", r: 1, n: 2 } });
-  const F = require(path.join(root, "rules-bot/foundry.js"));
   require(path.join(root, "rules-bot/core.js")).install({});
   globalThis.foundry3dRolls = { job: (_how, f) => f(), now: null };
   const bot = startBot("", { exposeFunction: async (n, f) => { globalThis[n] = f; } });

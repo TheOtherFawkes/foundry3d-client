@@ -2,7 +2,7 @@
 // and how the GM sets it. The whole rules bot and real games around a small stand-in for Foundry; no
 // real Foundry is ever touched.
 //   node tools/check_splash.js        (SHOTS=<folder>: in a window, with pictures; LOG=1: what they say)
-const { tmp, root, wait, check, until, List, relay, newWorld, files, server, startBot, startGame, problems, Actor } = require("./stand_in");
+const { tmp, root, wait, check, until, relay, newWorld, files, server, startBot, startGame, problems } = require("./stand_in");
 const fs = require("fs"), path = require("path");
 
 if (!process.env.LOG) console.warn = console.error = () => {};

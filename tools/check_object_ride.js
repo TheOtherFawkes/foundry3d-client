@@ -2,7 +2,7 @@
 // whole rules bot and two real games around a stand-in for Foundry (stand_in.js):
 //   xvfb-run -a -s "-screen 0 1920x1200x24" node tools/check_object_ride.js     (SHOTS=<folder>: pictures)
 const path = require("path");
-const { root, wait, check, until, newId, clone, Doc, Actor, relay, newWorld, files, server, startBot, startGame, problems, shots } = require("./stand_in");
+const { root, wait, check, until, newId, clone, Doc, Actor, relay, newWorld, files, server, startBot, startGame, problems } = require("./stand_in");
 const hall = { format: 1, rooms: [{ p: [[-15, -7], [15, -7], [15, 7], [-15, 7]], h: 2.5 }], lines: [{ a: [0, -7], b: [0, 7], h: 2.5, w: -1 }], doors: [[0, 3, 1, 0, "Gate", 0]],
   ramps: [{ a: [5, -4], b: [11, -4], w: 3, y0: 0, y1: 1.5, k: "ramp", s: -1, fill: 1 }], spawn: [-10, 3, 0] };
 for (const [name, s] of [["hall", hall], ["next", { ...hall, lines: [], doors: [], ramps: [], spawn: [5, 5, 0] }]])
@@ -59,7 +59,7 @@ Actor.prototype.update = async function (c) { await write(); return plainUpdate.
   const F = require(path.join(root, "rules-bot/foundry.js"));
   require(path.join(root, "rules-bot/core.js")).install({});
   globalThis.foundry3dRolls = { job: (_how, f) => f(), now: null };
-  const fight = (globalThis.fight = { order: [], at: 0 });
+  globalThis.fight = { order: [], at: 0 };
   F.combatStart = async ({ tokenIds }) => { globalThis.fight.order = tokenIds.map((id) => ({ tokenId: id, name: game.scenes.get("sync").tokens.get(id).name })); return { combatId: "c", roll: "" }; };
   F.combatState = async () => ({ round: 1, turn: globalThis.fight.at, current: globalThis.fight.order[globalThis.fight.at], order: globalThis.fight.order });
   F.combatNext = async () => { const f = globalThis.fight; f.at = (f.at + 1) % f.order.length; return { round: 1, newRound: false }; };

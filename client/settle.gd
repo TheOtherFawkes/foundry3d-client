@@ -44,7 +44,7 @@ func _next() -> void:
 		return
 	_hop = 0
 	_round += 1
-	_all = _all.filter(func(c): return c.is_valid())
+	_all = _all.filter(func(c): return c.is_valid() and is_instance_valid(c.get_object()))
 	var now := str(_all.map(func(c): return c.call()))
 	if now != _was and _round < ROUNDS:
 		_next.call_deferred()

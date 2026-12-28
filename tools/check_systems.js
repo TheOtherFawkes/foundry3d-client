@@ -2,7 +2,7 @@
 // the character sheet, its buttons, tests, macros, triggers, the GM's rolls and creatures, sheet import; then the
 // same game in a world whose system has no module. Real clicks, the whole rules bot, a stand-in for Foundry.
 //   node tools/check_systems.js      (LOG=2: what they say, SHOTS=<folder>: pictures, needs a screen)
-const { wait, check, until, newId, clone, List, Hooks, Doc, Actor, relay, newWorld, files, server, shots, startBot, startGame, problems } = require("./stand_in");
+const { wait, check, until, newId, clone, List, Hooks, Doc, Actor, relay, newWorld, files, server, startBot, startGame, problems } = require("./stand_in");
 
 const hall = { format: 1, rooms: [{ p: [[-9, -7], [9, -7], [9, 7], [-9, 7]], h: 2.5 }], spawn: [0, 0, 0] };
 for (const f of ["hall.json", "worlds/w/foundry3d-scenes/hall.json"]) files.set(f, Buffer.from(JSON.stringify(hall)));

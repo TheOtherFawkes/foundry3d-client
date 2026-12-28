@@ -208,10 +208,22 @@ static func kit_kinds_of(styles: Array) -> Array:
 	return names.keys().map(func(n): return KIT_DIR + str(n) + ".gltf")
 
 
-# Forgets models that couldn't be read (they may have been downloaded since).
+static var _bare := {}           # model file -> pictures of it that weren't here when it was read
+
+
+# Forgets models that couldn't be read (they may have been downloaded since), or whose pictures came later.
 static func forget_missing() -> void:
+	_shared_lock.lock()
+	var late := _bare.keys().filter(func(p): return _bare[p].any(func(f): return FileAccess.file_exists(f)))
+	for p in late:
+		_bare.erase(p)
+	_shared_lock.unlock()
 	for k in _cache.keys():
 		if (_cache[k] as Dictionary).is_empty():
+			_cache.erase(k)
+		elif not late.is_empty() and late.has(file_path(k)):
+			if _cache[k]["scene"] is Node:
+				(_cache[k]["scene"] as Node).free()
 			_cache.erase(k)
 	for k in _raws.keys():
 		if _raws[k] == null:
@@ -396,6 +408,12 @@ static func list() -> Array:
 				_list.append({"kind": kind, "name": rel.get_file().get_basename(), "source": src, "external": lib == "external", "figure": true})
 	_list.sort_custom(func(a, b): return (str(a["source"]) + "|" + str(a["name"]).to_lower()) < (str(b["source"]) + "|" + str(b["name"]).to_lower()))
 	return _list
+
+
+# Which reading of its file a model's copies come from now (0: none). It changes when the model was read again.
+static func reading(kind: String) -> int:
+	var root = (_cache.get(kind, {}) as Dictionary).get("scene")
+	return root.get_instance_id() if root is Object else 0
 
 
 # A new copy of the model, centred on its origin with its bottom at y = 0 and
@@ -964,6 +982,10 @@ static func _append_shared(doc: GLTFDocument, state: GLTFState, path: String) ->
 		if file != "" and not FileAccess.file_exists(file):
 			push_warning("Missing image " + file + " in " + path)
 			missing[i] = true
+			_shared_lock.lock()
+			if not (_bare.get_or_add(path, []) as Array).has(file):
+				_bare[path].append(file)
+			_shared_lock.unlock()
 		files.append(file)
 		if file != "":
 			img["uri"] = _placeholder(i)

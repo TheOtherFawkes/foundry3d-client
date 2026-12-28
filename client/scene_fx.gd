@@ -26,7 +26,6 @@ extends Node3D
 # how many lights shine at once and in how many of them objects and characters cast
 # shadows too; set by main.gd from the launch screen (F2 cycles).
 
-const Props := preload("res://props.gd")
 const Sounds := preload("res://sounds.gd")
 const SceneFog := preload("res://scene_fog.gd")
 const SceneSky := preload("res://scene_sky.gd")

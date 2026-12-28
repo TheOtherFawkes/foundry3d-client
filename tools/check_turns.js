@@ -2,7 +2,7 @@
 // a scene, a fight, one creature, an item and something that is used; Reset turn and Call off. Real clicks and keys, the
 // whole rules bot with the Mörk Borg rules around a small stand-in for Foundry.
 //   node tools/check_turns.js [acts|moves|ground]  (acts: only Act now and the order, moves: movement left, speeds, buttons and mounts, ground: difficult ground; LOG=1: what they say, SHOTS=<folder>: pictures, needs a screen)
-const { wait, check, until, newId, clone, List, Hooks, Doc, Actor, relay, newWorld, files, server, shots, startBot, startGame, problems } = require("./stand_in");
+const { wait, check, until, newId, clone, List, Hooks, Doc, Actor, relay, newWorld, files, server, startBot, startGame, problems } = require("./stand_in");
 
 const hall = { format: 1, rooms: [{ p: [[-9, -7], [9, -7], [9, 7], [-9, 7]], h: 2.5 }], spawn: [0, 0, 0] };
 for (const f of ["hall.json", "worlds/w/foundry3d-scenes/hall.json"]) files.set(f, Buffer.from(JSON.stringify(hall)));
@@ -134,7 +134,6 @@ const part = process.argv[2] || "";
       await g.ask({ mouse: { at: [[b[1], b[2]]] } });
     }
   };
-  const text = () => mike.see("m.hud.turn_label.text if 'turn_label' in m.hud else m.turn_counts");
   const have = async () => { const [n, c] = await mike.see("[m.turn_allowance * 1.5, m.turn_counts]"); return [Math.round(n * 100) / 100, ...c.map((o) => o.left + "/" + o.n + " " + o.id)].join(", "); };
   const has = (want, what) => until(async () => (await have()) === want, what + ": " + want, 6).then(async () => { if ((await have()) !== want) console.log("   it is " + await have()); });
   const item = (n) => gret.items.find((i) => i.name === n);
@@ -269,7 +268,7 @@ const part = process.argv[2] || "";
   const ann = await enter("p2");
   await until(() => ann.see("m.joined and m.load_state == '' and m.enemies.size() == 2"), "a second player is in", 40);
   await until(() => gm.see("m.others.size() == 2 and m.enemies.size() == 2"), "the GM sees them");
-  const E = (id) => `"e:${id}"`, ofGm = (code) => gm.see(code);
+  const ofGm = (code) => gm.see(code);
   const pick = (key) => gm.ask({ do: `m.dm.fight_pick = ["${key}", ""]; m.dm._update_fight_list()` });
   const act = async (key, free = false) => {
     await pick(key);

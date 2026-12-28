@@ -10,7 +10,6 @@ const SMALL := 40              # pixels (of the halved picture) that may differ
 
 var watched := 0
 var flickers := 0
-var seen_bad := {}
 
 
 func _init() -> void:

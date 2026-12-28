@@ -299,7 +299,7 @@ func _open_session() -> void:
 	_prune_old()
 	_jsonl = FileAccess.open(folder.path_join("events.jsonl"), FileAccess.WRITE)
 	_perf = FileAccess.open(folder.path_join("perf.csv"), FileAccess.WRITE)
-	_write(_perf, "seconds,reason,fps,video_mem_mb,texture_mem_mb,buffer_mem_mb,static_mem_mb,objects,resources,nodes,orphan_nodes,draw_calls")
+	_write(_perf, "seconds,reason,fps,video_mem_mb,texture_mem_mb,buffer_mem_mb,static_mem_mb,objects,resources,nodes,orphan_nodes,draw_calls,primitives,process_ms,physics_ms")
 
 
 func _open_log() -> void:
@@ -578,6 +578,9 @@ func _perf_row(reason: String) -> void:
 		str(int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))),
 		str(int(Performance.get_monitor(Performance.OBJECT_ORPHAN_NODE_COUNT))),
 		str(int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))),
+		str(int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))),
+		"%.2f" % (Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0),  # (scripts and scene; the graphics card is not in it)
+		"%.2f" % (Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0),
 	])
 	_write(_perf, ",".join(row))
 

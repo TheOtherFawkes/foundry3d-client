@@ -93,8 +93,6 @@ const WALL_STYLES := {"plain": "No kit (plain walls)", "arch": "Arched doorways"
 		"battlement": "Battlements", "pillars": "Pillars", "kit_plaster": "Village plaster kit",
 		"kit_plaster_arch": "Village plaster kit (arched)", "kit_brick": "Village brick kit",
 		"kit_brick_arch": "Village brick kit (arched)"}
-# What the Build panel offers (the others still load from older scenes). Kits: models.gd KITS.
-const OFFERED_STYLES := ["kit_plaster", "kit_plaster_arch", "kit_brick", "kit_brick_arch", "plain"]
 
 var walls := {}                # "x,z,axis" -> {node, x, z, axis, spec}
 var props := {}                # id -> {node, kind, x, z, rot, size, spec}
@@ -2391,18 +2389,6 @@ func wall_clearance(p: Vector2, y := 0.0, far := 2.0) -> float:
 	return best
 
 
-# True when a room wall crosses the straight line from a to b.
-func room_wall_between(a: Vector2, b: Vector2, y := 0.0) -> bool:
-	var r := Rect2(a, Vector2.ZERO).expand(b)
-	for i in _segs_near(r):
-		if _seg_open(i) or not _seg_meets(i, y):
-			continue
-		var sg: Array = segments[i]
-		if Geometry2D.segment_intersects_segment(a, b, sg[0], sg[1]) != null:
-			return true
-	return false
-
-
 const HASH_CELL := 2.0
 var _seg_hash := {}            # Vector2i cell -> [segment indices], made when first asked for
 var _seg_hash_ok := false
@@ -2438,14 +2424,6 @@ func _segs_near(r: Rect2) -> Array:
 			for i in _seg_hash.get(Vector2i(x, y), []):
 				seen[i] = true
 	return seen.keys()
-
-
-# The merged shape whose floor holds p, or -1.
-func shape_at(p: Vector2) -> int:
-	for i in shapes.size():
-		if Rooms.inside([shapes[i]], p):
-			return i
-	return -1
 
 
 # The room wall a ray meets first: {point, room} (room = the shape's first
@@ -3676,7 +3654,6 @@ func _build_edge(ea: Vector2, eb: Vector2, spec: Dictionary, height: float, owne
 	if length > 0.01:
 		var dir := (eb - ea) / length
 		var side := Vector2(-dir.y, dir.x)
-		var mid := (ea + eb) / 2.0
 		var front := side
 		if owner[0] == "room" and _unit.hole:
 			front = -side
@@ -3805,7 +3782,6 @@ func _add_segment(a: Vector2, b: Vector2, spec: Dictionary, height: float, owner
 	if length < 0.02:
 		return
 	var t: String = pieces[piece]["t"] if piece >= 0 else "wall"
-	var mid := (a + b) / 2.0
 	var dir := (b - a) / length
 	var side := Vector2(-dir.y, dir.x)
 	# Front = the floor side for room walls, the left (of a -> b) for line walls.
@@ -4543,7 +4519,7 @@ func set_loot(list: Array) -> void:
 	laid = {}
 	for v in list:
 		var old: int = was.get(str(v.get("id", "")), -1) if v is Dictionary else -1
-		if old >= 0 and (props[old].get("told") == v and not props[old].get("moved", false) or held.has(props[old]["laid"])):
+		if old >= 0 and (props[old].get("told") == v and not props[old].get("moved", false) and _is_current(props[old], str(v.get("look", "chest"))) or held.has(props[old]["laid"])):
 			laid[props[old]["laid"]] = old  # nothing about it is new (the GM may be moving it just now)
 			was.erase(props[old]["laid"])
 	for id in was.values():
@@ -4563,7 +4539,13 @@ func set_loot(list: Array) -> void:
 			props[id]["laid"] = str(v.get("id", ""))
 			laid[props[id]["laid"]] = id
 			props[id]["told"] = v
+			props[id]["reading"] = Models.reading(model[0])
 			lay_loot(id, v)
+
+
+# False: its model, or a picture of it, is here only now, so what stands there goes.
+func _is_current(o: Dictionary, look: String) -> bool:
+	return o["kind"] == laid_model(look)[0] and o.get("reading", 0) == Models.reading(o["kind"])
 
 
 func lay_loot(id: int, v: Dictionary) -> void:
@@ -6340,15 +6322,6 @@ func ground_index_at(p: Vector2, y: float) -> int:
 			if g["u"] == u and absf(float(g["y"]) - y) < 0.01 and Ground.box_of(g).has_point(p) and Rooms.inside([g], p):
 				return i
 	return -1
-
-
-func remove_ground(i: int) -> bool:
-	if i < 0 or i >= grounds.size():
-		return false
-	var box := Ground.box_of(grounds[i])
-	grounds.remove_at(i)
-	ground_changed(box)
-	return true
 
 
 # Lays a texture over areas ([{outer, holes}]) on level y, in place of what was there.

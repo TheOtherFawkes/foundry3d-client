@@ -20,6 +20,7 @@ if (!process.env.LOG) console.warn = console.error = () => {};
 
 (async () => {
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  process.env.FOUNDRY3D_URL = "http://127.0.0.1:" + server.address().port; // the bot asks it whether there is a character list
   const games = {};
   const enter = async (id, bot) => { game.users.get(id).active = true; (games[id] = await startGame(id, bot, id !== "gm")).bot = bot; await games[id].ask({ join: 1 }); return games[id]; };
   let shown = 0;

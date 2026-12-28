@@ -1290,7 +1290,7 @@ function callIt(sc, was, to, path) {
     map.set(to, map.get(was));
     map.delete(was);
   };
-  for (const map of [states, fights, lootLists, bodiesSeen, outdated]) key(map);
+  for (const map of [states, fights, lootLists, doubts, bodiesSeen, outdated]) key(map);
   const tag = (o) => { if (o?.scene === was) o.scene = to; };
   for (const map of [sessions, possessed, nearby, attackLog, lootGone, behaveTold]) for (const o of map.values()) tag(o);
   for (const o of [...flows.list(), ...jobs]) tag(o);
@@ -1502,7 +1502,9 @@ async function openScene(name) {
 
 function rememberCurrentScene() {
   try {
-    if (currentScene) fs.writeFileSync(currentScenePath, JSON.stringify({ ...currentScene, apart }));
+    if (!currentScene) return;
+    fs.writeFileSync(currentScenePath + ".new", JSON.stringify({ ...currentScene, apart })); // (in one go: being stopped halfway leaves the old one)
+    fs.renameSync(currentScenePath + ".new", currentScenePath);
   } catch (e) {
     console.warn("Could not remember the current scene: " + e.message);
   }
@@ -2258,6 +2260,15 @@ const inLootLine = (work) => {
 const laying = {
   foundry, send, reach: () => newChars.reach(), metres: Systems.METRES, lies, list: lootOf, changed: lootChanged,
   nextId: () => String(nextLootId++),
+  doubt(scene, k, then, key) {
+    if (sessions.has(key)) sessions.get(key).importSnap = null; // (as in done: undoing an import could double it)
+    doubts.set(scene, [...(doubts.get(scene) || []), { k, then: (there) => { then?.(there); if (sessions.has(key)) sendSheets(key).catch(() => {}); } }]);
+    const tell = () => lootChanged(scene).catch((e) => { // everybody sees it as it is, as soon as Foundry answers
+      console.warn("Could not read what lies in the scene: " + e.message);
+      if (doubts.has(scene)) setTimeout(tell, 5000);
+    });
+    tell();
+  },
   gm: (from) => dms.has(from),
   body(from) {
     const s = actingSession(from);
@@ -2335,13 +2346,35 @@ const throws = Throwing.throwing({
 
 // Every scene's items, read from Foundry once.
 const lootLists = new Map(); // scene name -> Promise of its list
-function lootOf(name) {
+const doubts = new Map(); // scene name -> [{ k, then }]: items of which Foundry didn't answer whether they went (laying.doubt)
+async function lootOf(name) {
   if (!lootLists.has(name)) {
     const list = readLoot(name);
     list.catch(() => lootLists.delete(name)); // not read: the next one asks again
     lootLists.set(name, list);
   }
-  return lootLists.get(name);
+  const list = await lootLists.get(name);
+  while (doubts.has(name)) await (settlingDoubts ||= settleDoubts(name, list).finally(() => (settlingDoubts = null)));
+  return list;
+}
+
+// Looks up the items in doubt, once whatever Foundry is still doing with items is over (placing.js), and what was cut
+// off in the middle is put back (trade.js). Only these: what else lies here may be on its way to somebody, which Foundry doesn't know yet.
+let settlingDoubts = null;
+async function settleDoubts(name, list) {
+  const asked = doubts.get(name);
+  await foundry(Placing.run, { what: "over" });
+  await foundry(Trade.run, { what: "repair" });
+  const there = await readLoot(name);
+  for (const { k, then } of asked) {
+    const l = there.find((o) => o.k === k), i = list.findIndex((o) => o.k === k);
+    if (l && i < 0) list.push(l);
+    if (!l && i >= 0) list.splice(i, 1);
+    then?.(!!l);
+  }
+  const more = (doubts.get(name) || []).filter((d) => !asked.includes(d));
+  if (more.length) doubts.set(name, more);
+  else doubts.delete(name);
 }
 
 async function lootChanged(name) {
@@ -2352,7 +2385,8 @@ async function lootChanged(name) {
   } else {
     for (const [gm, d] of dms) if (d.view === name) send(lootMessage(gm, name, list));
   }
-  await inLootLine(() => foundry(F.saveLoot, { fileName: name, loot: list.map(({ lt, as, ...l }) => l) })).catch((e) => {
+  // (the list as it is then: it may have been read again meanwhile)
+  await inLootLine(async () => foundry(F.saveLoot, { fileName: name, loot: (await lootOf(name)).map(({ lt, as, ...l }) => l) })).catch((e) => {
     console.warn("Could not save the scene's items: " + e.message);
     tellGms(`The items lying in '${name}' could not be saved in Foundry (${pageError(e)}): they are gone when the rules bot starts anew.`);
   });
@@ -2381,12 +2415,14 @@ async function giveTo(userId, s, ref, count, label, money = null) {
     const sheet = await foundry(F.sheetData, actorRef(s)).catch(() => null);
     if (sheet) send({ to: userId, type: "sheet", sheet });
   };
+  // (cut: nobody knows whether it still went through)
+  const notGiven = (e) => { throw Object.assign(e, { notGiven: !e.cut }); };
   if (money) { // { path, name }
-    await foundry(Fill.run, { what: "pay", arg: { ...actorRef(s), path: money.path, n: count } });
+    await foundry(Fill.run, { what: "pay", arg: { ...actorRef(s), path: money.path, n: count } }).catch(notGiven);
     say(`${s.character.name} got ${count} ${money.name}.`);
     return sheets();
   }
-  const r = await foundry(F.giveItem, { ...actorRef(s), ref, count, label: escapeHtml(label) });
+  const r = await foundry(F.giveItem, { ...actorRef(s), ref, count, label: escapeHtml(label) }).catch(notGiven);
   say(`${s.character.name} got ${count > 1 ? count + " x " : ""}${r.name}.`);
   await sheets();
   return r;
@@ -4924,6 +4960,7 @@ async function handle(from, msg) {
           if (!turn || !turn.player || turn.player.userId !== uid) throw new Error("It isn't your turn.");
           const p = turn.player;
           endScripts(playerRef(uid));
+          await lootOf(s.scene); // (what Foundry didn't answer about is in their turn's list by then)
           // Their character: HP, items, everything as at the start of the turn.
           await tradesBack(p);
           await foundry(F.actorRestore, { actorId: s.actorId, snap: p.snap, story: true });
@@ -5606,14 +5643,27 @@ async function handle(from, msg) {
         }
         if (!mayAct(from)) throw new Error("Wait for your turn.");
         // Off the floor before anything slow, so two players can't both take it.
-        // Once the give has started it never goes back (a slow Foundry could
-        // otherwise hand it out and leave it lying too).
+        // It goes back only if Foundry said no (a slow one could otherwise
+        // hand it out and leave it lying too).
         items.splice(i, 1);
         s.tookLoot = [...(s.tookLoot || []).slice(-20), l.id];
-        await lootChanged(s.scene);
-        const turn = turnIn(s.scene);
-        if (!s.enemy && turn && turn.player && turn.player.userId === (s.ownerId || from)) turn.player.lootTaken.push({ l, scene: s.scene });
-        await giveTo(s.enemy ? from : s.ownerId || from, s, l.ref, l.count, "Picked up", l.money ? { path: l.money, name: l.name } : null);
+        const scene = s.scene;
+        await lootChanged(scene);
+        const turn = turnIn(scene);
+        const taken = !s.enemy && turn && turn.player && turn.player.userId === (s.ownerId || from) ? turn.player.lootTaken : null;
+        taken?.push({ l, scene });
+        try {
+          await giveTo(s.enemy ? from : s.ownerId || from, s, l.ref, l.count, "Picked up", l.money ? { path: l.money, name: l.name } : null);
+        } catch (e) {
+          if (e.notGiven) {
+            const t = taken ? taken.findIndex((o) => o.l === l) : -1;
+            if (t >= 0) taken.splice(t, 1);
+            s.tookLoot = s.tookLoot.filter((id) => id !== l.id);
+            (await lootOf(scene)).push(l);
+            await lootChanged(scene);
+          }
+          throw e;
+        }
         break;
       }
       case "body-look": {
@@ -9858,18 +9908,27 @@ async function broadcastPositions() {
   }
 }
 
-// Write each moving player's latest position to their Foundry token.
-async function flushMoves() {
-  for (const [userId, pos] of [...pendingMoves.entries()]) {
+// Write each moving player's latest position to their Foundry token. One run after the other: they reach
+// Foundry in the order they were walked, and whoever waits for it knows that all of them are written.
+function flushMoves() {
+  return (flushMoves.last = (flushMoves.last || Promise.resolve()).catch(() => {}).then(writeMoves));
+}
+
+async function writeMoves() {
+  for (const userId of [...pendingMoves.keys()]) {
+    const pos = pendingMoves.get(userId); // (as of now: they walked on while the others were written)
+    if (!pos) continue;
     pendingMoves.delete(userId);
     const s = actingSession(userId);
     if (!s) continue;
+    const jumped = teleportedAt.get(userId);
     try {
       if (s.enemy) {
         await foundry(F.enemyMove, { sceneId: s.sceneId, id: s.tokenId, x: pos.x, z: pos.z, rot: Number(s.rot) || 0, y: pos.y });
         stateNow(s.scene).movedFrom.delete(s.tokenId); // whoever plays it decides where it stands
       } else await foundry(F.moveToken, { scene: s.scene, sceneId: s.sceneId, tokenId: s.tokenId, x: pos.x, z: pos.z, y: pos.y, rot: s.rot });
     } catch (e) {
+      if (e.cut && teleportedAt.get(userId) !== jumped) continue; // (put elsewhere meanwhile)
       if (e.cut && !pendingMoves.has(userId) && sessions.has(userId)) pendingMoves.set(userId, pos); // later
       else send({ to: userId, type: "error", message: e.message });
     }

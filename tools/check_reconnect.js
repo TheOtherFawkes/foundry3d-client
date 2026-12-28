@@ -45,7 +45,6 @@ process.on("exit", () => { bot?.p.kill(); for (const g of games) g.quit(); });
     check(now?.on && now.node === song.node && Math.abs(off) < 0.8, `${text}: the music was never cut off (${off.toFixed(2)} s off)`);
   };
 
-  const at = (g, code) => g.see(code);
   const token = () => F.run(`(() => { const t = game.scenes.get("sync").tokens.find((t) => t.name === "Mike"); return t ? [t.x, t.y] : null; })()`);
   // The player walks: Foundry has it, and the GM sees it.
   const walks = async (x, z, text) => {

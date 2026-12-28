@@ -4,7 +4,7 @@
 //   node tools/check_together.js        (SHOTS=<folder> under xvfb-run: with pictures; LOG=1: what they say)
 const path = require("path");
 const fs = require("fs");
-const { root, wait, check, until, newId, clone, List, Hooks, Doc, Actor, relay, newWorld, files, server, shots, startBot, startGame, problems } = require("./stand_in");
+const { root, wait, check, until, newId, clone, List, Hooks, Doc, Actor, relay, newWorld, files, server, startBot, startGame, problems } = require("./stand_in");
 
 if (!process.env.LOG) console.warn = console.error = () => {};
 const H = 3600, D = 24 * H;

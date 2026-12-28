@@ -357,7 +357,7 @@ module.exports = (data) => {
     },
 
     async hitRoll(x) {
-      const { s, attacker, target } = x;
+      const { s, attacker } = x;
       const h = hitTest(x);
       const roll = await evaluate(h.formula, attacker.getRollData());
       const die = roll.terms[0].results[0].result;
@@ -411,7 +411,7 @@ module.exports = (data) => {
     },
 
     async dodgeAsk(x, c) {
-      const { s, attacker, target } = x;
+      const { s, target } = x;
       if (c === "roll") return "dodgeRoll";
       if (c === "omen:easier") {
         await spend(x, "target", "easier");
