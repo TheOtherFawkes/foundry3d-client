@@ -6160,14 +6160,20 @@ async function handle(from, msg) {
               const size = Number(msg.bytes) || 0;
               if (!dms.has(from) && size > MODEL_ASK) {
                 const name = s?.character?.name || "A player";
-                permits.need(`model ${from} ${id}`, {
+                const p = permits.need(`model ${from} ${id}`, {
                   name,
                   title: "A large model?",
                   text: `${name} wants to share a 3D model of ${Math.round(size / 1048576)} MB (above ${MODEL_ASK / 1048576} MB the GM is asked). Allow it?`,
-                }).then((ok) => {
-                  if (ok) send({ to: from, type: "model-want", id });
-                  else failed(new Error("The GM didn't allow this model."));
+                  one: "model " + from,
                 });
+                if (p === null) failed(new Error("The GM is already asked about another large model. Try again after that."));
+                else {
+                  send({ to: from, type: "model-waiting", id });
+                  p.then((ok) => {
+                    if (ok) send({ to: from, type: "model-want", id });
+                    else failed(new Error("The GM didn't allow this model."));
+                  });
+                }
               } else send({ to: from, type: "model-want", id });
             }
             break;
@@ -6176,21 +6182,25 @@ async function handle(from, msg) {
           const index = Math.round(Number(msg.index));
           const file = models.tempFile(id, from);
           if (index === 0) {
-            if (!dms.has(from) && total * 30000 > MODEL_ASK + 30000 && !permits.allowed(`model ${from} ${id}`)) {
-              const name = s?.character?.name || "A player";
-              permits.need(`model ${from} ${id}`, {
-                name,
-                title: "A large model?",
-                text: `${name} wants to share a 3D model of ${Math.round(total * 30000 / 1048576)} MB (above ${MODEL_ASK / 1048576} MB the GM is asked). Allow it?`,
-              });
-              throw new Error("The GM is asked first, because the model is large. Try again once they have allowed it.");
+            if (!dms.has(from) && total * 30000 > MODEL_ASK + 30000) {
+              if (permits.refused(`model ${from} ${id}`)) throw new Error("The GM didn't allow this model.");
+              if (!permits.allowed(`model ${from} ${id}`)) {
+                const name = s?.character?.name || "A player";
+                permits.need(`model ${from} ${id}`, {
+                  name,
+                  title: "A large model?",
+                  text: `${name} wants to share a 3D model of ${Math.round(total * 30000 / 1048576)} MB (above ${MODEL_ASK / 1048576} MB the GM is asked). Allow it?`,
+                  one: "model " + from,
+                });
+                throw new Error("The GM is asked first, because the model is large. Try again once they have allowed it.");
+              }
             }
             models.clean(from);
             fs.writeFileSync(file, "");
-            s.modelUpload = { id: String(msg.uploadId || ""), model: id, next: 0 };
+            s.modelUpload = { id: String(msg.uploadId || ""), model: id, next: 0, total };
           }
           const up = s.modelUpload;
-          if (!up || up.id !== String(msg.uploadId || "") || up.model !== id || index !== up.next || !(index < total)) {
+          if (!up || up.id !== String(msg.uploadId || "") || up.model !== id || up.total !== total || index !== up.next || !(index < up.total)) {
             s.modelUpload = null;
             if (!up || up.id === String(msg.uploadId || "")) models.clean(from);
             throw new Error("Part of the model got lost. Try again.");
@@ -6202,7 +6212,7 @@ async function handle(from, msg) {
             throw new Error("Part of the model got lost. Try again.");
           }
           fs.appendFileSync(file, part);
-          if (++up.next < total) break;
+          if (++up.next < up.total) break;
           s.modelUpload = null;
           store(file, true);
         } catch (e) {
@@ -6265,20 +6275,26 @@ async function handle(from, msg) {
           const total = Math.round(Number(msg.total));
           const index = Math.round(Number(msg.index));
           if (!(index >= 0 && index < total)) throw new Error("Part of the file got lost. Try again.");
+          const key = picture ? `picture ${from} ${name} ${total}` : null;
           if (index === 0) {
-            if (picture && !dms.has(from) && total * 30000 > PICTURE_ASK + 30000 && !permits.allowed(`picture ${from}`)) {
-              const name = s?.character?.name || "A player";
-              permits.need(`picture ${from}`, {
-                name,
-                title: "A large picture?",
-                text: `${name} wants to share a picture of ${Math.round(total * 30000 / 1048576)} MB (above ${PICTURE_ASK / 1048576} MB the GM is asked). Allow it?`,
-              });
-              throw new Error("The GM is asked first, because the file is large. Try again once they have allowed it.");
+            if (picture && !dms.has(from) && total * 30000 > PICTURE_ASK + 30000) {
+              if (permits.refused(key)) throw new Error("The GM didn't allow this picture.");
+              if (!permits.allowed(key)) {
+                const who = s?.character?.name || "A player";
+                const p = permits.need(key, {
+                  name: who,
+                  title: "A large picture?",
+                  text: `${who} wants to share a picture of ${Math.round(total * 30000 / 1048576)} MB (above ${PICTURE_ASK / 1048576} MB the GM is asked). Allow it?`,
+                  one: "picture " + from,
+                });
+                if (p === null) throw new Error("The GM is already asked about another large picture. Try again after that.");
+                throw new Error("The GM is asked first, because the file is large. Try again once they have allowed it.");
+              }
             }
             s[slot] = { id: String(msg.uploadId || ""), name, total, parts: [], bytes: 0 };
           }
           const up = s[slot];
-          if (!up || up.id !== String(msg.uploadId || "") || up.name !== name || index !== up.parts.length) {
+          if (!up || up.id !== String(msg.uploadId || "") || up.name !== name || up.total !== total || index !== up.parts.length) {
             s[slot] = null;
             throw new Error("Part of the file got lost. Try again.");
           }

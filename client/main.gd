@@ -2448,6 +2448,8 @@ func _on_module_message(msg: Dictionary) -> void:
 			models.on_saved(str(msg.get("id", "")))
 		"model-want":
 			models.on_wanted(str(msg.get("id", "")))
+		"model-waiting":
+			models.on_waiting(str(msg.get("id", "")))
 		"model-progress":
 			models.on_progress(str(msg.get("id", "")), float(msg.get("part", 0.0)))
 		"model-failed":

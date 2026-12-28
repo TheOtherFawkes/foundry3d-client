@@ -17,6 +17,13 @@ module.exports = (d) => {
     // Already asked for this key: return the same promise.
     if (byKey.has(key)) return byKey.get(key).promise;
 
+    // Only one open question of this kind at a time.
+    if (opts && opts.one) {
+      for (const rec of byKey.values()) {
+        if (rec.open && rec.opts && rec.opts.one === opts.one) return null;
+      }
+    }
+
     // New question: id counts down from -3e9 (first -3000000001).
     const id = nextId - 1;
     nextId = id;
@@ -54,6 +61,13 @@ module.exports = (d) => {
     return rec.answer;
   };
 
+  // True only after a no was given.
+  const refused = (key) => {
+    const rec = byKey.get(key);
+    if (!rec || rec.answer === undefined) return false;
+    return rec.answer === false;
+  };
+
   // Is the question with this id open?
   const has = (id) => {
     const rec = byId.get(id);
@@ -86,5 +100,5 @@ module.exports = (d) => {
     }
   };
 
-  return { need: need, allowed: allowed, has: has, answer: answer, here: here };
+  return { need: need, allowed: allowed, has: has, answer: answer, refused: refused, here: here };
 };

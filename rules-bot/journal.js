@@ -60,7 +60,11 @@ function install() {
   // Foundry's HTML without anything that can run code.
   globalThis.f3dClean = (html) => {
     const doc = new DOMParser().parseFromString(String(html ?? ""), "text/html");
-    const BAD = /^(script|style|iframe|frame|object|embed|link|meta|base|form|svg|math|template)$/i;
+    const BAD = /^(script|style|iframe|frame|object|embed|link|meta|base|form|svg|math|template|noscript|noembed|noframes|xmp|plaintext)$/i;
+    const it = doc.createTreeWalker(doc, 128);
+    const nodes = [];
+    for (let n = it.nextNode(); n; n = it.nextNode()) nodes.push(n);
+    for (const n of nodes) n.remove();
     for (const el of doc.querySelectorAll("*")) {
       if (BAD.test(el.tagName || "")) {
         el.remove();

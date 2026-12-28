@@ -394,6 +394,12 @@ func on_progress(id: String, part: float) -> void:
 		upload_status.emit("Storing the model in Foundry ... %d%%" % int(100.0 * part))
 
 
+# A large model was asked about first: wait for the GM.
+func on_waiting(id: String) -> void:
+	if id == _upload_model:
+		upload_status.emit("The GM is asked first, because the model is large. Please wait.")
+
+
 func on_failed(id: String, why: String) -> void:
 	if id != _upload_model:
 		return
