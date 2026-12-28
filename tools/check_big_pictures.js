@@ -27,7 +27,7 @@ async function checkClientCache() {
   const { spawn } = require("child_process");
   const fs = require("fs");
   const path = require("path");
-  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jZ1sAAAAASUVORK5CYII=", "base64");
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==", "base64");
   const huge = Buffer.concat([png, Buffer.alloc(11 * 1024 * 1024 - png.length)]);
   const web = http.createServer((req, res) => {
     if (req.url === "/small.png") return res.end(png);
@@ -58,7 +58,7 @@ async function checkClientCache() {
 async function checkLiveGames() {
   if (!server.listening) await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   newWorld("morkborg");
-  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jZ1sAAAAASUVORK5CYII=", "base64");
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==", "base64");
   const large = (tail) => Buffer.concat([png, Buffer.alloc(11 * 1024 * 1024 - png.length, tail)]);
   const yesPath = "foundry3d-pictures/p1/large.png";
   const noPath = "foundry3d-pictures/p1/refused.png";
@@ -184,5 +184,5 @@ async function checkLiveGames() {
   await checkClientCache();
   await checkLiveGames();
   console.log("check_big_pictures done");
-  if (bad) process.exitCode = 1;
-})().catch((e) => { console.error(e); process.exitCode = 1; });
+  process.exit(bad ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });
