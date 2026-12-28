@@ -1167,15 +1167,44 @@ func _save_launch() -> void:
 		FileAccess.set_unix_permissions(LAUNCH_FILE, FileAccess.UNIX_READ_OWNER | FileAccess.UNIX_WRITE_OWNER)
 
 
+# Normalized server address without scheme, /join, /game or trailing slashes; host in lower case.
+static func _server_key(text: String) -> String:
+	var t := text.strip_edges()
+	var low := t.to_lower()
+	if low.begins_with("https://"):
+		t = t.substr(8)
+	elif low.begins_with("http://"):
+		t = t.substr(7)
+	while t.ends_with("/"):
+		t = t.substr(0, t.length() - 1)
+	for suffix in ["/join", "/game"]:
+		if t.to_lower().ends_with(suffix):
+			t = t.substr(0, t.length() - suffix.length())
+	while t.ends_with("/"):
+		t = t.substr(0, t.length() - 1)
+	var slash := t.find("/")
+	if slash >= 0:
+		return t.substr(0, slash).to_lower() + t.substr(slash)
+	return t.to_lower()
+
+
 func _launch_section() -> String:
-	var addr: String = str(link.base_url) if str(link.base_url) != "" else url_edit.text.strip_edges().trim_suffix("/")
-	var sec := "server " + addr
-	# Take over an older http section when the same server is now reached over https.
-	if addr.begins_with("https://") and not launch.has_section(sec):
-		var old := "server http://" + addr.substr(8)
-		if launch.has_section(old):
+	var addr: String = str(link.base_url) if str(link.base_url) != "" else url_edit.text.strip_edges()
+	var key := _server_key(addr)
+	var sec := "server " + key
+	if key == "":
+		return sec
+	# Move any older spelling of this server (scheme, casing, /join, /game, trailing slash) into one section.
+	var moved := false
+	for old in launch.get_sections():
+		if old.begins_with("server ") and old != sec and _server_key(old.substr(7)) == key:
 			for k in launch.get_section_keys(old):
-				launch.set_value(sec, k, launch.get_value(old, k))
+				if not launch.has_section_key(sec, k):
+					launch.set_value(sec, k, launch.get_value(old, k))
+			launch.erase_section(old)
+			moved = true
+	if moved:
+		_save_launch()
 	return sec
 
 

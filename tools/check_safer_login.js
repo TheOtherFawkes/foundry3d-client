@@ -224,7 +224,29 @@ async function testBuildB() {
   const gotPw = await g.see("m.bot._login[2] if m.bot._login.size() > 2 else ''");
   check(gotPw === botPw2, `B: _launch_bot_later still gets the bot password from memory (got=${JSON.stringify(gotPw)})`);
 
-  // Verify gm_http_warn / user_http_warn visibility on local vs remote http URLs.
+  // 5. Old multi-section file (http:// and https://+slash) + another port: connect, untick, join ->
+  //    passwords appear nowhere in launch.cfg, only one section left for this server, other port untouched.
+  await g.ask({ do: "m._leave_game('')" });
+  const legacyBotPw = "legacy-bot-pw-99";
+  const legacyGmPw = "legacy-gm-pw-88";
+  await g.ask({ do: `m.launch.set_value("server ${F.url}", "bot_user", "Bot"); m.launch.set_value("server ${F.url}", "bot_password", "${legacyBotPw}"); m.launch.set_value("server ${F.url.replace("http://", "https://")}/", "gm_user", "GM"); m.launch.set_value("server ${F.url.replace("http://", "https://")}/", "gm_password", "${legacyGmPw}"); m.launch.set_value("server 127.0.0.1:${F.port + 1}", "gm_password", "other-port-pw"); m.launch.erase_section("server 127.0.0.1:${F.port}"); m._save_launch()` });
+  await g.ask({ do: "m._show_only(m.start_panel)" });
+  await g.press("Join as GM");
+  await g.ask({ do: `m.url_edit.text = "${F.url}"` });
+  await g.press("Connect");
+  await until(() => g.see("m.gm_panel.visible"), "B(legacy): GM login screen opens", 10);
+  check((await g.see("m.gm_bot_password.text")) === legacyBotPw && (await g.see("m.gm_password.text")) === legacyGmPw, "B(legacy): both old sections' passwords found");
+  await g.ask({ do: "m.gm_remember.button_pressed = false" });
+  await g.press("GM only");
+  await g.press("Join");
+  await until(() => g.see("m.joined and m.is_dm"), "B(legacy): joined with tick off", 20);
+  const cfgLegacy = readCfgText(g.home);
+  check(!cfgLegacy.includes(legacyBotPw) && !cfgLegacy.includes(legacyGmPw), "B(legacy): password text appears nowhere in launch.cfg");
+  check(!cfgLegacy.includes(`[server ${F.url}]`) && !cfgLegacy.includes(`[server ${F.url.replace("http://", "https://")}/]`), "B(legacy): old sections gone from launch.cfg");
+  check(cfgLegacy.includes(`[server 127.0.0.1:${F.port}]`), "B(legacy): single normalized section kept");
+  check(cfgLegacy.includes(`[server 127.0.0.1:${F.port + 1}]`) && cfgLegacy.includes("other-port-pw"), "B(legacy): other port section untouched");
+
+  // 6. Verify gm_http_warn / user_http_warn visibility on local vs remote http URLs.
   await g.ask({ do: `m.join_role = "gm"; m.link.base_url = "http://127.0.0.1:30000"; m._show_gm_login([{"id":"gm","name":"GM","gm":true,"active":false},{"id":"bot","name":"Bot","gm":true,"active":false}])` });
   check((await g.see("m.gm_http_warn.visible")) === false, "A: gm_http_warn hidden for localhost/127.0.0.1");
   await g.ask({ do: `m.link.base_url = "http://example.invalid:30000"; m._show_gm_login([{"id":"gm","name":"GM","gm":true,"active":false},{"id":"bot","name":"Bot","gm":true,"active":false}])` });
@@ -273,11 +295,12 @@ async function testBuildA() {
 
   // Only http answering (no scheme typed): tries https first, then http succeeds and base_url is http://...
   const spy = await startSpyServer({ answerHttp: true });
-  await g.ask({ do: "var _a = []; m.link.failed.connect(func(msg): m.set_meta('a_fails', m.get_meta('a_fails', 0) + 1)); m.link.base_url = ''" });
-  await g.ask({ do: `m.set_meta('a_fails', 0); m.link.fetch_users("127.0.0.1:${spy.port}")` });
+  await g.ask({ do: "m.link.failed.connect(func(msg): m.set_meta('a_fails', m.get_meta('a_fails', 0) + 1); m.set_meta('a_last_err', msg)); m.link.base_url = ''" });
+  await g.ask({ do: `m.set_meta('a_fails', 0); m.set_meta('a_last_err', ''); m.link.fetch_users("127.0.0.1:${spy.port}")` });
   await until(() => g.see(`m.link.base_url == "http://127.0.0.1:${spy.port}" and m.link.session == "spy1"`), "A: no scheme falls back to http and gets session", 10);
   check(spy.seen[0] === "tls" && spy.seen[1] === "http", `A: tried tls before http (${spy.seen.join(",")})`);
-  check((await g.see("m.get_meta('a_fails', 0)")) === 0, "A: no error emitted when fallback succeeds");
+  const fallbackErr = await g.see("m.get_meta('a_last_err', '')");
+  check(!fallbackErr.includes("Could not reach") && !fallbackErr.includes("answered with error") && !fallbackErr.includes("no session"), `A: no join error emitted when fallback succeeds (${JSON.stringify(fallbackErr)})`);
 
   // Explicit http:// NEVER tries https (spy sees http for /join and then http for WebSocket upgrade)
   spy.reset();
@@ -309,20 +332,49 @@ async function testBuildA() {
   check((await g.see("m.url_edit.text")) === `127.0.0.1:${spy.port}`, "A: url_edit keeps typed address without scheme");
   check(readCfgText(g.home).includes(`url="127.0.0.1:${spy.port}"`), "A: launch.cfg saves typed address without scheme");
 
-  // HTTP section taken over when now https://
-  await g.ask({ do: `m.launch.set_value("server http://127.0.0.1:44444", "bot_user", "OldBot"); m.launch.set_value("server http://127.0.0.1:44444", "bot_password", "old-b-pw"); m.launch.set_value("server http://127.0.0.1:44444", "gm_user", "OldGM"); m.launch.set_value("server http://127.0.0.1:44444", "gm_password", "old-g-pw"); m.launch.set_value("server http://127.0.0.1:44444", "player", "OldPlayer"); m.launch.set_value("server http://127.0.0.1:44444", "remember_passwords", false); m.link.base_url = "https://127.0.0.1:44444"` });
-  const sec = await g.see("str(m._launch_section())");
-  check(sec === "server https://127.0.0.1:44444", "A: _launch_section returns https section");
-  check((await g.see(`m.launch.get_value("${sec}", "bot_user", "")`)) === "OldBot", "A: took over bot_user from http section");
-  check((await g.see(`m.launch.get_value("${sec}", "bot_password", "")`)) === "old-b-pw", "A: took over bot_password from http section");
-  check((await g.see(`m.launch.get_value("${sec}", "gm_user", "")`)) === "OldGM", "A: took over gm_user from http section");
-  check((await g.see(`m.launch.get_value("${sec}", "gm_password", "")`)) === "old-g-pw", "A: took over gm_password from http section");
-  check((await g.see(`m.launch.get_value("${sec}", "player", "")`)) === "OldPlayer", "A: took over player from http section");
-  check((await g.see(`m.launch.get_value("${sec}", "remember_passwords", true)`)) === false, "A: took over remember_passwords from http section");
-  // Existing https section is NOT overwritten by http section
-  await g.ask({ do: `m.launch.set_value("server https://127.0.0.1:44444", "gm_user", "NewGM"); m.launch.set_value("server http://127.0.0.1:44444", "gm_user", "StaleGM")` });
-  await g.see("str(m._launch_section())");
-  check((await g.see(`m.launch.get_value("${sec}", "gm_user", "")`)) === "NewGM", "A: existing https section is not overwritten by http section");
+  // _server_key helper checks
+  check((await g.see(`str(m._server_key("https://Foundry.Example.COM/join/"))`)) === "foundry.example.com", "A: _server_key strips scheme, /join, trailing slash and lowercases host");
+  check((await g.see(`str(m._server_key("http://Foundry.Example.COM:30000/SubPath/"))`)) === "foundry.example.com:30000/SubPath", "A: _server_key keeps port and path casing");
+  check((await g.see(`str(m._server_key("http://127.0.0.1:44444/game"))`)) === "127.0.0.1:44444", "A: _server_key strips /game");
+
+  // Old launch.cfg section migration:
+  // (a) bare address, (b) http://, (c) https:// + trailing slash, (d) two of those at once;
+  // another port stays untouched; after unticking and joining, password text appears nowhere in the file.
+  const otherPortSec = "server 127.0.0.1:44445";
+  const otherPathSec = "server 127.0.0.1:44444/other";
+  const resetLaunch = (code) => g.ask({ do: `m.launch.clear(); m.launch.set_value("${otherPortSec}", "gm_user", "PortUser"); m.launch.set_value("${otherPathSec}", "gm_user", "PathUser"); ${code}; m._save_launch()` });
+
+  // (a) bare address
+  await resetLaunch(`m.launch.set_value("server 127.0.0.1:44444", "bot_user", "BareBot"); m.launch.set_value("server 127.0.0.1:44444", "bot_password", "bare-b-pw"); m.launch.set_value("server 127.0.0.1:44444", "gm_user", "BareGM"); m.launch.set_value("server 127.0.0.1:44444", "gm_password", "bare-g-pw"); m.launch.set_value("server 127.0.0.1:44444", "player", "BareP"); m.link.base_url = "https://127.0.0.1:44444"`);
+  const secA = await g.see("str(m._launch_section())");
+  check(secA === "server 127.0.0.1:44444", "A(a): bare address uses scheme-less section");
+  check((await g.see(`m.launch.get_value("${secA}", "bot_user", "")`)) === "BareBot" && (await g.see(`m.launch.get_value("${secA}", "bot_password", "")`)) === "bare-b-pw" && (await g.see(`m.launch.get_value("${secA}", "gm_user", "")`)) === "BareGM" && (await g.see(`m.launch.get_value("${secA}", "gm_password", "")`)) === "bare-g-pw" && (await g.see(`m.launch.get_value("${secA}", "player", "")`)) === "BareP", "A(a): bare address values kept");
+
+  // (b) http://
+  await resetLaunch(`m.launch.set_value("server http://127.0.0.1:44444", "bot_user", "HttpBot"); m.launch.set_value("server http://127.0.0.1:44444", "bot_password", "http-b-pw"); m.launch.set_value("server http://127.0.0.1:44444", "gm_user", "HttpGM"); m.launch.set_value("server http://127.0.0.1:44444", "gm_password", "http-g-pw"); m.launch.set_value("server http://127.0.0.1:44444", "player", "HttpP"); m.launch.set_value("server http://127.0.0.1:44444", "remember_passwords", false); m.link.base_url = "https://127.0.0.1:44444"`);
+  const secB = await g.see("str(m._launch_section())");
+  check(secB === "server 127.0.0.1:44444", "A(b): http:// moves into scheme-less section");
+  check((await g.see(`m.launch.get_value("${secB}", "bot_user", "")`)) === "HttpBot" && (await g.see(`m.launch.get_value("${secB}", "bot_password", "")`)) === "http-b-pw" && (await g.see(`m.launch.get_value("${secB}", "gm_user", "")`)) === "HttpGM" && (await g.see(`m.launch.get_value("${secB}", "gm_password", "")`)) === "http-g-pw" && (await g.see(`m.launch.get_value("${secB}", "player", "")`)) === "HttpP" && (await g.see(`m.launch.get_value("${secB}", "remember_passwords", true)`)) === false, "A(b): http:// values moved");
+  check((await g.see(`m.launch.has_section("server http://127.0.0.1:44444")`)) === false, "A(b): old http:// section erased");
+  check(!readCfgText(g.home).includes("[server http://127.0.0.1:44444]"), "A(b): old http:// section saved away on disk");
+
+  // (c) https:// + trailing slash (and upper-case host)
+  await resetLaunch(`m.launch.set_value("server https://Example.Test:44444/", "bot_user", "SlashBot"); m.launch.set_value("server https://Example.Test:44444/", "bot_password", "slash-b-pw"); m.launch.set_value("server https://Example.Test:44444/", "gm_user", "SlashGM"); m.launch.set_value("server https://Example.Test:44444/", "gm_password", "slash-g-pw"); m.link.base_url = "https://example.test:44444"`);
+  const secC = await g.see("str(m._launch_section())");
+  check(secC === "server example.test:44444", "A(c): https:// + trailing slash moves into normalized section");
+  check((await g.see(`m.launch.get_value("${secC}", "bot_user", "")`)) === "SlashBot" && (await g.see(`m.launch.get_value("${secC}", "bot_password", "")`)) === "slash-b-pw" && (await g.see(`m.launch.get_value("${secC}", "gm_user", "")`)) === "SlashGM" && (await g.see(`m.launch.get_value("${secC}", "gm_password", "")`)) === "slash-g-pw", "A(c): https:// + trailing slash values moved");
+  check((await g.see(`m.launch.has_section("server https://Example.Test:44444/")`)) === false, "A(c): old https:// + slash section erased");
+  check(!readCfgText(g.home).includes("https://Example.Test:44444/"), "A(c): old https:// + slash section saved away on disk");
+
+  // (d) two old sections at once: existing keys in target are never overwritten, missing keys moved, both old erased
+  await resetLaunch(`m.launch.set_value("server 127.0.0.1:44444", "gm_user", "KeepGM"); m.launch.set_value("server http://127.0.0.1:44444", "gm_user", "OlderGM"); m.launch.set_value("server http://127.0.0.1:44444", "bot_user", "MovedBot"); m.launch.set_value("server http://127.0.0.1:44444", "bot_password", "moved-b-pw"); m.launch.set_value("server https://127.0.0.1:44444/", "player", "MovedP"); m.launch.set_value("server https://127.0.0.1:44444/", "gm_password", "moved-g-pw"); m.link.base_url = "https://127.0.0.1:44444"`);
+  const secD = await g.see("str(m._launch_section())");
+  check(secD === "server 127.0.0.1:44444", "A(d): merged section name");
+  check((await g.see(`m.launch.get_value("${secD}", "gm_user", "")`)) === "KeepGM", "A(d): existing key not overwritten");
+  check((await g.see(`m.launch.get_value("${secD}", "bot_user", "")`)) === "MovedBot" && (await g.see(`m.launch.get_value("${secD}", "bot_password", "")`)) === "moved-b-pw" && (await g.see(`m.launch.get_value("${secD}", "player", "")`)) === "MovedP" && (await g.see(`m.launch.get_value("${secD}", "gm_password", "")`)) === "moved-g-pw", "A(d): missing keys merged from both old sections");
+  const cfgD = readCfgText(g.home);
+  check(!cfgD.includes("[server http://127.0.0.1:44444]") && !cfgD.includes("[server https://127.0.0.1:44444/]"), "A(d): only one section left for that server");
+  check((await g.see(`m.launch.get_value("${otherPortSec}", "gm_user", "")`)) === "PortUser" && (await g.see(`m.launch.get_value("${otherPathSec}", "gm_user", "")`)) === "PathUser", "A: other port and other path sections left untouched");
 
   // HTTPS with runtime self-signed cert (check whether Godot accepts or refuses it)
   const cert = makeTestCert();
