@@ -134,7 +134,9 @@ func setup(url: String, sess: String) -> void:
 		return
 	keys.append("modular.json")
 	for k in keys:  # always fresh: the library may have changed
-		DirAccess.remove_absolute(local_path(k))
+		var path := local_path(k)
+		if path != "":
+			DirAccess.remove_absolute(path)
 	if not ensure(keys, _lists_ready):
 		_lists_ready()
 
@@ -167,15 +169,27 @@ func when_ready(cb: Callable) -> void:
 
 func local_path(key: String) -> String:
 	if key.begins_with("files/"):
-		return "" if server_dir == "" else ProjectSettings.globalize_path(server_dir.path_join(key.substr(6)))
+		return _cache_path(server_dir, key.substr(6))
 	if key.begins_with("web/"):  # a file on another site (music in a Foundry playlist)
 		return "" if server_dir == "" else ProjectSettings.globalize_path(server_dir.path_join("web/" + key.md5_text()))
 	if key == "modular.json":
-		return ProjectSettings.globalize_path(Modular.catalog_path())
+		return _cache_path(Textures.cache_base, "modular.json")
 	var i := Textures.LIBRARIES.find(key.get_slice("/", 0))
 	if i < 0:
 		return ""
-	return (Textures.library_roots()[i] as String).path_join(key.substr(key.find("/") + 1))
+	return _cache_path(Textures.library_roots()[i], key.substr(key.find("/") + 1))
+
+
+func _cache_path(root: String, relative: String) -> String:
+	if root == "" or relative == "" or relative.contains("\\") or relative.is_absolute_path() \
+			or relative.begins_with("/") or RegEx.create_from_string("^[A-Za-z]:").search(relative) != null:
+		return ""
+	for segment in relative.split("/"):
+		if segment == "..":
+			return ""
+	var base := ProjectSettings.globalize_path(root).simplify_path().trim_suffix("/") + "/"
+	var path := ProjectSettings.globalize_path(root.path_join(relative)).simplify_path()
+	return path if path.begins_with(base) else ""
 
 
 func _sides_file() -> String:
@@ -194,7 +208,8 @@ func _remote(key: String) -> String:
 
 # Whether a file is here, and as good as the setting wants it.
 func _have(key: String) -> bool:
-	return FileAccess.file_exists(local_path(key)) and (not _is_picture(key) or int(_sides.get(key, 1024)) >= side \
+	var path := local_path(key)
+	return path != "" and FileAccess.file_exists(path) and (not _is_picture(key) or int(_sides.get(key, 1024)) >= side \
 		or not Textures.is_cache_root(Textures.LIBRARIES.find(key.get_slice("/", 0))))
 
 
@@ -277,7 +292,9 @@ func look_files(look) -> Array:
 	if look is Dictionary and look.has("obj") and look.get("spec") is Dictionary:
 		_walk(look["spec"], out, [true])
 	if look is Dictionary and look.get("flat") and str(look.get("pic", "")).begins_with(FOLDER + "/"):
-		out[str(look["pic"]).trim_prefix(FOLDER + "/")] = true
+		var key := str(look["pic"]).trim_prefix(FOLDER + "/")
+		if local_path(key) != "":
+			out[key] = true
 	return out.keys()
 
 
@@ -407,6 +424,10 @@ func _done(result: int, code: int, headers: PackedStringArray, _body: PackedByte
 	var got_bytes := http.get_downloaded_bytes() if not _head.has(key) else 0
 	http.queue_free()
 	var path := local_path(key)
+	if path == "":
+		_check_jobs()
+		_pump()
+		return
 	if _head.has(key):
 		_head.erase(key)
 		_checked[key] = true
@@ -509,7 +530,8 @@ func _check_jobs() -> void:
 			again = true
 			continue
 		for k in absent:
-			if FileAccess.file_exists(local_path(k)):
+			var path := local_path(k)
+			if path != "" and FileAccess.file_exists(path):
 				_failed[k] = true  # no better one than the one here
 				continue
 			if _none.has(k):
