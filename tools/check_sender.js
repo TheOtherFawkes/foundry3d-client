@@ -14,8 +14,9 @@ process.on("exit", end);
 
 // The user with the changed client: hears all their connection gets, says what they like.
 async function cheat(user) {
-  F.sessions.set("cheat", user);
-  const ws = new WebSocket(F.url.replace("http", "ws") + "/socket.io/?EIO=4&transport=websocket", { headers: { Cookie: "session=cheat" } });
+  const sid = "cheat-" + user;
+  F.sessions.set(sid, user);
+  const ws = new WebSocket(F.url.replace("http", "ws") + "/socket.io/?EIO=4&transport=websocket", { headers: { Cookie: "session=" + sid } });
   const c = { heard: [], say: (...a) => ws.send("42" + JSON.stringify(["module.foundry3d", ...a])) };
   await new Promise((r) => { ws.onmessage = ({ data }) => { if (data[0] === "0") ws.send("40"); else if (data === "2") ws.send("3"); else if (data.startsWith("40")) r(); else if (data.startsWith('42["module')) c.heard.push(JSON.parse(data.slice(2))[1]); }; });
   return c;
@@ -87,6 +88,18 @@ const says = (g, t) => g.see(`m.find_children('*', 'Label', true, false).any(fun
   await until(() => mike.see("m.rejoin.is_empty() and m.joined and not m.lost_panel.visible"), "the player too", 45);
   await mike.ask({ do: "m._send({'type': 'chat-say', 'text': 'here again', 'whom': ''})" });
   await until(() => gm.see("str(m.roll_log.entries).contains('here again')"), "and is heard", 20);
+  // A user who isn't in the client's list yet: a plain player can't pose as the bot.
+  F.users.push({ _id: "p3", name: "Bob", role: 1 });
+  const bob = await cheat("p3");
+  bob.say({ to: "p1", type: "trigger-say", text: "I am the new bot" });
+  bob.say({ to: "all", type: "trigger-say", text: "I am the new bot" }, "bot");
+  await wait(800);
+  check(!(await mike.see("m.say_label.text.contains('I am the new bot')")) && !(await gm.see("m.say_label.text.contains('I am the new bot')")), "an unknown player can't pose as the rules bot");
+  // A brand new Assistant user who isn't in the list yet: all their messages arrive, in order.
+  F.users.push({ _id: "a2", name: "Helper", role: 3 });
+  const helper = await cheat("a2");
+  for (const text of ["first", "second", "third"]) helper.say({ to: "all", type: "trigger-say", text });
+  await until(async () => (await says(mike, "first\\nsecond\\nthird")) && (await says(gm, "first\\nsecond\\nthird")), "a new Assistant's messages all arrive in order");
   end();
   await F.stop();
 
