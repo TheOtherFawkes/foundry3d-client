@@ -2071,6 +2071,7 @@ func _on_module_message(msg: Dictionary) -> void:
 				return  # an answer to a repeated ask: we are in already
 			joined_boot = boot
 			_end_rejoin()
+			assets.report_big_again()
 			if joined:
 				_back_in(msg)
 				return

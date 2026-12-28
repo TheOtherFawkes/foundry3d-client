@@ -3,6 +3,22 @@ const DEFAULT_LIMIT = 10;
 const MIN_ID = -2e9;
 const PENDING_MAX = 200;
 
+// A picture's path may arrive encoded: "://" is already a plain web address, otherwise "+" is a space,
+// the rest is percent-decoded, cut at "?", and no leading "/" is kept.
+const plain = (path) => {
+  if (typeof path !== "string") return path;
+  if (path.includes("://")) return path;
+  let text = path.replace(/\+/g, " ");
+  try {
+    text = decodeURIComponent(text);
+  } catch (e) {
+    // keep the text as it is
+  }
+  const cut = text.indexOf("?");
+  if (cut >= 0) text = text.slice(0, cut);
+  return text.replace(/^\//, "");
+};
+
 async function state({ set, reset, answers }) {
   const gameplayText = game.user.getFlag("foundry3d", "gameplay") || "{}";
   const gameplay = JSON.parse(gameplayText);
@@ -25,15 +41,30 @@ async function state({ set, reset, answers }) {
 module.exports = (d) => {
   let limit = DEFAULT_LIMIT, answers = {}, last = MIN_ID;
   const known = new Set(), owners = new Map(), asks = new Map(), reported = new Set(), pending = new Map();
+  const withinSeen = new Set(); // "user\u0000path" for sizes within the limit
   const pendingReports = [];
   const allowed = () => Object.entries(answers).filter(([, yes]) => yes === true).map(([path]) => path);
   const refusedCount = () => Object.values(answers).filter((yes) => yes === false).length;
   const rule = (to = "all", retry = []) => d.send({ to, type: "pictures-rule", limit, allowed: allowed(), retry, refusedCount: refusedCount() });
   const nameFor = (path) => {
-    const owner = owners.get(path);
-    if (owner) return { id: owner, name: d.who(owner) };
-    for (const [id, s] of d.sessions()) if (s.art === path || s.look?.pic === path) return { id, name: d.who(id) };
+    const set = owners.get(path);
+    if (set && set.size > 0) {
+      const first = set.values().next().value;
+      return { id: first, name: d.who(first) };
+    }
+    for (const [id, s] of d.sessions()) if (plain(s.art) === path || plain(s.look?.pic) === path) return { id, name: d.who(id) };
     return { id: "", name: "" };
+  };
+  // Everyone hears a "no": every owner of the path, or the id nameFor finds without owners.
+  const refuseHear = (path) => {
+    const ids = owners.has(path) ? [...owners.get(path)] : [nameFor(path).id];
+    const users = new Set();
+    for (const id of ids) {
+      if (!id) continue;
+      const people = d.players ? d.players(id) : [id];
+      for (const user of people) if (user) users.add(user);
+    }
+    for (const user of users) d.send({ to: user, type: "picture-refused", userId: user });
   };
   const close = (id) => {
     asks.delete(id);
@@ -57,21 +88,34 @@ module.exports = (d) => {
       return;
     }
     if (answers[path] === false) {
-      const owner = nameFor(path).id;
-      if (owner) d.send({ to: owner, type: "picture-refused", userId: owner });
-      return;
-    }
-    if (bytes > 0 && bytes <= limit * 1024 * 1024) {
-      rule(user, [path]); // the client had an older limit; let it try its current one
+      refuseHear(path);
       return;
     }
     if ([...asks.values()].some((a) => a.path === path)) return;
+    if (bytes > 0 && bytes <= limit * 1024 * 1024) {
+      const key = `${user}\u0000${path}`;
+      if (withinSeen.has(key)) {
+        ask(path, 0); // already tried within this limit for this user and path
+        return;
+      }
+      withinSeen.add(key);
+      rule(user, [path]); // the client had an older limit; let it try its current one
+      return;
+    }
     ask(path, bytes);
   };
   const remember = (path, user = "") => {
     if (typeof path !== "string" || !path) return;
+    path = plain(path);
     known.add(path);
-    if (user) owners.set(path, user);
+    if (user) {
+      let set = owners.get(path);
+      if (!set) {
+        set = new Set();
+        owners.set(path, set);
+      }
+      set.add(user);
+    }
     if (pending.has(path)) {
       const report = pending.get(path);
       pending.delete(path);
@@ -82,6 +126,7 @@ module.exports = (d) => {
   };
   const syncForLimit = () => {
     closeAll();
+    withinSeen.clear();
     rule("all", retryPaths());
   };
 
@@ -97,6 +142,7 @@ module.exports = (d) => {
     here(gm) { rule(gm); for (const a of asks.values()) d.send({ ...a.prompt, to: gm }); },
     has: (id) => id <= MIN_ID,
     async report(user, path, bytes) {
+      path = plain(path);
       if (!known.has(path)) {
         if (pending.has(path)) {
           if (bytes > pending.get(path).bytes) pending.set(path, { user, bytes });
@@ -116,7 +162,7 @@ module.exports = (d) => {
       answers[a.path] = choice === "yes";
       await d.foundry(state, { answers });
       rule();
-      if (choice !== "yes" && a.userId) d.send({ to: a.userId, type: "picture-refused", userId: a.userId });
+      if (choice !== "yes") refuseHear(a.path);
     },
     async gm(gm, set) {
       if (set === null) {
