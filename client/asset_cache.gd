@@ -123,6 +123,7 @@ func setup(url: String, sess: String) -> void:
 	_none.clear()
 	_checked.clear()
 	_head.clear()
+	_big_allowed.clear()
 	_look_keys.clear()
 	_big_stopped.clear()
 	_big_reported.clear()

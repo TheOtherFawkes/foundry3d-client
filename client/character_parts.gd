@@ -401,7 +401,7 @@ static func build(look: Dictionary) -> Node3D:
 	if look.has("flat"):
 		match Flat.state(str(look.get("art", ""))):
 			Flat.READY: return Flat.build(str(look["art"]))
-			Flat.WAITING: return Flat.build("")
+			Flat.WAITING: look = preset("")
 		# No usable picture: the 3D character, so nobody is invisible.
 		if str(look.get("parts", {}).get("body", "")) == "" and not look.has("base"):
 			look = preset("")

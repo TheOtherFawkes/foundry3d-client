@@ -644,6 +644,17 @@ const SCENE_EVENTS = new Set(["path", "enemy-path", "teleport", "attack-result",
 // Foundry is asked to hand it only to whoever it is for; clients leave alone what isn't for them.
 // Creatures' names and hit points: everyone gets their own version (names.js), if it differs.
 // What happens in one scene only goes to those who have it on their screen, once people are in several.
+let bigPictures = null;
+function rememberPictures(value, owner = "") {
+  if (Array.isArray(value)) {
+    for (const item of value) rememberPictures(item, owner);
+  } else if (value && typeof value === "object") {
+    const user = typeof value.userId === "string" ? value.userId : owner;
+    if (typeof value.art === "string") bigPictures?.remember(value.art, user);
+    if (value.look && typeof value.look.pic === "string") bigPictures?.remember(value.look.pic, user);
+    for (const item of Object.values(value)) rememberPictures(item, user);
+  }
+}
 function send(data) {
   if (SCENE_EVENTS.has(data.type) && data.scene === undefined) data = { ...data, scene: shownName() };
   let only = null;
@@ -654,6 +665,7 @@ function send(data) {
     if (!only.length) return;
     if (only.length === all.length) only = null;
   }
+  rememberPictures(data);
   if (!names.handles(data.type)) return emit(only ? { ...data, only } : data);
   if (data.to !== "all") return emit(names.view(data, creaturesOf(data.to)));
   const all = names.view(data, new Set());
@@ -1594,7 +1606,6 @@ function cleanLook(look) {
 const isPicture = (p) => typeof p === "string" && p.length <= 400 && !/\.\.|[:\u0000-\u001f]/.test(p) && /\.(png|jpe?g|webp|bmp|svg)$/i.test(p);
 
 // A character's look as the clients get it, with where its Foundry avatar is.
-let bigPictures = null;
 const lookOf = (userId, s) => {
   bigPictures?.remember(s.art || "", userId);
   bigPictures?.remember(s.look?.pic || "", userId);

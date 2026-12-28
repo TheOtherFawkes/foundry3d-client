@@ -494,14 +494,15 @@ func _build_gameplay() -> void:
 	g.add_child(_reach)
 	_row_label(g, "Character pictures up to (MB)", "Pictures above this size need the GM's permission.")
 	_picture_limit = SpinBox.new()
-	_picture_limit.min_value = 0.000001
-	_picture_limit.step = 0.001
+	_picture_limit.min_value = 0.1
+	_picture_limit.step = 0.1
+	_picture_limit.custom_arrow_step = 1.0
 	_picture_limit.allow_greater = true
-	_picture_limit.suffix = " MB"
 	_picture_limit.value_changed.connect(func(v: float): send.call({"type": "gameplay-set", "set": {"pictureLimit": v}}))
 	g.add_child(_picture_limit)
 	_picture_refused = Button.new()
 	_picture_refused.text = "Ask again about refused pictures"
+	_picture_refused.tooltip_text = "Forget refusals so those pictures can be asked about again."
 	_picture_refused.pressed.connect(func(): send.call({"type": "pictures-forget"}))
 	g.add_child(_picture_refused)
 	tip = "How far things can be thrown, by how heavy they are, in a straight line. Without a weight in Foundry an item counts as medium.\nYou can say how heavy an item counts in Play mode: the Item tool's settings, or Selection of one that lies in the scene."
@@ -590,7 +591,7 @@ func set_gameplay(msg: Dictionary) -> void:
 
 func set_picture_rule(msg: Dictionary) -> void:
 	if is_gm.call() and not _picture_limit.get_line_edit().has_focus():
-		_picture_limit.set_value_no_signal(maxf(float(msg.get("limit", 10.0)), 0.000001))
+		_picture_limit.set_value_no_signal(maxf(float(msg.get("limit", 10.0)), 0.1))
 	_picture_refused.visible = int(msg.get("refusedCount", 0)) > 0
 
 
