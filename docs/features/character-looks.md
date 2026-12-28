@@ -87,6 +87,15 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - Messages: `asset-chunk` with kind "picture" from anybody; `pictures-list {source: uploads|actors|folder, dir}` -> `pictures {source, dir, list:[{p, n, d}], first, last}`. Players only ever get their own uploads.
 - The character editor is on a layer above the GM's bars and opens clear of them: the tool strip used to take the clicks on Save.
 
+### Large character pictures ask the GM (owner decision, built 2026-12-28, awaiting the owner's test)
+
+- **Owner's decision:** a size limit asks the GM for permission; it never simply refuses.
+- Settings > Gameplay: "Character pictures up to (MB)", 10 unless changed (gameplay key `pictureLimit`). It counts for flat pictures of characters and creatures that come from Foundry's data folder or another site. "Ask again about refused pictures" forgets every no.
+- Each game stops the download at the limit, keeps the 3D stand-in and sends `picture-big {path, bytes}` (0 = the server didn't say). The GM gets one question per picture, however many games report it: "Show it" / "Don't show it". No GM there: it waits for the next one.
+- The answers stay in the bot user's Foundry flag `bigPictures` (path -> yes/no). `pictures-rule {limit, allowed, retry, refusedCount}` tells the games; allowed pictures download without a limit. After a no, the player whose picture it is reads "The GM didn't allow this picture."
+- A size told by a game never decides anything by itself. The bot only asks about pictures it has sent to somebody (`rememberPictures` in bot.js).
+- `rules-bot/big_pictures.js`, `pictures_rule` and `_picture_path` in `client/asset_cache.gd`. In the cache, downloads go by key ("files/<path>", "web/<address>"), the GM's answers by plain path. Check: `tools/check_big_pictures.js`.
+
 ### Several looks per kind of creature, drawn at random (owner ask, built 2026-12-23, awaiting the owner's test)
 
 - **Owner's words:** any enemy a variety of art assets, one drawn at random; a toggle of 2D or 3D so they are consistent, and an override for a mix.

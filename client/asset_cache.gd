@@ -191,6 +191,15 @@ func local_path(key: String) -> String:
 	return _cache_path(Textures.library_roots()[i], key.substr(key.find("/") + 1), false)
 
 
+# The picture path of a look key: without the leading "files/" or "web/".
+func _picture_path(key: String) -> String:
+	if key.begins_with("files/"):
+		return key.substr(6)
+	if key.begins_with("web/"):
+		return key.substr(4)
+	return key
+
+
 func _cache_path(root: String, relative: String, globalize := true) -> String:
 	if root == "" or relative == "" or relative.contains("\\") or relative.is_absolute_path() \
 			or relative.begins_with("/"):
@@ -409,7 +418,7 @@ func _pump() -> void:
 			continue
 		DirAccess.make_dir_recursive_absolute(path.get_base_dir())
 		var http := HTTPRequest.new()
-		if not head and _look_keys.has(key) and not _big_allowed.has(key):
+		if not head and _look_keys.has(key) and not _big_allowed.has(_picture_path(key)):
 			http.body_size_limit = _big_limit_bytes
 		if not head:
 			http.download_file = path + ".part"
@@ -439,7 +448,7 @@ func _done(result: int, code: int, headers: PackedStringArray, _body: PackedByte
 	_seen.erase(key)
 	var expect := http.get_body_size()
 	var got_bytes := http.get_downloaded_bytes() if not _head.has(key) else 0
-	var limited_picture := _look_keys.has(key) and not _big_allowed.has(key)
+	var limited_picture := _look_keys.has(key) and not _big_allowed.has(_picture_path(key))
 	http.queue_free()
 	var path := local_path(key)
 	if path == "":
@@ -470,7 +479,7 @@ func _done(result: int, code: int, headers: PackedStringArray, _body: PackedByte
 		_big_stopped[key] = true
 		if not _big_reported.has(key):
 			_big_reported[key] = true
-			send.call({"type": "picture-big", "path": key.substr(6) if key.begins_with("files/") else key.substr(4) if key.begins_with("web/") else key, "bytes": expect if expect > 0 else 0})
+			send.call({"type": "picture-big", "path": _picture_path(key), "bytes": expect if expect > 0 else 0})
 		_check_jobs()
 		_pump()
 		return
@@ -717,7 +726,7 @@ func pictures_rule(allowed: Array, limit: float, retry: Array) -> void:
 	for path in allowed:
 		_big_allowed[str(path)] = true
 	for key in _look_keys:
-		var path: String = key.substr(6) if key.begins_with("files/") else key.substr(4)
+		var path := _picture_path(key)
 		if _big_allowed.has(path) and _active.has(key) and not _head.has(key):
 			var http: HTTPRequest = _active[key]
 			http.cancel_request()
@@ -730,7 +739,7 @@ func pictures_rule(allowed: Array, limit: float, retry: Array) -> void:
 			if not _queue.has(key):
 				_queue.append(key)
 	for key in _big_stopped.keys():
-		var path: String = key.substr(6) if key.begins_with("files/") else key.substr(4) if key.begins_with("web/") else key
+		var path := _picture_path(key)
 		if _big_allowed.has(path) or str(path) in retry:
 			_big_stopped.erase(key)
 			_big_reported.erase(key)

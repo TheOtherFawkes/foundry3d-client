@@ -57,7 +57,7 @@ const world = {
   parties: new Map(), looking: new Map(), fights: new Map(), states: new Map([["hall", { acts: new Map() }]]), shownName: () => "hall", isHere: (u) => u.startsWith("p"), isAway: () => false,
   playersOf: (u) => [u], sceneOf: (m) => m.scene, requireDm: (u) => { if (!u.startsWith("gm")) throw new Error("Only the GM."); },
   refreshFallen: async () => new Map(), audienceOf: () => ["all"], shareBodies: (_s, list) => list, turnIn: () => null, turnStateMessage: () => ({}),
-  gravesNow: null, renaming: false, sceneMovingUntil: 0, hideRolls: false, MAX_MESSAGE: 50000, console, tellGroups() {}, tellBehave() {}, behave: { learn() {} }, Behave: require(path.join(root, "rules-bot", "behave.js")), moveFactors: new Map(), easy: new Set(), gameIcons() {},
+  gravesNow: null, renaming: false, sceneMovingUntil: 0, hideRolls: false, MAX_MESSAGE: 50000, console, tellGroups() {}, tellBehave() {}, rememberPictures() {}, behave: { learn() {} }, Behave: require(path.join(root, "rules-bot", "behave.js")), moveFactors: new Map(), easy: new Set(), gameIcons() {},
 };
 const code = [source.match(/^const SCENE_EVENTS .*?\]\);$/ms)[0], line("names"), line("rollLog"), line("ROLLS_ON_JOIN"), line("rollMessage"), line("namesChanged"), line("PIECE"), line("watchers"), "const lookAround = () => {}, tellWhere = () => {}, soundScene = () => 'hall', heardAt = new Map(), onItsWay = () => ({}), riders = { learn() {}, entry: () => ({}) }, comesAlong = () => false, loadEntry = () => ({});", line("sceneSeen"), line("isLive"), "function flushSoon() {}", "let broadcasting = false;",
   ...["send", "emit", "creaturesOf", "tellNames", "onRoll", "sendRollLog", "sendGraves", "readPositions", "broadcastPositions"].map(cut),
