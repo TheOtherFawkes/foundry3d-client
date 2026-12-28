@@ -106,8 +106,11 @@ func thumb(path: String) -> Texture2D:
 	if _reading >= LOADING:
 		return null
 	_thumbs[path] = null
-	_reading += 1
 	var file: String = ac.local_path(key)
+	if file == "":
+		_thumbs.erase(path)
+		return null
+	_reading += 1
 	WorkerThreadPool.add_task(func():
 		var img := Flat.read(FileAccess.get_file_as_bytes(file), THUMB)
 		_have.call_deferred(path, img))

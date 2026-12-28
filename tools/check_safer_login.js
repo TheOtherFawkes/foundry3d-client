@@ -164,7 +164,14 @@ async function testBuildB() {
   await until(() => g.see("m.gm_panel.visible"), "B: GM login screen opens", 10);
 
   check((await g.see("m.gm_remember.button_pressed")) === true, "B: remember tick is on by default");
-  check((await g.see("m.gm_status.text")) === "", "B: old 'Passwords are remembered' status text is gone");
+  check((await g.see("m.gm_status.text")).trim() === "", "B: old 'Passwords are remembered' status text is gone");
+  // A status that appears (a starting rules bot) mustn't move the button from under the mouse.
+  await wait(300);
+  const joinY = await g.see("m.gm_go.global_position.y");
+  await g.ask({ do: `m.gm_status.text = "Starting the rules bot ..."` });
+  await wait(300);
+  check((await g.see("m.gm_go.global_position.y")) === joinY, "B: a status line appearing doesn't move the Join button");
+  await g.ask({ do: `m.gm_status.text = " "` });
   check(!(await g.see("m.gm_go.tooltip_text")).includes("remembered"), "B: old tooltip text on Join button is gone");
   const tip = await g.see("m.gm_remember.tooltip_text");
   check(tip.toLowerCase().includes("plain text") && tip.includes("launch.cfg"), "B: checkbox tooltip says plain text file and where");
@@ -226,7 +233,10 @@ async function testBuildB() {
 
   // 5. Old multi-section file (http:// and https://+slash) + another port: connect, untick, join ->
   //    passwords appear nowhere in launch.cfg, only one section left for this server, other port untouched.
-  await g.ask({ do: "m._leave_game('')" });
+  // The bot started above may still be starting: it is stopped and out of Foundry before going on.
+  await g.ask({ do: "m._leave_game(''); m.bot.stop()" });
+  await until(() => F.active().includes("bot") === false, "B(legacy): the bot of the step before is gone", 10);
+  check((await g.see("m.waiting_for_bot")) < 0, "B(legacy): the game waits for nothing");
   const legacyBotPw = "legacy-bot-pw-99";
   const legacyGmPw = "legacy-gm-pw-88";
   await g.ask({ do: `m.launch.set_value("server ${F.url}", "bot_user", "Bot"); m.launch.set_value("server ${F.url}", "bot_password", "${legacyBotPw}"); m.launch.set_value("server ${F.url.replace("http://", "https://")}/", "gm_user", "GM"); m.launch.set_value("server ${F.url.replace("http://", "https://")}/", "gm_password", "${legacyGmPw}"); m.launch.set_value("server 127.0.0.1:${F.port + 1}", "gm_password", "other-port-pw"); m.launch.erase_section("server 127.0.0.1:${F.port}"); m._save_launch()` });

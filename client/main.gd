@@ -1235,7 +1235,7 @@ func _show_gm_login(list: Array) -> void:
 	gm_bot_password.text = str(launch.get_value(sec, "bot_password", ""))
 	gm_password.text = str(launch.get_value(sec, "gm_password", ""))
 	gm_http_warn.visible = FoundryLink.is_remote_http(link.base_url)
-	gm_status.text = ""
+	gm_status.text = " "  # keeps its line: a status appearing later would move "Join" from under the mouse
 	gm_who_buttons["both"].button_pressed = true
 	_set_gm_who("both")
 	_show_only(gm_panel)
