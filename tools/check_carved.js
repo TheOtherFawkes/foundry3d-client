@@ -2,7 +2,7 @@
 // Foundry and to a player: digging, changes, undo, a fresh load, walking and sight there. Needs no Foundry:
 //   node tools/check_carved.js        (LOG=1: what they say)
 const path = require("path");
-const { wait, check, until, clone, Doc, Actor, newId, newWorld, relay, files, server, startBot, startGame, problems } = require("./stand_in");
+const { wait, check, until, Doc, Actor, newId, newWorld, relay, files, server, startBot, startGame, problems } = require("./stand_in");
 
 const folders = new Set(["worlds/w/foundry3d-scenes"]);
 class FilePicker {

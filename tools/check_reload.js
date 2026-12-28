@@ -2,8 +2,6 @@
 // and places, a running fight, an open door, a trigger that has gone off and the GM's undo steps stay.
 // Everything is real but Foundry (fake_foundry.js):
 //   node tools/check_reload.js     (LOG=1: what they say)
-const fs = require("fs");
-const path = require("path");
 const { wait, check, until, startGame, problems } = require("./stand_in");
 const { FakeFoundry, startBot } = require("./fake_foundry");
 

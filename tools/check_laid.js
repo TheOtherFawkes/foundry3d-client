@@ -3,7 +3,7 @@
 // real games around a small stand-in for Foundry; picking needs a screen:
 //   xvfb-run -a -s "-screen 0 1920x1200x24" node tools/check_laid.js        (SHOTS=<folder>: with pictures; ONLY=creature: only a creature that picks one up; LOG=1: what they say)
 process.env.SHOTS ||= require("fs").mkdtempSync(require("path").join(require("os").tmpdir(), "laid-"));
-const { wait, check, until, newId, clone, List, Doc, Actor, relay, newWorld, files, server, startBot, startGame, problems } = require("./stand_in");
+const { wait, check, until, newId, clone, Doc, Actor, relay, newWorld, files, server, startBot, startGame, problems } = require("./stand_in");
 
 if (!process.env.LOG) console.warn = console.error = () => {};
 // A flat ground, a hill 3 high around (36, 36), a pit 2 deep around (36, 68), and a house whose upper floor is at 3.

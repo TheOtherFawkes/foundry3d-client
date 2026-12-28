@@ -4,11 +4,9 @@ extends "res://tests/ground_check.gd"
 # height and where passages cross, whatever the build level is:
 #   godot --headless --path client res://tests/cave_place_check.tscn
 
-const Pathfind := preload("res://pathfind.gd")
 var v
 var cave := {}
 var spot := Vector3.ZERO       # what _screen() points at
-var wait_sent: Array = []      # messages to the rules bot
 
 
 func _ready() -> void:

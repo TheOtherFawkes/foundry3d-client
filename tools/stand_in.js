@@ -152,7 +152,7 @@ function startBot(more = "", page = {}) {
   source = source.replace("await startFoundry();", "page = stand.page; gameSystem = await Systems.start(page, game.system.id, {}); await learnSystem(page); await page.evaluate(Turns.install, Systems.METRES); await page.evaluate(Acts.install); await page.evaluate(Turns.sweep); await page.evaluate(Story.install); worldName = 'w';" + more).replace(/^setInterval\(/gm, "stand.timer = setInterval(")
     + "\nstand.message = (d, sender = d.from) => onMessage(d, sender); stand.user = onUserConnection; stand.sessions = sessions; stand.making = making; stand.run = (code) => eval(code);";
   const stand = { page: { ...page, evaluate: async (f, a) => (typeof f === "string" ? (0, eval)(f) : clone(await f(clone(a)))) } };
-  process.env.FOUNDRY3D_URL = "http://stand-in";
+  process.env.FOUNDRY3D_URL ||= "http://stand-in"; // (a check that needs answers about files sets the address of server)
   new Function("require", "__dirname", "stand", source)((f) => require(f.startsWith("./") ? path.join(dir, f) : f), home, stand);
   return stand;
 }

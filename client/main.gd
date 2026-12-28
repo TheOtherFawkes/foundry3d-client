@@ -294,6 +294,8 @@ var gm_bot_pick: OptionButton
 var gm_bot_password: LineEdit
 var gm_user_pick: OptionButton
 var gm_password: LineEdit
+var gm_remember: CheckBox
+var gm_http_warn: Label
 var gm_status: Label
 var gm_users: Array = []          # the Gamemaster users from Foundry
 var gm_target := {}               # the GM user we log in once the bot is up
@@ -304,6 +306,7 @@ var gm_pressed := false           # it was clicked, and Foundry is asked who is 
 var gm_wait := BOT_TIMEOUT        # how long we wait for the bot's answer after logging in
 var gm_name := ""
 var gm_alone := false             # in the GM view without a rules bot so far
+var _bot_passwords := {}          # launch section -> bot password kept in memory for this session
 var launch := ConfigFile.new()
 var settings: Settings         # the Settings screen and its saved values (settings.gd)
 var gm_fov := 0.0              # the camera's own field of view: the GM view keeps it
@@ -320,6 +323,7 @@ var user_list: ItemList
 var name_label: Label
 var name_edit: LineEdit
 var password_edit: LineEdit
+var user_http_warn: Label
 var user_status: Label
 var hud: Hud                   # the player's screen: health, hotkeys, messages ... (hud.gd)
 var look_mode := true          # mouse-look: the mouse turns the view (Tab frees it for the UI)
@@ -866,9 +870,15 @@ func _build_ui() -> void:
 	gm_bot_password.placeholder_text = "Bot password (empty if none)"
 	side.add_child(gm_bot_password)
 	row = _add_row(box)
+	gm_remember = CheckBox.new()
+	gm_remember.text = "Remember passwords on this computer"
+	gm_remember.button_pressed = true
+	gm_remember.tooltip_text = "Saves the passwords in a plain text file on this computer: " + ProjectSettings.globalize_path(LAUNCH_FILE)
+	row.add_child(gm_remember)
+	gm_http_warn = _http_warn_label(box)
+	row = _add_row(box)
 	_add_button(row, "Back", _on_back_pressed)
 	gm_go = Opening.main_button(_add_button(row, "Launch bot and join", _on_gm_join_pressed))
-	gm_go.tooltip_text = "Passwords are remembered on this computer."
 	box.add_theme_constant_override("separation", 6)  # (the picture's title has to stay in sight on a low screen)
 	gm_status = Opening.Status.new()
 	box.add_child(gm_status)
@@ -901,6 +911,7 @@ func _build_ui() -> void:
 	Opening.main_button(_add_button(row, "Join", _on_join_pressed))
 	user_status = Opening.Status.new()
 	side.add_child(user_status)
+	user_http_warn = _http_warn_label(box)
 	splash.screens = [start_panel, connect_panel, gm_panel, user_panel]
 	Opening.version(splash)
 	splash.hold = _not_there_yet
@@ -1046,6 +1057,18 @@ func _add_label(parent: Node, text: String) -> Label:
 	return l
 
 
+func _http_warn_label(parent: Node) -> Label:
+	var l := Label.new()
+	l.text = "This connection isn't encrypted (http): others on the way could read your password."
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	l.add_theme_font_size_override("font_size", 13)
+	l.add_theme_color_override("font_color", STALL_AMBER)
+	l.visible = false
+	parent.add_child(l)
+	return l
+
+
 func _add_button(parent: Node, text: String, action: Callable) -> Button:
 	var b := Button.new()
 	b.text = text
@@ -1093,12 +1116,12 @@ func _note_server() -> void:
 	var now := url_edit.text.strip_edges().trim_suffix("/")
 	var list: Array = launch.get_value("last", "urls", []).filter(func(u): return u != now)
 	launch.set_value("last", "urls", [now] + list)
-	launch.save(LAUNCH_FILE)
+	_save_launch()
 
 
 func _on_connect_pressed() -> void:
 	launch.set_value("last", "url", url_edit.text.strip_edges())
-	launch.save(LAUNCH_FILE)
+	_save_launch()
 	connect_status.text = "Connecting ..."
 	link.fetch_users(url_edit.text)
 
@@ -1133,14 +1156,56 @@ func _on_join_pressed() -> void:
 		return
 	user_status.text = "Logging in as " + str(u["name"]) + " ..."
 	launch.set_value(_launch_section(), "player", str(u["name"]))
-	launch.save(LAUNCH_FILE)
+	_save_launch()
 	link.login(str(u["id"]), str(u["name"]), password_edit.text)
 
 
 # ---------------- Join as GM ----------------
 
+func _save_launch() -> void:
+	if launch.save(LAUNCH_FILE) == OK and OS.get_name() != "Windows":
+		FileAccess.set_unix_permissions(LAUNCH_FILE, FileAccess.UNIX_READ_OWNER | FileAccess.UNIX_WRITE_OWNER)
+
+
+# Normalized server address without scheme, /join, /game or trailing slashes; host in lower case.
+static func _server_key(text: String) -> String:
+	var t := text.strip_edges()
+	var low := t.to_lower()
+	if low.begins_with("https://"):
+		t = t.substr(8)
+	elif low.begins_with("http://"):
+		t = t.substr(7)
+	while t.ends_with("/"):
+		t = t.substr(0, t.length() - 1)
+	for suffix in ["/join", "/game"]:
+		if t.to_lower().ends_with(suffix):
+			t = t.substr(0, t.length() - suffix.length())
+	while t.ends_with("/"):
+		t = t.substr(0, t.length() - 1)
+	var slash := t.find("/")
+	if slash >= 0:
+		return t.substr(0, slash).to_lower() + t.substr(slash)
+	return t.to_lower()
+
+
 func _launch_section() -> String:
-	return "server " + url_edit.text.strip_edges().trim_suffix("/")
+	var addr: String = str(link.base_url) if str(link.base_url) != "" else url_edit.text.strip_edges()
+	var key := _server_key(addr)
+	var sec := "server " + key
+	if key == "":
+		return sec
+	# Move any older spelling of this server (scheme, casing, /join, /game, trailing slash) into one section.
+	var moved := false
+	for old in launch.get_sections():
+		if old.begins_with("server ") and old != sec and _server_key(old.substr(7)) == key:
+			for k in launch.get_section_keys(old):
+				if not launch.has_section_key(sec, k):
+					launch.set_value(sec, k, launch.get_value(old, k))
+			launch.erase_section(old)
+			moved = true
+	if moved:
+		_save_launch()
+	return sec
 
 
 func _show_gm_login(list: Array) -> void:
@@ -1166,9 +1231,11 @@ func _show_gm_login(list: Array) -> void:
 		if i != bot_i and (gm_i < 0 or str(gm_users[i]["name"]) == saved_gm):
 			gm_i = i
 	_fill_gm_picks(bot_i, maxi(gm_i, 0))
+	gm_remember.button_pressed = bool(launch.get_value(sec, "remember_passwords", true))
 	gm_bot_password.text = str(launch.get_value(sec, "bot_password", ""))
 	gm_password.text = str(launch.get_value(sec, "gm_password", ""))
-	gm_status.text = "Passwords are remembered on this computer."
+	gm_http_warn.visible = FoundryLink.is_remote_http(link.base_url)
+	gm_status.text = " "  # keeps its line: a status appearing later would move "Join" from under the mouse
 	gm_who_buttons["both"].button_pressed = true
 	_set_gm_who("both")
 	_show_only(gm_panel)
@@ -1224,13 +1291,25 @@ func _gm_join(list: Array) -> void:
 		gm_status.text = str(me["name"]) + " is already logged in somewhere else."
 		return
 	var sec := _launch_section()
+	var remember := gm_remember.button_pressed
+	launch.set_value(sec, "remember_passwords", remember)
 	if gm_who != "gm" or b != me:
 		launch.set_value(sec, "bot_user", b["name"])
-		launch.set_value(sec, "bot_password", gm_bot_password.text)
+		if remember:
+			launch.set_value(sec, "bot_password", gm_bot_password.text)
+	if gm_who != "gm":
+		_bot_passwords[sec] = gm_bot_password.text
+	elif not _bot_passwords.has(sec) and gm_bot_password.text != "":
+		_bot_passwords[sec] = gm_bot_password.text
 	if gm_who != "bot" or b != me:
 		launch.set_value(sec, "gm_user", me["name"])
-		launch.set_value(sec, "gm_password", gm_password.text)
-	launch.save(LAUNCH_FILE)
+		if remember:
+			launch.set_value(sec, "gm_password", gm_password.text)
+	if not remember:
+		for k in ["bot_password", "gm_password"]:
+			if launch.has_section_key(sec, k):
+				launch.erase_section_key(sec, k)
+	_save_launch()
 	gm_target = me if gm_who != "bot" else {}
 	if gm_who == "gm":
 		_gm_log_in(BOT_ANSWER if b["active"] else BOT_ALONE)
@@ -1252,10 +1331,12 @@ func _launch_bot(bot_user: String, password: String) -> void:
 # File > Launch bot: the GM is in, and the rules bot isn't.
 func _launch_bot_later() -> void:
 	var sec := _launch_section()
-	if str(launch.get_value(sec, "bot_user", "")) in ["", gm_name]:
+	var bot_user := str(launch.get_value(sec, "bot_user", ""))
+	if bot_user in ["", gm_name]:
 		_say_lost("The rules bot needs a Gamemaster user of its own in Foundry. Pick it when you join.")
 		return
-	_launch_bot(str(launch.get_value(sec, "bot_user", "")), str(launch.get_value(sec, "bot_password", "")))
+	var bot_pass: String = _bot_passwords[sec] if _bot_passwords.has(sec) else str(launch.get_value(sec, "bot_password", ""))
+	_launch_bot(bot_user, bot_pass)
 
 
 func _bot_missing() -> bool:
@@ -1350,6 +1431,7 @@ func _on_users_received(list: Array) -> void:
 	name_edit.text = ""
 	user_status.text = ""
 	password_edit.text = ""
+	user_http_warn.visible = FoundryLink.is_remote_http(link.base_url)
 	connect_status.text = ""
 	_show_only(user_panel)
 
@@ -4914,12 +4996,6 @@ static func _laid_entry(l) -> Dictionary:
 # Not while somebody else has the turn.
 func _may_act_now() -> bool:
 	return not (turn_active and not my_turn)
-
-
-# The laid item (index in `loot`) within reach on our level, or -1.
-func _loot_near() -> int:
-	var all := _loots_near()
-	return all[0] if not all.is_empty() else -1
 
 
 # ... all of them, the nearest first.

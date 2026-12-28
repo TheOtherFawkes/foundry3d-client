@@ -46,7 +46,7 @@ Rule for candidates: open licence that fits an MIT, moddable project (MIT, Apach
 
 ## 3. Texture sizes for downloads
 
-- **Ours:** nothing. Known problem (CLAUDE.md, asset delivery): library textures are 2-4K PNGs, a town's first visit is about 150 MB.
+- **Ours:** nothing. Known problem (`docs/features/scenes.md`, "Asset delivery"): library textures are 2-4K PNGs, a town's first visit is about 150 MB.
 - **Candidates:**
   - **sharp** (Node, Apache-2.0, prebuilt for Windows and Linux x64, <https://github.com/lovell/sharp>): the bot shrinks each picture to 1024 px and saves WebP before uploading to `foundry3d-library/`. One dependency, about 10 lines in `library.js`.
   - Or no new dependency: the GM's Godot client already loads the images; `Image.resize` + `Image.save_webp_to_buffer` (built-in) could make the small copies.
@@ -56,7 +56,7 @@ Rule for candidates: open licence that fits an MIT, moddable project (MIT, Apach
 
 ## 4. Who sent a socket message
 
-- **Ours:** every message carries `from`, and the bot believes it (known gap: a modified client could pose as the DM). CLAUDE.md says fixing it needs the bridge module to stamp the real sender.
+- **Ours:** every message carries `from`, and the bot believes it (known gap: a modified client could pose as the DM). `docs/features/builder.md` says fixing it needs the bridge module to stamp the real sender.
 - **Candidates:**
   - Foundry itself may already pass the sender's user id to `game.socket.on` handlers as a second argument (a community example declares handlers as `(message, userId)`). Not confirmed in Foundry's docs. Test: log the handler's second argument in the bot for one message. If it is there, the fix is a few lines in `bot.js` and no module script.
   - **socketlib** (Foundry module, widely used, <https://foundryvtt.com/packages/socketlib>) gives sender ids and "run as GM" calls. But our Godot client speaks raw Socket.IO, not socketlib's format, and it would make socketlib a required module. Licence: verify.
@@ -168,7 +168,7 @@ For the implementing instance. These briefs only find and check; no code was cha
   3. Add a version to the upload stamp for pictures (e.g. `stamp(file) + "|s1024"`), so files already uploaded at full size are sent again once, shrunk.
   4. Keep the GM's own library untouched (the GM client reads full-size files locally).
   5. Optional later: a "Texture size for players" setting (512 / 1024 / 2048) in config, passed in by `bot_runner.gd`.
-- **Fixes:** the ~150 MB first visit to a town (known, CLAUDE.md "Asset delivery"); normal maps and 4K pictures shrink 4-16x.
+- **Fixes:** the ~150 MB first visit to a town (known, `docs/features/scenes.md` "Asset delivery"); normal maps and 4K pictures shrink 4-16x.
 - **Risks:** sharp's native binary must match the build's OS: check that a Windows build's `node_modules/@img/sharp-win32-x64` exists after `npm ci --os=win32`. If sharp fails to load, upload the original file and log once (never block a scene). Players see the GM's look at lower detail; 1024 suits the potato target.
 - **Test:** generate a town, show it to a player client without the library, compare download size before and after; confirm textures and normal maps still look right; a second show re-uploads nothing.
 

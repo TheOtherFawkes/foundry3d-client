@@ -47,6 +47,7 @@ var choices: Array = []        # [{id, name, group}]
 var picks: Array = []          # what each gen_pick item is: RANDOM, BLANK or a choice's id
 var off := {}                  # choices Random leaves out: id -> true
 var ticks: GridContainer
+var ticks_scroll: ScrollContainer
 var draw_box: VBoxContainer
 var draw_label: Label
 var make_button: Button
@@ -57,6 +58,7 @@ var roll_text: Label
 var roll_scroll: ScrollContainer
 var roll_play: Button
 var roll_again: Button
+var win: Node                  # game_window.gd: size and place
 var _busy := false
 
 const GameWindow := preload("res://game_window.gd")
@@ -132,6 +134,7 @@ func _ready() -> void:
 	ticks.columns = 2
 	ticks.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(ticks)
+	ticks_scroll = scroll
 	cost_label = _label(box, "")
 	cost_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	cost_label.custom_minimum_size = Vector2(380, 0)
@@ -177,11 +180,15 @@ func _ready() -> void:
 	_refresh()
 	_show_kind()
 	panel.visible = false
-	var win := GameWindow.keep(panel, "player.characters", title, [roll_scroll, scroll, owned_list])  # (on a low screen the lists give way first)
-	preload("res://settle.gd").add(func():  # big enough for all of it, as long as the screen is
-		win.soft[roll_scroll].y = roll_text.get_combined_minimum_size().y
-		win.soft[scroll].y = ticks.get_combined_minimum_size().y
-		return [win.soft[roll_scroll], win.soft[scroll]])
+	win = GameWindow.keep(panel, "player.characters", title, [roll_scroll, scroll, owned_list])  # (on a low screen the lists give way first)
+	preload("res://settle.gd").add(_fit_lists)
+
+
+# Big enough for all of it, as long as the screen is. (No lambda: once in a while Godot lost one, and it failed in every frame.)
+func _fit_lists() -> Array:
+	win.soft[roll_scroll].y = roll_text.get_combined_minimum_size().y
+	win.soft[ticks_scroll].y = ticks.get_combined_minimum_size().y
+	return [win.soft[roll_scroll], win.soft[ticks_scroll]]
 
 
 # The words and parts of the creation screen, or of the window in the game.

@@ -342,7 +342,7 @@ func on_thrown(msg: Dictionary) -> void:
 	var mine: bool = main._is_me(by)
 	var body = main._body_of(by)
 	main._act(body, mine, "throw")
-	var a: Array = msg.get("to", [0, 0, 0])
+	var a: Array = msg.get("down", [0, 0, 0])
 	var to := Vector3(float(a[0]), float(a[1]), float(a[2]))
 	var caught = msg.get("caught")
 	if caught is Dictionary:

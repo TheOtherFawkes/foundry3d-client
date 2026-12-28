@@ -28,7 +28,6 @@ func _tools() -> void:
 	var ms := []
 	for n in steps:
 		var what := _change()
-		var begun := Time.get_ticks_msec()
 		var doors: PackedVector2Array = PackedVector2Array(v.doors)
 		var t := Time.get_ticks_usec()
 		v.rebuild_rooms()

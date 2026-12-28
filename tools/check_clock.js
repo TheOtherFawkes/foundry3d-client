@@ -3,7 +3,7 @@
 // Foundry; no real Foundry is ever touched.
 //   node tools/check_clock.js        (SHOTS=<folder>: in a window, with pictures; LOG=1: what they say)
 const { wait, check, until, Hooks, relay, newWorld, server, startBot, startGame, problems } = require("./stand_in");
-const { Clock, install } = require("../rules-bot/clock.js");
+const { Clock } = require("../rules-bot/clock.js");
 const T = require("../rules-bot/triggers.js");
 
 if (!process.env.LOG) console.warn = console.error = () => {};

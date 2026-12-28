@@ -14,7 +14,6 @@ extends Node3D
 # the same, whenever they come. Nobody bumps into it.
 # None grows in rooms, on ground the GM laid, or where walls and objects stand.
 
-const Textures := preload("res://textures.gd")
 const Models := preload("res://models.gd")
 const Props := preload("res://props.gd")
 const Rooms := preload("res://rooms.gd")

@@ -8,7 +8,6 @@ extends RefCounted
 # What rooms, walls and ground that stay where they are have there stays with them.
 
 const Areas := preload("res://areas.gd")
-const Rooms := preload("res://rooms.gd")
 const Regions := preload("res://regions.gd")
 const SoftEdges := preload("res://soft_edges.gd")
 const BESIDE := 0.3              # how far from a wall's middle its edges are asked for (soft_joins.gd PROBE), and a little

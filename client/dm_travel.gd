@@ -5,7 +5,6 @@ extends RefCounted
 const AR := preload("res://asset_roles.gd")
 const Road := preload("res://road.gd")
 const GroupList := preload("res://group_list.gd")
-const Textures := preload("res://textures.gd")
 const ObjectFigure := preload("res://object_figure.gd")
 
 # What a new travel scene starts with.

@@ -1,0 +1,123 @@
+# Builds the game for Windows and Linux with build.sh.
+#
+# Push a tag like v0.1.2: the files go into a DRAFT release, to look at and publish by hand.
+# By hand (Actions > Release > Run workflow) or in a pull request that touches the build: only
+# built, the files are under "Artifacts" of the run.
+#
+# The asset library is not in Git (5.7 GB, more than a release file may have). So there are:
+#   Foundry3D-<platform>-player             all a player needs
+#   Foundry3D-<platform>-gm-without-library the GM's game, rules bot and Node: unpacked over an older
+#                                           GM build it updates that, else its assets folder is needed
+# Made with Godot's debug templates, as build.sh does wherever they are installed: only then does the
+# game's log say when a script failed. RELEASE=1 in the Build step takes the release ones.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: [".github/workflows/release.yml", "build*.sh", "client/export_presets.cfg"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GODOT_VERSION: 4.8-stable
+  GODOT_EDITOR_SHA256: df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893
+  GODOT_TEMPLATES_SHA256: b8469c093e25fab3b78c8e3e12474cd962550116ba363eac7bb83adc9c730c78
+  NODE_VERSION: 26.15.1
+  NODE_WINDOWS_SHA256: b1ace379282a421fdd144e7b4b6870bec23daba268f8919e3405b307d7c5500e  # win-x64/node.exe
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        include:
+          - { platform: windows, ext: zip }
+          - { platform: linux, ext: tar.xz }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - name: Godot from the cache
+        id: godot
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: |
+            Godot
+            ~/.local/share/godot/export_templates
+          key: godot-${{ env.GODOT_VERSION }}-${{ env.GODOT_TEMPLATES_SHA256 }}
+
+      - name: Download Godot and its export templates
+        if: steps.godot.outputs.cache-hit != 'true'
+        run: |
+          url="https://github.com/godotengine/godot-builds/releases/download/$GODOT_VERSION"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/godot.zip" "$url/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/templates.tpz" "$url/Godot_v${GODOT_VERSION}_export_templates.tpz"
+          sha256sum -c <<EOF
+          $GODOT_EDITOR_SHA256  $RUNNER_TEMP/godot.zip
+          $GODOT_TEMPLATES_SHA256  $RUNNER_TEMP/templates.tpz
+          EOF
+          to="$HOME/.local/share/godot/export_templates/${GODOT_VERSION/-/.}"
+          mkdir -p Godot "$to"
+          unzip -q "$RUNNER_TEMP/godot.zip" -d Godot
+          unzip -qj "$RUNNER_TEMP/templates.tpz" templates/version.txt \
+            templates/linux_{debug,release}.x86_64 templates/windows_{debug,release}_x86_64.exe -d "$to"
+          rm "$RUNNER_TEMP/godot.zip" "$RUNNER_TEMP/templates.tpz"
+
+      - name: Download Node for Windows
+        if: matrix.platform == 'windows'
+        run: |
+          mkdir -p "Test Builds/node-windows"
+          curl -fsSL --retry 3 -o "Test Builds/node-windows/node.exe" "https://nodejs.org/dist/v$NODE_VERSION/win-x64/node.exe"
+          echo "$NODE_WINDOWS_SHA256  Test Builds/node-windows/node.exe" | sha256sum -c
+
+      - name: Build
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          EXT: ${{ matrix.ext }}
+        run: |
+          ./build.sh "$PLATFORM" --player --pack
+          ./build.sh "$PLATFORM" --pack
+          mkdir out
+          mv "Test Builds/Foundry3D-$PLATFORM-player.$EXT" out/
+          mv "Test Builds/Foundry3D-$PLATFORM.$EXT" "out/Foundry3D-$PLATFORM-gm-without-library.$EXT"
+          ls -lh out
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: ${{ matrix.platform }}
+          path: out/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    if: github.event_name == 'push'  # (only tags start it by a push, see on:)
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          path: out
+          merge-multiple: true
+
+      - name: Make the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cd out
+          sha256sum Foundry3D-* > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --generate-notes --title "$GITHUB_REF_NAME" Foundry3D-* SHA256SUMS.txt

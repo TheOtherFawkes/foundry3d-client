@@ -101,14 +101,22 @@ step "Exporting the game for $PRESET (Godot)"
 ( cd "$ROOT/client" && timeout "$TIMEOUT" "$GODOT" --headless "$EXPORT" "$PRESET" "$BUILD/$EXE" ) > "$OUT_DIR/godot-export.log" 2>&1 \
 	|| fail "Godot export failed or timed out. Details: $OUT_DIR/godot-export.log"
 [ -s "$BUILD/$EXE" ] || fail "Godot finished but made no game file. Details: $OUT_DIR/godot-export.log"
-if grep -qiE "^ERROR|SCRIPT ERROR|Parse Error" "$OUT_DIR/godot-export.log"; then
+if grep -qiE "SCRIPT ERROR|Parse Error" "$OUT_DIR/godot-export.log"; then
+	grep -iE -A2 "SCRIPT ERROR|Parse Error" "$OUT_DIR/godot-export.log" | head -n 20
+	fail "A script of the game has an error. Details: $OUT_DIR/godot-export.log"
+fi
+if grep -qiE "^ERROR" "$OUT_DIR/godot-export.log"; then
 	echo "Warning: Godot reported errors during export (the build may still work):"
-	grep -iE "^ERROR|SCRIPT ERROR|Parse Error" "$OUT_DIR/godot-export.log" | head -n 10
+	grep -iE "^ERROR" "$OUT_DIR/godot-export.log" | head -n 10
 fi
 rm -f "$OUT_DIR/godot-import.log" "$OUT_DIR/godot-export.log"
 
 step "Copying the guides and credits"
 cp "$ROOT/client/sounds/CREDITS.md" "$ROOT/client/sounds/LICENSE-Kenney-InterfaceSounds.txt" "$ROOT/PLAYER-HOWTO.md" "$BUILD/"
+cp "$ROOT/LICENSE" "$BUILD/LICENSE.txt"
+cp "$ROOT/client/models/CREDITS.md" "$BUILD/CREDITS-models.md"
+cp "$ROOT/client/addons/gizmo3d/LICENSE" "$BUILD/LICENSE-gizmo3d.txt"
+cp "$ROOT/client/addons/object-inspector/LICENSE.md" "$BUILD/LICENSE-object-inspector.txt"
 cp "$ROOT/client/splash/CREDITS.md" "$BUILD/CREDITS-opening-screen.md"
 cp "$ROOT/client/splash/OFL.txt" "$BUILD/LICENSE-fonts-opening-screen.txt"
 for d in "$ROOT"/client/skins/*/; do  # the looks of the player's screen: pictures and fonts
@@ -122,8 +130,12 @@ if [ "$PLAYER" = 0 ]; then
 	step "Copying the asset library (the rules bot shares it with players through Foundry)"
 	# client/assets-external is never copied into a build. A GM build used from
 	# "Test Builds/" finds it in the project folder (textures.gd, library.js).
-	if [ -f "$ROOT/client/assets/index.json" ]; then
+	# (Git has only the library's list: without the files it stays out, so this build can be unpacked over an older one)
+	if [ -n "$(find "$ROOT/client/assets" -mindepth 2 -type f -print -quit 2>/dev/null)" ]; then
 		cp -a "$ROOT/client/assets" "$BUILD/" || fail "Copying client/assets failed."
+	else
+		echo "WARNING: client/assets holds only its list, no files: this GM build has no asset library."
+		echo "         Run tools/import_assets.py first, or copy the assets folder of an older build into it."
 	fi
 
 	step "Copying the rules bot"
@@ -189,7 +201,7 @@ if [ "$PACK" = 1 ]; then
 	step "Packing $(basename "$ARCHIVE") (takes a few minutes)"
 	# Never shared: the host's own bot data (and an external library put there by hand).
 	EXCLUDES=("$NAME/logs/*" "$NAME/rules-bot/scenes/*" "$NAME/rules-bot/import/*" "$NAME/rules-bot/config.json"
-		"$NAME/rules-bot/current-scene.json" "$NAME/rules-bot/fights.json" "$NAME/rules-bot/music.json" "$NAME/rules-bot/library-uploaded.json"
+		"$NAME/rules-bot/current-scene.json*" "$NAME/rules-bot/fights.json*" "$NAME/rules-bot/music.json*" "$NAME/rules-bot/library-uploaded.json"
 		"$NAME/rules-bot/library-catalog-cache.json" "$NAME/rules-bot/systems-local/*" "$NAME/rules-bot/.browser-profile/*" "$NAME/assets-external/*")
 	if [ "$PLATFORM" = linux ]; then
 		args=(); for e in "${EXCLUDES[@]}"; do args+=("--exclude=$e"); done

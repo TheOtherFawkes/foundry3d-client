@@ -42,7 +42,9 @@ function findRoots() {
     // The external library is never copied into a build; a build inside the
     // project folder ("Test Builds/<build>/rules-bot") uses the project's own.
     if (lib === "assets-external") cands.push(path.join(__dirname, "..", "..", "..", "client", lib));
-    const hit = cands.find((d) => fs.existsSync(path.join(d, "index.json")));
+    // (Git has only the list, not the files: any folder with files goes first)
+    const lists = cands.filter((d) => fs.existsSync(path.join(d, "index.json")));
+    const hit = lists.find((d) => listDirs(d).length) || lists[0];
     if (hit) roots[lib] = hit;
   }
   return roots;
@@ -115,6 +117,7 @@ class Library {
     this.whole = new Set(); // pictures that go all around the scene: never shrunk
     this.confirmed = new Set(); // keys seen on the server this run
     this.queue = Promise.resolve();
+    this.waits = [1000, 3000]; // ms before a failed upload's second and third try
     let rec = {};
     try { rec = JSON.parse(fs.readFileSync(recordPath, "utf8")); } catch {}
     this.record = rec && typeof rec === "object" ? rec : {};
@@ -188,12 +191,13 @@ class Library {
     return Buffer.from(JSON.stringify(j), "utf8");
   }
 
+  // null: no clear answer.
   async onServer(key) {
     try {
       const r = await fetch(this.baseUrl + "/" + FOLDER + "/" + key.split("/").map(encodeURIComponent).join("/"), { method: "HEAD" });
-      return r.ok;
+      return r.ok || (r.status === 404 ? false : null);
     } catch {
-      return false;
+      return null;
     }
   }
 
@@ -214,6 +218,22 @@ class Library {
     for (const d of dirs) this.dirsMade.add(d);
   }
 
+  // As put, but a short hiccup doesn't cost players the file for the evening. left = tries over for all files of
+  // this request: with Foundry gone for good, the others don't wait for each one. A try that took long isn't repeated.
+  async putAgain(key, buffer, left) {
+    for (let n = 0; ; n++) {
+      const began = Date.now();
+      try {
+        return await this.put(key, buffer);
+      } catch (e) {
+        if (n >= this.waits.length || left.n <= 0 || Date.now() - began > 30000) throw e;
+        left.n--;
+        console.warn(`Library: upload of ${key} failed (${e.message}), trying again.`);
+        await new Promise((r) => setTimeout(r, this.waits[n]));
+      }
+    }
+  }
+
   // The libraries this computer doesn't have ("assets-external": only the GM's own packs).
   lacks() {
     return LIBS.filter((lib) => !this.allowed.has(lib + "/index.json"));
@@ -221,21 +241,26 @@ class Library {
 
   // Makes sure these files ("lib/rel") are on the server. Returns {ok, missing}.
   // Jobs run one at a time.
-  ensure(keys) {
-    const run = this.queue.then(() => this._ensure(keys));
+  ensure(keys, tries = 6) {
+    const run = this.queue.then(() => this._ensure(keys, tries));
     this.queue = run.catch(() => {});
     return run;
   }
 
-  async _ensure(keys) {
+  async _ensure(keys, tries) {
     const rec = this.record[this.baseUrl];
     let ok = 0;
     const missing = [];
     let uploaded = 0;
+    const left = { n: tries };
     for (const key of [...new Set(keys)]) {
       if (typeof key !== "string") continue;
       if (key.endsWith(".bin")) { ok++; continue; } // written into its .gltf
-      if (key === "modular.json") { await this.syncCatalog(); ok++; continue; }
+      if (key === "modular.json") {
+        if (await this.syncCatalog(left).catch((e) => console.error("Could not upload the character list: " + e.message))) ok++;
+        else missing.push(key);
+        continue;
+      }
       const small = SMALL.exec(key);
       const file = this.allowed.get(small ? small[2] : key);
       if (small && !(PICTURE.test(small[2]) && loadSharp())) { missing.push(key); continue; } // (they ask for the picture itself then)
@@ -247,7 +272,7 @@ class Library {
       // (a new build has no record yet: its lists always go up, they may name new files)
       if (!rec[key] && !key.endsWith("/index.json") && (await this.onServer(key))) { rec[key] = st; this.confirmed.add(key); ok++; continue; }
       try {
-        await this.put(key, await this.bytesFor(key));
+        await this.putAgain(key, await this.bytesFor(key), left);
         rec[key] = st;
         this.confirmed.add(key);
         ok++;
@@ -266,23 +291,35 @@ class Library {
     return { ok, missing };
   }
 
-  async syncCatalog() {
-    const text = JSON.stringify(this.catalog());
+  // A library without characters: the list of a GM who has them stays. With none there, players get the empty one.
+  async syncCatalog(left) {
+    const list = this.catalog();
+    if (!list.files.length) {
+      const there = await this.onServer("modular.json");
+      if (there !== false) return there;
+      this.confirmed.delete("modular.json");
+      left = { n: 0 }; // (no second try without asking again)
+    }
+    const text = JSON.stringify(list);
     const hash = crypto.createHash("sha256").update(text).digest("hex").slice(0, 16);
     const rec = this.record[this.baseUrl];
     if (rec["modular.json"] === hash && (this.confirmed.has("modular.json") || (await this.onServer("modular.json")))) {
       this.confirmed.add("modular.json");
-      return;
+      return true;
     }
-    await this.put("modular.json", Buffer.from(text, "utf8"));
+    await this.putAgain("modular.json", Buffer.from(text, "utf8"), left);
     rec["modular.json"] = hash;
     this.confirmed.add("modular.json");
     this.saveRecord();
+    return true;
   }
 
-  // At start: the libraries' lists and the character catalog.
-  syncIndexes() {
-    return this.ensure([...Object.keys(this.roots).map((lib) => lib + "/index.json"), "modular.json"]);
+  // At start: the libraries' lists and the character catalog. The bot waits for this before it lets anybody in:
+  // what fails is tried again after that.
+  async syncIndexes() {
+    const r = await this.ensure([...Object.keys(this.roots).map((lib) => lib + "/index.json"), "modular.json"], 0);
+    if (r.missing.length) this.ensure(r.missing).catch((e) => console.error("Could not share the asset library list: " + e.message));
+    return r;
   }
 }
 

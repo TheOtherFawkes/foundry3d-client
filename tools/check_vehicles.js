@@ -3,7 +3,7 @@
 // The whole rules bot and three real games around a small stand-in for Foundry:
 //   node tools/check_vehicles.js        (LOG=1: what they say; SHOTS=<folder>: pictures, in a window)
 const path = require("path");
-const { root, wait, check, until, Actor, relay, newWorld, files, server, startBot, startGame, problems, shots } = require("./stand_in");
+const { root, wait, check, until, Actor, relay, newWorld, files, server, startBot, startGame, problems } = require("./stand_in");
 const hall = { format: 1, rooms: [{ p: [[-15, -7], [15, -7], [15, 7], [-15, 7]], h: 2.5 }], lines: [{ a: [0, -7], b: [0, 4], h: 2.5, w: -1 }], spawn: [-13, 5, 0] };
 for (const [name, s] of [["hall", hall], ["next", { ...hall, lines: [], spawn: [5, 5, 0] }]])
   for (const f of [name + ".json", `worlds/w/foundry3d-scenes/${name}.json`]) files.set(f, Buffer.from(JSON.stringify(s)));
@@ -32,14 +32,15 @@ if (!process.env.LOG) console.warn = console.error = () => {};
       flags: { foundry3d: { enemy: true, type: "actor:" + a.id, model: "skeleton-minion", scene: "hall", rot: 0 } } }]);
     return t.id;
   };
-  const horse = await place("Horse", -10, 0), cart = await place("Cart", 5, 0), foe = await place("Foe", 12, -5);
+  const horse = await place("Horse", -10, 0), cart = await place("Cart", 5, 0);
+  await place("Foe", 12, -5);
   sync.tokens.get(cart).flags.foundry3d.look = JSON.stringify({ v: 1, obj: "table" });
 
   const F = require(path.join(root, "rules-bot/foundry.js"));
   require(path.join(root, "rules-bot/core.js")).install({});
   globalThis.foundry3dRolls = { job: (_how, f) => f(), now: null };
   // (these run as text in the page: what they remember is global)
-  const fight = (globalThis.fight = { order: [], at: 0 });
+  globalThis.fight = { order: [], at: 0 };
   F.combatStart = async ({ tokenIds }) => { globalThis.fight.order = tokenIds.map((id) => ({ tokenId: id, name: game.scenes.get("sync").tokens.get(id).name })); return { combatId: "c", roll: "" }; };
   F.combatState = async () => ({ round: 1, turn: globalThis.fight.at, current: globalThis.fight.order[globalThis.fight.at], order: globalThis.fight.order });
   F.combatNext = async () => { const f = globalThis.fight; f.at = (f.at + 1) % f.order.length; return { round: 1, newRound: false }; };

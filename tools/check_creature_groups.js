@@ -39,7 +39,6 @@ if (!process.env.LOG) console.warn = console.error = () => {};
     return t.id;
   };
   const gnawer = await place("Gnawer", 6, -4), whisker = await place("Whisker", 8, -4), guard = await place("Guard", 13, 5);
-  const F = require(path.join(root, "rules-bot/foundry.js"));
   require(path.join(root, "rules-bot/core.js")).install({});
   globalThis.foundry3dRolls = { job: (_how, f) => f(), now: null };
   const bot = startBot("", { exposeFunction: async (n, f) => { globalThis[n] = f; } });

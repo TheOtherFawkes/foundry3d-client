@@ -14,8 +14,8 @@ What works so far: players log into Foundry from the Godot client as their own p
 
 ## Game files for players (no Godot needed)
 
-- Ready builds: `Foundry3D-windows.zip` (Windows) and `Foundry3D-linux.tar.xz` (Linux). Give friends the zip and `PLAYER-HOWTO.md`.
-- To rebuild after changes: in Godot, Editor, Manage Export Templates, Download and Install (once). Then Project, Export, pick Windows or Linux, Export Project. The settings are in `client/export_presets.cfg`; files land in `build/`.
+- Give friends the player build: `Foundry3D-windows-player.zip` (Windows) or `Foundry3D-linux-player.tar.xz` (Linux). `PLAYER-HOWTO.md` is in it. The ones without `-player` are for the GM: they also hold the rules bot and, if it was in `client/assets` when they were built, the asset library.
+- To rebuild after changes: in Godot, Editor, Manage Export Templates, Download and Install (once). Then `./build-windows.sh --player --pack` or `./build-linux.sh --player --pack` (without `--player`: the GM's). Files land in `Test Builds/`.
 - Friends only need the game file and your Foundry address. The bot runs on the GM's side, started by the game.
 
 ## Playing

@@ -30,7 +30,10 @@ class Keep {
     try {
       for (const [world, o] of Object.entries(JSON.parse(fs.readFileSync(file, "utf8")))) this.texts[world] = JSON.stringify(o);
     } catch (e) {
-      if (e.code !== "ENOENT") console.warn("What was kept can't be read (" + file + "): " + e.message);
+      if (e.code !== "ENOENT") {
+        console.warn("What was kept can't be read (" + file + "): " + e.message);
+        this.unread = true;
+      }
     }
   }
   read(world) {
@@ -39,15 +42,17 @@ class Keep {
   // data = null: nothing to keep. The file is replaced in one go: being stopped halfway leaves the old one.
   write(world, data) {
     const text = data ? JSON.stringify(pack(data)) : undefined;
-    if (text === this.texts[world]) return;
+    if (text === this.texts[world] && !this.unwritten) return;
     if (text) this.texts[world] = text;
     else delete this.texts[world];
     try {
+      if (this.unread) fs.copyFileSync(this.file, this.file + ".unreadable"); // kept aside before it is replaced
+      this.unread = false;
       fs.writeFileSync(this.file + ".new", "{" + Object.entries(this.texts).map(([w, t]) => JSON.stringify(w) + ":" + t).join(",") + "}");
       fs.renameSync(this.file + ".new", this.file);
-      this.told = false;
+      this.told = this.unwritten = false;
     } catch (e) {
-      delete this.texts[world]; // again next time
+      this.unwritten = true; // again next time
       if (!this.told) console.warn("Could not keep this for a restart (" + this.file + "): " + e.message);
       this.told = true;
     }

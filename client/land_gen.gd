@@ -13,7 +13,6 @@ const Water := preload("res://water.gd")
 const Regions := preload("res://regions.gd")
 const GroundMix := preload("res://ground_mix.gd")
 const Rooms := preload("res://rooms.gd")
-const Areas := preload("res://areas.gd")
 const Models := preload("res://models.gd")
 const AR := preload("res://asset_roles.gd")
 

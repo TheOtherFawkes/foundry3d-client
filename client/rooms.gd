@@ -329,19 +329,6 @@ static func _fallback(shape: Dictionary) -> PackedVector2Array:
 	return out
 
 
-# The wall pieces along every outline and hole edge, leaving gaps for doors.
-# Returns [[a, b], ...] as Vector2 pairs.
-static func wall_segments(shapes: Array, doors: Array) -> Array:
-	var segs: Array = []
-	for s in shapes:
-		var rings: Array = [s["outer"]]
-		rings.append_array(s["holes"])
-		for ring in rings:
-			for i in ring.size():
-				_door_cut(ring[i], ring[(i + 1) % ring.size()], doors, segs)
-	return segs
-
-
 static func _door_cut(a: Vector2, b: Vector2, doors: Array, segs: Array) -> void:
 	var length := a.distance_to(b)
 	if length < 0.01:

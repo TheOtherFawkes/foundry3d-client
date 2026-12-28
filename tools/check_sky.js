@@ -2,7 +2,7 @@
 // looks on the player's screen whether it does what it says. Needs no Foundry:
 //   node tools/check_sky.js        (SHOTS=<folder>: in a window, with pictures; LOG=1: what they say)
 const path = require("path");
-const { shots, wait, check, until, clone, Doc, Actor, newId, newWorld, relay, files, root, server, startBot, startGame, problems } = require("./stand_in");
+const { shots, wait, check, until, Doc, Actor, newId, newWorld, relay, files, root, server, startBot, startGame, problems } = require("./stand_in");
 
 const folders = new Set(["foundry3d-textures", "worlds/w/foundry3d-scenes"]);
 class FilePicker {
