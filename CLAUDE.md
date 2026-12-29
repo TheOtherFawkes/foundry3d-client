@@ -52,6 +52,7 @@ Game-system rolls and macros are JavaScript that only runs inside a full Foundry
 ## 12. Working with the owner
 
 - He is not a programmer and can't verify code himself. One agent writes and self-checks; a fresh, zero-context agent reviews for bugs.
+- **How code gets written here stands in `CLAUDE.local.md` in the main checkout** (the first line of `git worktree list`), and goes before this file. Git doesn't carry it, so in a worktree read it there before any code job. What you learn goes into the guides it names or `docs/`, never only into an assistant's own memory: new instances can't see that.
 - Keep builds minimal and step by step, against observed behaviour. Don't solve problems before they exist.
 - An instance given a job number (J# from `docs/standards-audit.md`) builds that job only and never goes beyond it: no later job, not even part of one. Ideas for later jobs go in its report.
 - Feedback and change requests are queued for the next build. Don't produce a new build until told to go, and never a whole build for one minor fix.
