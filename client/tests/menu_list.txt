@@ -407,6 +407,7 @@ Tool settings | OptionButton | Door | Scene, tool Doors / Windows
 Tool settings | OptionButton | Effect | Scene, tool Effects
 Tool settings | OptionButton | Follows | Scene, tool Light; Scene, tool Sound; Scene, tool Light with Darkness; Scene, tool Light with Smoke or fog
 Tool settings | OptionButton | Give to | Play, tool Item
+Tool settings | OptionButton | Goes on | (often)
 Tool settings | OptionButton | Ground | Scene, tool Objects with Scatter
 Tool settings | OptionButton | Kind | Scene, tool Stairs; Scene, tool Light; Scene, tool Light with Darkness; Scene, tool Light with Smoke or fog
 Tool settings | OptionButton | Mask | Scene, tool Floor; Scene, tool Surfaces; Scene, tool Smooth edges; Scene, tool Smooth edges with a mask

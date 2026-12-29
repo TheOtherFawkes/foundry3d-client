@@ -380,6 +380,8 @@ var prop_drag_off := Vector3.ZERO
 var prop_preview: Node3D
 var prop_preview_kind := ""
 var free_place := false        # Objects: Free place (G) instead of Lock to surface
+var on_level := false           # what is placed goes on the build level, not on what is seen under the mouse
+var level_row: HBoxContainer    # Tool settings: that choice
 var free_h := 0.0              # Free place: height above the floor under the mouse ([ / ])
 var free_buttons: Array = []   # the Free place switches (Select and Objects tools): one value
 var gizmo                      # dm_gizmo.gd: the Select tool's move / turn gizmo (null if its addon didn't load)
@@ -529,6 +531,7 @@ func _ready() -> void:
 	smoother.setup(self)
 	_build_ground_rows()
 	brush_row = _build_brush_row()
+	level_row = _build_level_row()
 	tool_help = _label(tool_box, "")
 	tool_help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	tool_help.modulate = Color(0.8, 0.85, 0.9)
@@ -574,7 +577,7 @@ func _ready() -> void:
 	mixer.upload_line(template_upload)
 	mix_player.failed.connect(mixer.on_played.bind(false))
 	mix_player.started.connect(mixer.on_played.bind(true))
-	for last in [ground_tools.shape_list.get_parent(), ground_tools.snap_check.get_parent(), brush_row, smoother.width_row, smoother.mask, tool_help]:
+	for last in [ground_tools.shape_list.get_parent(), ground_tools.snap_check.get_parent(), level_row, brush_row, smoother.width_row, smoother.mask, tool_help]:
 		tool_box.move_child(last, -1)  # under the tool's own settings
 	_wire_view_switches()
 	_tool_panels()
@@ -1188,6 +1191,24 @@ func _build_brush_row() -> HBoxContainer:
 	tool_box.add_child(row)
 	_label(row, "Brush size")
 	row.add_child(brush_spin)
+	return row
+
+
+# Where new things go: on what one points at, or on the build level.
+func _build_level_row() -> HBoxContainer:
+	var row := HBoxContainer.new()
+	tool_box.add_child(row)
+	_label(row, "Goes on")
+	var pick := OptionButton.new()
+	pick.focus_mode = Control.FOCUS_NONE
+	pick.add_item("What I point at")
+	pick.add_item("The build level")
+	pick.tooltip_text = "Where new things go: on the floor, roof or object under the mouse, or at the height you are building at (PgUp / PgDn)."
+	row.add_child(pick)
+	pick.item_selected.connect(func(i: int):
+		on_level = i == 1
+		_update_preview(get_viewport().get_mouse_position())
+	)
 	return row
 
 
@@ -2507,6 +2528,12 @@ func _inspect_logic(add: Callable, r: Dictionary) -> void:
 			triggers[i]["y"] = maxf(0.0, snappedf(v, 0.01))
 			_refresh_trigger_ui(), "The storey it is on, in metres.")
 		return
+	add.call("From height", TYPE_FLOAT, func(): return float(triggers[i].get("lo", 0.0)), func(v):
+		triggers[i]["lo"] = snappedf(v, 0.01)
+		_refresh_trigger_ui(), "The zone counts from this height up to To height. With To height not above it, it counts at every height.")
+	add.call("To height", TYPE_FLOAT, func(): return float(triggers[i].get("hi", 0.0)), func(v):
+		triggers[i]["hi"] = snappedf(v, 0.01)
+		_refresh_trigger_ui(), "The zone's top. Not above From height: it counts at every height.")
 	add.call("Script", TYPE_STRING, func(): return str(triggers[i]["script"]), func(v):
 		triggers[i]["script"] = str(v)
 		_refresh_trigger_ui(), "What happens, line by line. The Trigger zone tool has examples and checks it.", PROPERTY_HINT_MULTILINE_TEXT)
@@ -3959,6 +3986,7 @@ func _show_tool_parts() -> void:
 	var now := tool if edit_mode else "play:" + gm_tool
 	for id in tool_parts:
 		(tool_parts[id] as Control).visible = id == now
+	level_row.visible = (tool in ["objects", "pictures", "effect", "light", "sound", "trigger", "checkpoint", "spawn"]) if edit_mode else (gm_tool in ["place", "item"])
 	if not edit_mode:
 		brush_row.visible = false
 	var b: Button = (tool_buttons.get(tool) if edit_mode else gm_tool_buttons.get(gm_tool))
@@ -4305,6 +4333,8 @@ func _surface_point(screen: Vector2, seen := false):
 # The floor or ground an object placed there is over; looking up, the spot on the ceiling or wall
 # that is seen, or null over nothing.
 func _object_point(screen: Vector2):
+	if on_level:
+		return _surface_point(screen)
 	var sp = _cave_point(screen)
 	if sp == null:
 		sp = _surface_point(screen)
@@ -4323,17 +4353,27 @@ func _cave_point(screen: Vector2):
 
 # Where what is placed by a click goes that has a height of its own: the floor that is seen there.
 func _place_point(screen: Vector2):
+	if on_level:
+		return _surface_point(screen)
 	var cave = _cave_point(screen)
 	return cave if cave != null else _floor_point(screen)
 
 
 # The height kept with a trigger's square beside a spot on a floor: only in carved caves, where passages
 # lie over each other; elsewhere a zone counts at every height (true).
+# On the build level (on_level) every square keeps that height: the zone counts on that storey only.
 func _square_height(c: Vector2i, on: Vector3) -> Variant:
+	if on_level and tool != "hard":
+		return snappedf(view.terrain_y(Vector2(c)) if view.edit_level <= 0.01 else view.edit_level, 0.01)
 	if view.hollow.is_empty() or view.hollow.near(Vector2(on.x, on.z), on.y, 0.3) == -INF:
 		return true
 	var y := view.hollow.near(Vector2(c), on.y, 1.0)
 	return snappedf(y if y > -INF else on.y, 0.01)
+
+
+# Whether a zone has a bottom and a top (lo, hi) set by the GM.
+static func zone_span(t: Dictionary) -> bool:
+	return float(t.get("hi", 0.0)) > float(t.get("lo", 0.0))
 
 
 # How high a zone's square lies: `key` of triggers[..]["cells"].
@@ -4341,6 +4381,8 @@ func zone_height(t: Dictionary, key: String) -> float:
 	var y = t["cells"].get(key)
 	if y is float:
 		return y
+	if zone_span(t):
+		return float(t.get("lo", 0.0))
 	return float(t["y"]) if t.has("y") else view.terrain_y(Vector2(int(key.get_slice(",", 0)), int(key.get_slice(",", 1))))
 
 
@@ -4351,6 +4393,8 @@ func checkpoint_height(c: Dictionary) -> float:
 
 # Does something as if the build level were that of the cave floor under the mouse.
 func _on_cave_level(screen: Vector2, act: Callable) -> Variant:
+	if on_level:
+		return act.call()
 	var was := view.edit_level
 	var on = _cave_point(screen)
 	if on != null and (on.y < was - 0.05 or on.y > was + SceneView.Carved.STOREY):
@@ -4435,7 +4479,7 @@ func _apply(screen: Vector2, erase: bool) -> void:
 			if sp != null:
 				_object_click(sp, erase, screen))
 		return
-	var p = _place_point(screen) if tool in ["trigger", "spawn", "checkpoint", "light", "sound", "effect"] else _ground_point(screen)
+	var p = _effect_point(screen) if tool == "effect" else _place_point(screen) if tool in ["trigger", "spawn", "checkpoint", "light", "sound"] else _ground_point(screen)
 	if p == null:
 		return
 	if tool == "floor":
@@ -4524,7 +4568,7 @@ func _update_preview(screen: Vector2) -> void:
 	if not active or not edit_mode or tool in ["paint", "smooth", "light", "sound", "select", "measure", "terrain", "carve", "stickers", "trigger", "hard", "checkpoint", "spawn", "join"] or tool in DmBuilder.TOOLS:
 		preview.visible = false
 		return
-	var p = _place_point(screen) if tool == "effect" else _ground_point(screen)
+	var p = _effect_point(screen) if tool == "effect" else _ground_point(screen)
 	if p == null and not tool in PLACING:
 		preview.visible = false
 		return
@@ -5574,6 +5618,9 @@ func open_splash() -> void:
 # lies (bot.js lies)}: on the floor or ground seen there, on top of an object, or on a wall or ceiling
 # if the GM has set how such things lie (Place surface).
 func _item_spot(screen: Vector2, p: Vector3) -> Dictionary:
+	if on_level:
+		var level = _surface_point(screen)
+		return {"x": level.x, "y": level.y, "z": level.z} if level != null else {"x": p.x, "y": p.y, "z": p.z}
 	var spot = _floor_point(screen, true)  # not the build level's plane
 	var at: Vector3 = spot if spot != null else p
 	var model := view.laid_model(content.look_kind())
@@ -7095,7 +7142,7 @@ func floor_for(p: Vector2, lv: float) -> float:
 
 # The square a creature is put on with the mouse at a screen point, on the floor that is seen there.
 func _creature_spot(screen: Vector2, plane: Vector3) -> Vector3:
-	var seen = _floor_point(screen, true)
+	var seen = null if on_level else _floor_point(screen, true)
 	var at: Vector3 = seen if seen != null else plane
 	return _on_square(at, floor_for(Vector2(at.x, at.z), maxf(at.y, 0.0)))
 
@@ -7387,10 +7434,22 @@ func _erase_top_effect(c: Vector2i) -> bool:
 	return view.remove_effect(c.x, c.y, str(view.effects[keys[-1]]["kind"]), view.effects[keys[-1]]["y"])
 
 
-# The height kept with an effect: that of the cave floor clicked, 0 = the ground storey's ground, which it follows.
+# Where an effect goes: on whatever is seen there that faces up, a chimney or a roof too, else on the floor.
+func _effect_point(screen: Vector2):
+	if on_level:
+		return _surface_point(screen)
+	var hit := view.surface_hit(camera.project_ray_origin(screen), camera.project_ray_normal(screen))
+	if not hit.is_empty() and (hit["normal"] as Vector3).y > 0.3:
+		return hit["position"]
+	return _place_point(screen)
+
+
+# The height kept with an effect: that of what was clicked, 0 = the ground, which it follows.
 func _effect_height(c: Vector2i, on: Vector3) -> float:
 	var y = _square_height(c, on)
-	return y if y is float and absf(y - view.terrain_y(Vector2(c))) > 0.02 else 0.0
+	var high: float = y if y is float else snappedf(on.y, 0.01)
+	var ground: float = view.terrain_y(Vector2(c)) if y is float else view.terrain_y(Vector2(on.x, on.z))
+	return high if absf(high - ground) > 0.02 else 0.0
 
 
 # ---------------- Triggers and checkpoints (scene edit mode) ----------------
@@ -7866,6 +7925,9 @@ func _logic_data() -> Dictionary:
 		ts.append({"id": t["id"], "name": t["name"], "cells": cells, "script": t["script"]})
 		if int(t.get("g", 0)) > 0:
 			ts[-1]["g"] = int(t["g"])
+		if zone_span(t):
+			ts[-1]["lo"] = float(t.get("lo", 0.0))
+			ts[-1]["hi"] = float(t["hi"])
 	var out := {"triggers": ts, "checkpoints": checkpoints.duplicate(true)}
 	if not joins.is_empty():
 		out["joins"] = joins.duplicate(true)
@@ -7892,6 +7954,9 @@ func _set_logic(data) -> void:
 				"cells": cells, "script": str(t.get("script", ""))})
 			if int(t.get("g", 0)) > 0:
 				triggers[-1]["g"] = int(t["g"])
+			if zone_span(t):
+				triggers[-1]["lo"] = float(t.get("lo", 0.0))
+				triggers[-1]["hi"] = float(t["hi"])
 		for c in data.get("checkpoints", []):
 			if c is Dictionary:
 				checkpoints.append({"name": str(c.get("name", "")), "x": int(c.get("x", 0)), "z": int(c.get("z", 0)),
@@ -8607,7 +8672,7 @@ func _placement(screen: Vector2) -> Dictionary:
 	var pic: bool = tool == "pictures"
 	if pic and _prop_kind() == "":
 		return {}
-	if free_place:
+	if free_place or on_level:
 		if pic and pictures_ui.flat():
 			var lying := _mount_basis(Vector3.UP, "back", pictures_ui.facing()).get_euler()
 			flat.merge({"rot": lying.y, "rx": lying.x, "rz": lying.z, "m": "back"}, true)

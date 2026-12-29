@@ -5,7 +5,7 @@ extends Node3D
 # Grid squares are centred on whole Godot units, so a wall sits on the edge between
 # two squares. The world is ground everywhere (terrain.gd, terrain_sheet.gd).
 # Scene file: {"format":1, "walls":[[x,z,"x"|"z"],...],
-#              "effects":[[x,z,kind,facing,group,height],...]}  (height: only on the floor of a carved cave)
+#              "effects":[[x,z,kind,facing,group,height],...]}  (height: missing = on the ground)
 # where axis "x" means the wall runs along X. Effects (fire, smoke, waterfall,
 # sparkles) sit on a square; facing turns them (a waterfall's back is at -Z).
 # Textures and objects (step 9) add, all optional so older files still load:

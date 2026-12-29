@@ -8809,7 +8809,7 @@ function setLogic(sc, clean, live = false) {
       console.warn(`Trigger '${t.name}' is off: ${e.message}`);
       continue;
     }
-    triggers.push({ id: t.id, name: t.name, cells: new Map(t.cells.map((c) => [c[0] + "," + c[1], c[2]])), program });
+    triggers.push({ id: t.id, name: t.name, cells: new Map(t.cells.map((c) => [c[0] + "," + c[1], c[2]])), program, lo: t.lo, hi: t.hi });
   }
   const checkpoints = new Map();
   for (const c of clean.checkpoints || []) checkpoints.set(c.name.toLowerCase(), { x: c.x, z: c.z, y: c.y || 0, name: c.name });
@@ -8956,7 +8956,8 @@ function useSpotsMessage(to, sc) {
     names.push(t.name);
     for (const [c, h] of t.cells) {
       const [x, z] = c.split(",").map(Number);
-      spots.push([x, z, names.length - 1, ...(h === undefined ? [] : [h])]);
+      const high = h === undefined && t.hi > t.lo ? t.lo : h;
+      spots.push([x, z, names.length - 1, ...(high === undefined ? [] : [high])]);
     }
   }
   return { to, type: "use-spots", scene: sc.name, names, spots };
@@ -8981,7 +8982,9 @@ function distanceTrigger(sc, t, w, that) {
 
 // A square painted in a carved cave has a height: whoever passes above or below it isn't in the zone.
 const ZONE_NEAR = 1.2;
-const inZone = (t, cell, y) => t.cells.has(cell) && (t.cells.get(cell) === undefined || !Number.isFinite(y) || Math.abs(t.cells.get(cell) - y) < ZONE_NEAR);
+// A bottom and a top set by the GM (lo, hi).
+const inSpan = (t, y) => !(t.hi > t.lo) || !Number.isFinite(y) || (y > t.lo - 0.05 && y < t.hi);
+const inZone = (t, cell, y) => t.cells.has(cell) && inSpan(t, y) && (t.cells.get(cell) === undefined || !Number.isFinite(y) || Math.abs(t.cells.get(cell) - y) < ZONE_NEAR);
 
 // Someone stands at (x, z), at height y. `who` = { kind: "player"|"enemy", userId|id, name }, or
 // null to update silently (joining, being placed, jumping): no trigger fires.

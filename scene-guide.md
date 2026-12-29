@@ -207,6 +207,8 @@ What works today: log in as a Gamemaster user (marked "(DM)") to get the bird's-
 - After placing anything: rotate, scale, offset position, mirror, and the other standard adjustments.
 - **Look around something:** drag with the middle mouse button. The camera turns around what is picked, if it is on the screen, else around the spot you clicked, also high up on a wall or roof.
 - **The camera has no limits:** it can look straight up and go under floors and the ground.
+- **Where new things go:** "Goes on" in the tool's settings, for objects, pictures, effects, lights, sounds, trigger zones, checkpoints, the spawn point, creatures and items. "What I point at" = the floor, roof or object under the mouse. "The build level" = the height you are building at (PgUp / PgDn), also in empty air. Creatures always stand on the floor nearest to it.
+- **Smoke on a chimney:** an effect stays at the height of what you click.
 - **Move anything:** pick it with Select and pull the coloured arrows; the rings turn it around its middle. On an object they lie along its length, width and height, however it is turned; T switches to the map's directions. Walls, rooms, stairs, doors and effects too. Doors slide along their wall and go along when the wall moves.
 - **Grid:** the see-through grid shows the height you are building at. PgUp / PgDn go one storey up or down; the Grid switch on the bottom line hides it.
 - **Roofs are hidden or in the way?** Roofs is on the bottom line and in the View menu; Show roofs is also in the Roof tool.
@@ -379,6 +381,8 @@ A trigger is a zone the DM places in the scene. When a specific entity, or one o
 `ACT "Name" talk FOR 6` makes a character or creature talk (or wave, bow, dance, sleep ... `KEEP` = until `ACT "Name" STOP`).
 
 `SHOW "Name"` and `HIDE "Name"` in a trigger's script make stickers with that name appear and vanish, such as a rune.
+
+**Trigger zones and height:** normally a zone counts at every height above and below its squares. Painted with "Goes on: The build level" it counts on that storey only. Or set **From height** and **To height** of the trigger in Selection; with To height not above From height it counts everywhere again.
 
 A `ONCE` trigger that has gone off stays used up, even when the same scene is shown again. **Reset this trigger** or **Reset all triggers** (Trigger zone tool's settings; in Play mode the World window) lets it go off again. Reset all also undoes what scripts did in the scene, but nothing about the players: their place, hit points and items stay.
 

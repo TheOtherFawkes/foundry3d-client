@@ -53,3 +53,7 @@ A zone placed by the DM. When a specific entity, or one of a chosen selection of
 - **Owner's words:** "There should also be a player option to "Head off." that the GM can enable or disable." Tick "Players can set off too" under Set off in World (Play mode); off at first; for the whole world (flag `foundry3d.playersSetOff` of the bot's user).
 - Players press O while the party stands (`main.gd _may_set_off`); the hint on their screen says so. They can't stop it or change the speed.
 - Messages: GM `travel-players {on}`; `travel` carries `p`; `travel-set {on: true}` also from players.
+
+### A bottom and a top for zones (owner ask, built 2026-12-29, awaiting the owner's test)
+
+- Trigger keys `lo` and `hi` (Selection: From height, To height) count when `hi` > `lo` (`dm_mode.gd zone_span`, `bot.js inSpan`), else the zone counts at every height. A square painted on the build level keeps that height as its third number, as in carved caves (`ZONE_NEAR`).

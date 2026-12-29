@@ -125,3 +125,10 @@ Part of the developer brief; `CLAUDE.md` is the overview and lists the other fil
 - `ceiling_hit` = the roof or ceiling a ray meets; `_paint_target` kind "roof". One texture for both sides (`r` of all rooms under it, as merged rooms share a roof).
 - The camera goes anywhere (owner, 2026-12-29: nothing is restricted): `cam_pitch` runs from straight up to straight down, also under the ground or a floor.
 - Check: `tests/ceiling_check.tscn` (`xvfb-run`, `SHOTS=<folder>`).
+
+### Goes on: what one points at, or the build level (owner ask, built 2026-12-29, awaiting the owner's test)
+
+- **Owner's words:** "Height is the biggest trouble maker at the moment"; the GM chooses for every placing tool.
+- `dm_mode.gd on_level` (row `level_row`, `_build_level_row`): asked by `_place_point`, `_effect_point`, `_object_point`, `_on_cave_level`, `_placement`, `_creature_spot`, `_item_spot`, `_square_height`. A new placing tool goes through one of these. Difficult ground keeps its own storey.
+- On the build level = `_surface_point`: the ground on the ground storey, the level's plane higher up.
+- Effects go on whatever faces up under the mouse (`_effect_point`, `surface_hit`) and keep that height; 0 = on the ground, which they follow. They still sit in the middle of their square.

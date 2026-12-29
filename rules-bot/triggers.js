@@ -604,7 +604,7 @@ function cleanLogic(logic, known) {
     } catch (e) {
       errors.push(`Trigger '${name}': ${e.message}`);
     }
-    triggers.push({ id, name, cells, script, ...(isNum(t.g) && t.g > 0 ? { g: Math.round(t.g) } : {}) }); // g: moves with its added scene (joins.js)
+    triggers.push({ id, name, cells, script, ...(isNum(t.g) && t.g > 0 ? { g: Math.round(t.g) } : {}), ...(isNum(t.lo) && isNum(t.hi) && t.hi > t.lo ? { lo: Math.round(t.lo * 100) / 100, hi: Math.round(t.hi * 100) / 100 } : {}) }); // g: moves with its added scene (joins.js)
   }
   const joins = cleanJoins(src.joins);
   const ground = Ground.clean(src.ground);
