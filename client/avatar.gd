@@ -42,6 +42,9 @@ const STROLL_ANIM_SPEED := 1.1
 const WALK_ANIM_SPEED := 2.0   # squares per second at which the walk animation looks right
 const BLEND_TIME := 0.2
 const MOVING_THRESHOLD := 0.3  # squares per second; slower than this counts as standing
+const LABEL_FROM := 6.0  # squares: nearer than this a name gets no bigger on the screen
+const LABEL_GONE := 1.2  # squares from the eye: it can't be seen any more
+const LABEL_FULL := 2.5  # from here on it is fully there
 
 var anim: AnimationPlayer
 var label: Label3D
@@ -464,6 +467,7 @@ func by_moves() -> bool:
 
 
 func _process(delta: float) -> void:
+	_fit_label()
 	if model == null:
 		return
 	moves.step(delta, smoothed_speed, lively and by_moves())
@@ -493,6 +497,22 @@ func _add_label(text: String) -> void:
 	label.font_size = 40
 	label.text = text
 	_ground().add_child(label)
+
+
+# The status effects hang on the label and shrink with it.
+func _fit_label() -> void:
+	if label == null or not label.is_visible_in_tree():
+		return
+	var camera := get_viewport().get_camera_3d()
+	if camera == null:
+		return
+	var d := camera.global_position.distance_to(label.global_position)
+	label.scale = Vector3.ONE * clampf(d / LABEL_FROM, 0.05, 1.0)
+	var a := smoothstep(LABEL_GONE, LABEL_FULL, d)
+	label.modulate.a = a
+	label.outline_modulate.a = a
+	if badges != null:
+		badges.modulate.a = a
 
 
 func _ground() -> Node3D:

@@ -7,6 +7,7 @@ const GameWindow := preload("res://game_window.gd")
 const Props := preload("res://props.gd")
 const Models := preload("res://models.gd")
 const ObjectFigure := preload("res://object_figure.gd")
+const CustomModels := preload("res://custom_models.gd")
 
 var _browser: AssetBrowser
 var _done: Callable
@@ -52,4 +53,7 @@ static func bodies() -> Array:
 	var list := []
 	for k in ObjectFigure.imports():
 		list.append({"id": k, "name": ObjectFigure.label(k), "label": ObjectFigure.label(k), "pack": "Your imported models"})
+	for m in CustomModels.shared:
+		if m["whole"] and not ObjectFigure.imports().has("model:" + m["id"]):
+			list.append({"id": "model:" + m["id"], "name": m["name"], "label": m["name"], "pack": "Shared models"})
 	return list + all()

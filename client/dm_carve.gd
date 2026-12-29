@@ -121,10 +121,22 @@ func _point(screen: Vector2, right: bool):
 		return dm._ground_point(screen)
 	var hit: Dictionary = view.rock.ray(dm.camera.project_ray_origin(screen), dm.camera.project_ray_normal(screen))
 	if hit.is_empty():
-		return dm._ground_point(screen) if does.selected == DIG and not right else null
+		return _ground(screen) if does.selected == DIG and not right else null
 	if does.selected == DIG:  # (a bite out of the surface, or a lump on it)
 		return hit["position"] + hit["normal"] * _r() * (-0.8 if right else 0.8)
 	return hit["position"]
+
+
+# What the mouse meets first where nothing is dug yet: the terrain, or the build level's plane when one works higher up.
+func _ground(screen: Vector2):
+	var hill = dm._terrain_point(screen)
+	var flat = dm._ground_point(screen)
+	if hill == null or flat == null:
+		return flat if hill == null else hill
+	if view.edit_level <= 0.0:
+		return hill
+	var eye: Vector3 = dm.camera.project_ray_origin(screen)
+	return hill if eye.distance_to(hill) < eye.distance_to(flat) else flat
 
 
 func press() -> void:

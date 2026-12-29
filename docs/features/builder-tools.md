@@ -123,5 +123,5 @@ Part of the developer brief; `CLAUDE.md` is the overview and lists the other fil
 - **Owner's words:** "Ceilings are not selectable to texture replacement, or object placement." Paint only knew walls, floors and objects; with Roofs off (usual) the ceiling was missing from inside too; and looking up, placing gave up because the mouse was over no ground.
 - Roofs off = hidden from above only: `scene_view.gd sees_roof(y)`, with `eye_y` = the GM's camera height (`look_from`). Whatever belongs to a roof asks that, never `roofs_visible` alone.
 - `ceiling_hit` = the roof or ceiling a ray meets; `_paint_target` kind "roof". One texture for both sides (`r` of all rooms under it, as merged rooms share a roof).
-- The camera can look up at something above it (`_turn_around`), never from under the floor.
+- The camera goes anywhere (owner, 2026-12-29: nothing is restricted): `cam_pitch` runs from straight up to straight down, also under the ground or a floor.
 - Check: `tests/ceiling_check.tscn` (`xvfb-run`, `SHOTS=<folder>`).

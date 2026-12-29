@@ -20,8 +20,7 @@ const ZOOM_LEAST := 0.02       # no limit in use, only where the numbers stop wo
 const ZOOM_MOST := 50000.0     # ... and 50 km above it
 const FAST_PAN := 3.0          # Shift+WASD speed multiplier
 const CAM_PITCH_DEFAULT := 1.28  # radians above the ground (about 73 degrees, the old fixed view)
-const CAM_PITCH_MIN := 0.15    # nearly level with the ground
-const CAM_PITCH_MAX := 1.55    # straight down
+const CAM_PITCH_MAX := 1.55    # straight down; minus that: straight up
 const Pointer := preload("res://pointer.gd")
 const PLACING := ["objects", "pictures"]  # tools that put down objects
 const ORBIT_SPEED := 0.008     # radians per pixel dragged
@@ -4816,14 +4815,12 @@ func _update_camera() -> void:
 	# Orbits the focus point: cam_yaw turns around it, cam_pitch tilts (the
 	# default is the old bird's-eye view, tilted slightly so walls read as walls).
 	var dist := zoom * CAM_DIST_PER_ZOOM
-	if cam_pitch < CAM_PITCH_MIN:
-		# Looking up, and zooming out or going on would take the camera under the ground: it looks up less.
-		var low := minf(view.terrain_y(Vector2(focus.x, focus.z)), view.edit_level) + 0.2
-		cam_pitch = maxf(cam_pitch, asin(clampf((low - focus.y) / dist, -1.0, sin(CAM_PITCH_MIN))))
 	var flat := cos(cam_pitch) * dist
 	camera.position = focus + Vector3(sin(cam_yaw) * flat, sin(cam_pitch) * dist, cos(cam_yaw) * flat)
 	if cam_pitch > 1.5:
 		camera.look_at(focus, Vector3(-sin(cam_yaw), 0, -cos(cam_yaw)))  # straight down: keep "up" forward
+	elif cam_pitch < -1.5:
+		camera.look_at(focus, Vector3(sin(cam_yaw), 0, cos(cam_yaw)))  # straight up
 	else:
 		camera.look_at(focus, Vector3.UP)
 	view.look_from(camera.position.y)
@@ -4850,9 +4847,7 @@ func _orbit_point(screen: Vector2) -> Vector3:
 func _turn_around(p: Vector3, yaw: float, pitch: float) -> void:
 	var was := Basis.from_euler(Vector3(-cam_pitch, cam_yaw, 0))
 	cam_yaw = wrapf(yaw, -PI, PI)
-	# Something above the camera, such as the ceiling of the room it is in, can be looked up at.
-	var up := cam_pitch < CAM_PITCH_MIN or p.y > camera.position.y + 0.05
-	cam_pitch = clampf(pitch, -CAM_PITCH_MAX if up else CAM_PITCH_MIN, CAM_PITCH_MAX)
+	cam_pitch = clampf(pitch, -CAM_PITCH_MAX, CAM_PITCH_MAX)
 	focus = p + Basis.from_euler(Vector3(-cam_pitch, cam_yaw, 0)) * was.inverse() * (focus - p)
 	_update_camera()
 
@@ -4885,16 +4880,7 @@ func _orbit_input(event: InputEvent) -> bool:
 		var speed := ORBIT_SPEED * float(_setting("gm_orbit_speed", 1.0))
 		var dy: float = -event.relative.y if bool(_setting("gm_invert_orbit", false)) else event.relative.y
 		_turn_around(orbit_at, cam_yaw - event.relative.x * speed, cam_pitch)
-		var was := [focus, cam_pitch, camera.position.y]
 		_turn_around(orbit_at, cam_yaw, cam_pitch + dy * speed)
-		var c := camera.position
-		var low := minf(view.terrain_y(Vector2(c.x, c.z)), orbit_at.y) + 0.1
-		if cam_pitch < CAM_PITCH_MIN:
-			low = view.ground_at(Vector2(c.x, c.z), was[2]) + 0.3  # looking up: not under the floor of the room
-		if c.y < was[2] and c.y < low:  # not under the ground
-			focus = was[0]
-			cam_pitch = was[1]
-			_update_camera()
 		_update_preview(event.position)
 		return true
 	return false

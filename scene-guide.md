@@ -64,6 +64,7 @@ Moving characters as the GM (Play mode, Select): drag a player's character, a cr
 - **What it carries:** I beside it. Put things on it and take them off; they move between the Foundry actors.
 - **Objects you placed in Scene mode:** pick one and tick **Vehicle or mount** in Selection. It keeps its look, place and name, can now move, and gets the same settings (seats, speed, hauled and so on). Undo makes it an object again.
 - **How you sit:** press V while riding, then the tab **Seat**: height, forward or back, right or left, turn. Save keeps it for that animal or vehicle, also next time.
+- **In a fight** getting on a mount or vehicle costs the action. Getting off is free.
 - **Weight:** everybody on it, all they have with them and what lies on it count. Too much shows an orange line and one message to the GM and the riders. It never keeps anybody from anything. The GM can set "Carries up to" under the settings; 0 = by the game system's rules. In Mörk Borg a person counts as 10, a number of ours in `rules-bot/systems/morkborg/data/load.json`.
 - The same settings are on the character sheet (C) of its player, under Animals and vehicles.
 - When the GM shows another scene, what somebody pulls comes along. A parked cart stays behind.
@@ -138,6 +139,7 @@ Moving characters as the GM (Play mode, Select): drag a player's character, a cr
 
 - Pick a creature in Play mode > Selection > **Change look...**. **Save** changes only that one. **Save as default for this kind** also makes every new creature of that kind look the same: picture or model, size, height and shape. Those already placed change only if you tick the box below.
 - Several creatures picked: each gets only what you change (the size, say) and keeps its own picture.
+- **Imported models are for everyone:** a 3D model the GM saves on a character or creature can be chosen by players too, in the character editor's figure list, or under Object > Shared models. The GM takes one out with the tick "Players can choose this model"; whoever already looks like it keeps it. Models from before this appear once the GM saves a look with them again.
 - **Looks of its kind...** is the list new ones draw from. Each look has its own size and height there, and **Edit...** opens it in the character editor.
 
 ### Dead characters
@@ -204,6 +206,7 @@ What works today: log in as a Gamemaster user (marked "(DM)") to get the bird's-
 - Click two edges, one after the other, to snap them together without dragging.
 - After placing anything: rotate, scale, offset position, mirror, and the other standard adjustments.
 - **Look around something:** drag with the middle mouse button. The camera turns around what is picked, if it is on the screen, else around the spot you clicked, also high up on a wall or roof.
+- **The camera has no limits:** it can look straight up and go under floors and the ground.
 - **Move anything:** pick it with Select and pull the coloured arrows; the rings turn it around its middle. On an object they lie along its length, width and height, however it is turned; T switches to the map's directions. Walls, rooms, stairs, doors and effects too. Doors slide along their wall and go along when the wall moves.
 - **Grid:** the see-through grid shows the height you are building at. PgUp / PgDn go one storey up or down; the Grid switch on the bottom line hides it.
 - **Roofs are hidden or in the way?** Roofs is on the bottom line and in the View menu; Show roofs is also in the Roof tool.

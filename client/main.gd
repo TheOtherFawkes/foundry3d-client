@@ -506,6 +506,8 @@ func _ready() -> void:
 	look_editor = LookEditor.new()
 	look_editor.panels = panels
 	look_editor.models = models
+	look_editor.is_gm = func() -> bool: return is_dm
+	look_editor.send = _send
 	look_editor.right_edge = func() -> Vector2:
 		var screen := get_viewport().get_visible_rect().size
 		var at := Rect2(sheet.panel.position, sheet.panel.size)
@@ -526,6 +528,10 @@ func _ready() -> void:
 	look_editor.move_child(look_camera, 0)  # under the editor's window
 	look_editor.reset_view.connect(look_camera.reset)
 	models.import_done.connect(look_editor.on_import_done)
+	assets.arrived.connect(func():
+		if look_editor.is_open():
+			look_editor.refill_figures()
+	)
 	models.upload_status.connect(func(text: String):
 		look_editor.set_status(text)
 		if is_dm:
@@ -2449,6 +2455,10 @@ func _on_module_message(msg: Dictionary) -> void:
 					else:
 						Eyes.saved.erase(k)
 			my_body_key = ""  # our own body hangs from the new height
+		"shared-models":
+			CustomModels.shared = msg["list"]
+			if look_editor.is_open():
+				look_editor.refill_figures()
 		"model-saved":
 			models.on_saved(str(msg.get("id", "")))
 		"model-want":

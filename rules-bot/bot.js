@@ -36,6 +36,7 @@ const Riders = require("./riders.js");
 const Companions = require("./companions.js");
 const NewCharacters = require("./new_characters.js");
 const BigPictures = require("./big_pictures.js");
+const SharedModels = require("./shared_models.js");
 const Followers = require("./followers.js");
 const Travel = require("./travel.js");
 const Mac = require("./macros.js");
@@ -3808,6 +3809,7 @@ function giveBack(userId) {
 // of the player's screen (its skin).
 function greet(from) {
   send({ to: from, ...systemMessage(), boot: BOOT });
+  sharedModels.tell(from);
   // Without a module the abilities are read off the characters: the first one may only just have been made.
   tellNoThrow(from).catch((e) => console.warn("Could not read what can't be thrown: " + e.message));
   if (gameSystem.data.system?.abilities) return;
@@ -4018,6 +4020,8 @@ bigPictures = BigPictures({
   who: (user) => userNames.get(user) || sessions.get(user)?.character.name || "",
   players: (id) => playersOf(id),
 });
+const sharedModels = SharedModels({ foundry, send, gms: () => [...dms.keys()], players: () => [...sessions.keys()].filter(isHere) });
+const modelNames = new Map(); // "user id" -> { name, whole } of the model a GM is storing
 
 // A new character (make(assign) makes it) enters the scene, with its player in it, in place of the one they
 // had. That one, if it lives, dies for it, unless the GM lets it live (new_characters.js): then it leaves the
@@ -4125,6 +4129,7 @@ async function handle(from, msg) {
           send({ to: from, type: "joined", role: "dm", name: info.name }); // what goes on in a scene comes with "scene-view"
           permits.here(from);
           bigPictures.here(from);
+          sharedModels.tell(from);
           send({ to: from, type: "looks", list: [...sessions].map(([userId, s]) => lookOf(userId, s)) });
           send({ to: from, type: "turn-state", active: false });
           send(levelsMessage(from));
@@ -5252,13 +5257,17 @@ async function handle(from, msg) {
           if (!at) throw new Error("It isn't here any more.");
           if (me && Math.hypot(at.x - me.x, at.z - me.z) > 6) throw new Error("It is too far away.");
           const free = !riders.check(sc, id, key).keys.length;
-          await placeBeing(sc, key, at);
           const turn = turnOneOf(from);
-          if (turn?.rode && !turn.rode.has(id)) turn.rode.set(id, { ...at, rot: b.rot || 0 }); // (Reset turn: it goes back there)
-          if (free) await stayHere(id);
-          const pulls = riders.hauls(sc, key);
-          if (pulls) riders.unhook(sc, pulls.id); // (its reins, or its own seat, take the hands)
-          riders.getOn(sc, id, key);
+          const unpay = await pay(turn, { scene: s.scene, ref: refOf(from, s), what: "use", itemId: "" });
+          try {
+            await placeBeing(sc, key, at);
+            if (turn?.rode && !turn.rode.has(id)) turn.rode.set(id, { ...at, rot: b.rot || 0 }); // (Reset turn: it goes back there)
+            if (free) await stayHere(id);
+            const pulls = riders.hauls(sc, key);
+            if (pulls) riders.unhook(sc, pulls.id); // (its reins, or its own seat, take the hands)
+            riders.getOn(sc, id, key);
+          } catch (e) { unpay?.(); throw e; }
+          if (unpay) await tellPaid(turn, s.scene);
         } else {
           const v = riders.getOff(sc, key);
           if (!v) break;
@@ -6173,6 +6182,11 @@ async function handle(from, msg) {
           .catch((e) => send({ to: from, type: "asset-ready", req, ok: 0, missing: [], missingCount: files.length, note: e.message }));
         break;
       }
+      case "shared-model-set": {
+        requireDm(from);
+        await sharedModels.set(String(msg.id || ""), msg.hidden === true);
+        break;
+      }
       case "model-save":
       case "model-chunk": {
         // An imported model, however big (models.js): "model-save" asks for it to be in Foundry.
@@ -6185,6 +6199,7 @@ async function handle(from, msg) {
           if (!s) throw new Error("Join first.");
           if (!Models.valid(id)) throw new Error("That model has a bad name.");
           // Not waited for: other messages go on meanwhile.
+          const share = () => { const n = modelNames.get(`${from} ${id}`); modelNames.delete(`${from} ${id}`); if (n && dms.has(from)) sharedModels.add(id, n.name, n.whole).catch((e) => console.warn("Could not share the model: " + e.message)); };
           const store = (file, temp) => {
             let last = 0;
             const tell = (part) => { if (part >= 1 || Date.now() - last > 300) { last = Date.now(); send({ to: from, type: "model-progress", id, part }); } };
@@ -6192,11 +6207,16 @@ async function handle(from, msg) {
             models.store(id, file, tell).then((bytes) => {
               console.log(`${s.character?.name || "The GM"} shared an imported model (${id}, ${Math.round(bytes / 1024)} KB)`);
               send({ to: from, type: "model-saved", id });
+              share();
             }).catch(failed).finally(() => { if (temp) fs.rm(file, { force: true }, () => {}); });
           };
           if (msg.type === "model-save") {
+            if (dms.has(from)) modelNames.set(`${from} ${id}`, { name: msg.name, whole: msg.whole === true });
             const file = models.local(id);
-            if (await models.has(id)) send({ to: from, type: "model-saved", id });
+            if (await models.has(id)) {
+              send({ to: from, type: "model-saved", id });
+              share();
+            }
             else if (file) store(file, false);
             else {
               const size = Number(msg.bytes) || 0;
@@ -10214,6 +10234,7 @@ const BOOT = Date.now().toString(36) + Math.random().toString(36).slice(2, 8); /
     await travel.players().catch((e) => console.warn("Could not read who may set off: " + e.message));
     await newChars.load().catch((e) => console.warn("Could not read the settings for new characters: " + e.message));
     await bigPictures.load().catch((e) => console.warn("Could not read the picture rule: " + e.message));
+    await sharedModels.load().catch((e) => console.warn("Could not read the shared models: " + e.message));
     await foundry(F.charDrop, { finished: !newChars.rerolls() }).catch((e) => console.warn("Could not delete old rolled characters: " + e.message));
     await restorePlayers().catch((e) => console.warn("Could not bring back the disconnected characters: " + e.message));
     await takeUpFights().catch((e) => console.error("Could not go on with a fight: " + e.message));

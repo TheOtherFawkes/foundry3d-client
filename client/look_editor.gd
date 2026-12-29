@@ -17,6 +17,7 @@ const AutoRigRef := preload("res://auto_rig.gd")
 const EyePicker := preload("res://eye_picker.gd")
 const Eyes := preload("res://eyes.gd")
 const ObjectFigure := preload("res://object_figure.gd")
+const CustomModels := preload("res://custom_models.gd")
 const LookKind := preload("res://look_kind.gd")
 const Moves := preload("res://whole_moves.gd")
 const CharacterTabs := preload("res://character_tabs.gd")
@@ -42,6 +43,7 @@ var look: Dictionary = {}
 var part_lists := {}               # slot -> OptionButton (item metadata = part id)
 var kinds: LookKind                 # 3D model, flat picture or object: decides what else shows
 var base_list: OptionButton        # Classic (KayKit) or a modular base (item metadata = base id)
+var share_check: CheckBox          # the GM: players can choose this model
 var flat_note: Label
 var _body_fit := {}                # size, turn ... of the body, while an object with its own shows
 var stand := {}                    # what whoever is dressed has from its kind (open)
@@ -92,6 +94,8 @@ var _eye_asked := {}               # models whose picker already opened by itsel
 var status: Label
 var _updating := false             # filling the controls: don't report changes
 var models                         # set by main: custom_models.gd (imports, uploads)
+var is_gm := func() -> bool: return false  # set by main
+var send: Callable                 # set by main: a message to the rules bot
 var import_dialog: FileDialog
 var import_info: Label
 var import_up: OptionButton
@@ -129,6 +133,16 @@ func _ready() -> void:
 	kinds = LookKind.new()
 	kinds.changed.connect(_on_kind)
 	box.add_child(kinds)
+	share_check = CheckBox.new()
+	share_check.text = "Players can choose this model"
+	share_check.focus_mode = Control.FOCUS_NONE
+	share_check.visible = false
+	share_check.tooltip_text = "Off: it is not in the players' lists. Whoever already looks like this keeps it."
+	box.add_child(share_check)
+	share_check.toggled.connect(func(on: bool):
+		if not _updating:
+			send.call({"type": "shared-model-set", "id": _shared_now().get("id", ""), "hidden": not on})
+	)
 	flat_note = _label(box, "You can also drop a picture on this window. The avatar in Foundry stays as it is.")
 	flat_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	flat_note.custom_minimum_size = Vector2(380, 0)
@@ -149,12 +163,7 @@ func _ready() -> void:
 	base_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	base_list.fit_to_longest_item = false
 	base_list.tooltip_text = "Classic = the small KayKit figures. The others come from the character packs in the asset library."
-	base_list.add_item("Classic (KayKit)")
-	base_list.set_item_metadata(0, "")
-	for id in Modular.base_list():
-		var b: Dictionary = Modular.bases[id]
-		base_list.add_item(str(b["label"]) + (" (local pack)" if b["external"] else ""))
-		base_list.set_item_metadata(base_list.item_count - 1, id)
+	refill_figures()
 	base_list.item_selected.connect(func(i: int): _use_base(str(base_list.get_item_metadata(i))))
 	kind_row.add_child(base_list)
 	box.add_child(HSeparator.new())
@@ -330,6 +339,43 @@ func is_open() -> bool:
 	return panel.visible
 
 
+func refill_figures() -> void:
+	base_list.clear()
+	base_list.add_item("Classic (KayKit)")
+	base_list.set_item_metadata(0, "")
+	for id in Modular.base_list():
+		var b: Dictionary = Modular.bases[id]
+		base_list.add_item(str(b["label"]) + (" (local pack)" if b["external"] else ""))
+		base_list.set_item_metadata(base_list.item_count - 1, id)
+	for m in CustomModels.shared:
+		if not m["whole"]:
+			base_list.add_item(m["name"])
+			base_list.set_item_metadata(base_list.item_count - 1, "model:" + m["id"])
+	_select_figure()
+
+
+func _select_figure() -> void:
+	var want = "model:" + look["model"] if look.get("model", "") != "" else look.get("base", "")
+	base_list.select(0)
+	for i in base_list.item_count:
+		if str(base_list.get_item_metadata(i)) == want:
+			base_list.select(i)
+	_show_share()
+
+
+func _shared_now() -> Dictionary:
+	var id = look["obj"].substr(6) if look.has("obj") else look.get("model", "")
+	for m in CustomModels.shared:
+		if m["id"] == id:
+			return m
+	return {}
+
+
+func _show_share() -> void:
+	share_check.visible = is_gm.call() and not _shared_now().is_empty()
+	share_check.set_pressed_no_signal(not _shared_now().get("hidden", false))
+
+
 # creature: with "Save as default for this kind".
 # of_kind: height, turn, tip and lift the creature has from its kind (looks_window.gd).
 # mine: the tabs of the Character window, [] for a creature.
@@ -351,6 +397,7 @@ func open(current: Dictionary, picture := "", creature := false, of_kind := {}, 
 	kinds.show_choice(LookKind.MODEL, "")
 	tabs.current_tab = 0
 	status.text = HANDS
+	refill_figures()
 	_fill()
 	show_seat([])
 	panel.visible = true
@@ -499,7 +546,10 @@ func _use_outfit(preset_id: String) -> void:
 
 # Another figure: classic ("") or a modular base, in the first of its outfits.
 func _use_base(base_id: String) -> void:
-	if _updating or (base_id == str(look.get("base", "")) and str(look["parts"].get("body", "")) != ""):
+	if base_id.begins_with("model:"):
+		_use_shared(base_id.substr(6))
+		return
+	if _updating or (base_id == str(look.get("base", "")) and str(look["parts"].get("body", "")) != "" and str(look.get("model", "")) == ""):
 		return
 	_touch_figure()
 	if base_id == "":
@@ -507,6 +557,21 @@ func _use_base(base_id: String) -> void:
 	else:
 		var outfits := Modular.presets_for(base_id)
 		look = _keep_body(Parts.clean(Modular.base_look(base_id, outfits[0] if not outfits.is_empty() else "")))
+	_fill()
+	changed.emit(look.duplicate(true))
+
+
+func _use_shared(id: String) -> void:
+	if _updating or str(look.get("model", "")) == id:
+		return
+	_leave_object()
+	_forget_head()
+	look["model"] = id
+	_touch_figure()
+	look.erase("flat")
+	look.erase("art")
+	if look.has("base"):
+		look = _keep_body(Parts.clean(_classic_with(look)))
 	_fill()
 	changed.emit(look.duplicate(true))
 
@@ -1250,10 +1315,7 @@ func _fill() -> void:
 	var base_id := str(look.get("base", ""))
 	kinds.show_choice(LookKind.FLAT if look.has("flat") else LookKind.OBJECT if look.has("obj") else LookKind.MODEL,
 			str(look.get("obj", kinds.object)), str(look.get("pic", "")))
-	base_list.select(0)
-	for i in base_list.item_count:
-		if str(base_list.get_item_metadata(i)) == base_id:
-			base_list.select(i)
+	_select_figure()
 	_show_kind()
 	for k in fit_boxes:
 		(fit_boxes[k] as HSlider).value = float(look.get(k, 0.0))

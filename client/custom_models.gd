@@ -22,6 +22,7 @@ signal upload_status(text: String)
 const PICTURES := ["png", "jpg", "jpeg", "webp", "tga", "bmp"]
 const AutoRig := preload("res://auto_rig.gd")
 const Models := preload("res://models.gd")
+const ObjectFigure := preload("res://object_figure.gd")
 const FOLDER := "foundry3d-models"
 const CACHE_DIR := "user://models"
 const CHUNK := 30000                 # raw bytes a message (40 KB as base64)
@@ -30,6 +31,8 @@ const STALL := 30.0                  # seconds without data: that try is over
 
 static var rigged := {}              # id -> AutoRig.load_rigged() result
 static var instance: Node            # the one in the scene tree (downloads)
+static var shared: Array = []  # models everyone may choose, from the bot: { id, name, whole, hidden }
+static var names := {}  # id -> file name of a model imported since the start
 
 var base_url := ""                   # set by main: the Foundry server
 var session := ""                    # set by main: our Foundry session cookie
@@ -329,6 +332,7 @@ func _finish_import(r: Dictionary) -> void:
 	if r.get("ok", false):
 		var glb: PackedByteArray = r["glb"]
 		var id := add_local(glb, r.has("as_is"))
+		names[id] = str(r["info"].get("file", "")).get_basename()
 		if not rigged.has(id) and not r.has("as_is"):
 			import_done.emit({"ok": false, "error": "The rigged model could not be read back."})
 			return
@@ -346,6 +350,13 @@ func _size_of(id: String) -> int:
 	return f.get_length()
 
 
+func _save_message(id: String) -> Dictionary:
+	var whole := ObjectFigure._read().has("model:" + id)
+	var title: String = str(names.get(id, ""))
+	if title == "" and whole:
+		title = ObjectFigure.label("model:" + id).get_basename()
+	return {"type": "model-save", "id": id, "bytes": _size_of(id), "name": title, "whole": whole}
+
 # Has the rules bot store a model in Foundry unless it's there already; then calls done, or
 # if_not(why). A bot beside this game reads the file itself; another one gets it in pieces.
 func upload(id: String, done: Callable, if_not := Callable()) -> void:
@@ -361,7 +372,7 @@ func upload(id: String, done: Callable, if_not := Callable()) -> void:
 	if not FileAccess.file_exists(CACHE_DIR.path_join(id + ".glb")):
 		on_failed(id, "That model is missing on this computer: import it again.")
 		return
-	send.call({"type": "model-save", "id": id, "bytes": _size_of(id)})
+	send.call(_save_message(id))
 
 
 # One is on its way to Foundry.
@@ -415,7 +426,7 @@ func on_failed(id: String, why: String) -> void:
 func restart() -> void:
 	_file = null
 	if _upload_model != "":
-		send.call({"type": "model-save", "id": _upload_model, "bytes": _size_of(_upload_model)})
+		send.call(_save_message(_upload_model))
 
 
 # Another server, or none: what waited for this one is given up.

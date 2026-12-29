@@ -138,3 +138,11 @@ Not built yet: first-person DM view and side window, more clothes and weapons be
 - While the party walks along a road (`main.gd _travels`), no window stops one's own character: only its own keys rest. A new window that ends `_process` early has to let the walk through, as `dressing` does.
 - The figure in the editor walks too, facing as the others see it.
 - Check: `node tools/check_travel.js` opens every player window on the way; add new ones there.
+
+### Players may choose every model the GM has (owner ask, built 2026-12-29, awaiting the owner's test)
+
+- **Owner's words:** "players should always be able to choose the models the GM has available".
+- A model the GM saves is shared from then on. `rules-bot/shared_models.js` keeps the list ({name, whole, hidden} by model id, flag `foundry3d.sharedModels` of the bot's user) and sends `shared-models {list}` on joining and after every change. Hidden ones go to the GM only.
+- Rigged models are in the character editor's figure list (`look_editor.gd refill_figures`), whole ones in the object list under "Shared models" (`object_picker.gd`). `model-save` carries `name` and `whole`.
+- The GM's tick "Players can choose this model" sends `shared-model-set {id, hidden}`. Taking it off changes nobody's look.
+- Models saved before this are shared once the GM saves a look with them again.
