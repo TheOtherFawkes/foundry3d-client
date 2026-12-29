@@ -988,18 +988,30 @@ async function syncScene({ sceneName }) {
 // the sync scene, so each has its own HP. Token flags: foundry3d.enemy = true,
 // .type (kind id), .scene (the 3D scene it belongs to) and .rot (facing).
 
-// The actors of the game's own creature kinds, made the first time they are needed.
+// The actors of the game's own creature kinds, made the first time they are needed, each also given the items its kind starts with.
 async function kindActors({ types, rules }) {
   const r = { ...(rules?.default || {}), ...(rules?.[game.system.id] || {}) };
+  // The item types this system has; an item of any other type is left out.
+  const itemTypes = globalThis.Item?.TYPES || Object.keys(game.documentTypes?.Item || {});
   let folder = game.folders.find((f) => f.type === "Actor" && f.name === "3D Enemies");
   for (const [kind, def] of Object.entries(types)) {
-    if (game.actors.find((a) => a.getFlag("foundry3d", "enemyType") === kind)) continue;
-    if (!folder) folder = await Folder.create({ name: "3D Enemies", type: "Actor" });
-    // The rules module says what they are; else whatever isn't a player's character.
-    const all = (globalThis.Actor?.TYPES || Object.keys(game.documentTypes?.Actor || {})).filter((n) => n !== "base");
-    const type = [def.type, r.npcType, "monster", "creature", "npc"].find((n) => n && all.includes(n)) || all.find((n) => n !== (r.playerType || "character")) || all[0];
-    const actor = await Actor.create({ name: def.name, type, folder: folder.id, flags: { foundry3d: { enemyType: kind } }, system: def.system || {} });
-    if (!def.system && foundry3dCore.hpPath(actor) && foundry3dCore.hp(actor).max <= 0) await actor.update(foundry3dCore.setHp(actor, 5, 5));
+    let actor = game.actors.find((a) => a.getFlag("foundry3d", "enemyType") === kind);
+    if (!actor) {
+      if (!folder) folder = await Folder.create({ name: "3D Enemies", type: "Actor" });
+      // The rules module says what they are; else whatever isn't a player's character.
+      const all = (globalThis.Actor?.TYPES || Object.keys(game.documentTypes?.Actor || {})).filter((n) => n !== "base");
+      const type = [def.type, r.npcType, "monster", "creature", "npc"].find((n) => n && all.includes(n)) || all.find((n) => n !== (r.playerType || "character")) || all[0];
+      actor = await Actor.create({ name: def.name, type, folder: folder.id, flags: { foundry3d: { enemyType: kind } }, system: def.system || {} });
+      if (!def.system && foundry3dCore.hpPath(actor) && foundry3dCore.hp(actor).max <= 0) await actor.update(foundry3dCore.setHp(actor, 5, 5));
+    }
+    // The kind's start items (item types the system doesn't have are left out).
+    if (Array.isArray(def.items) && def.items.length > 0 && actor.getFlag("foundry3d", "startItems") !== true) {
+      if (actor.items.size === 0) {
+        const copies = def.items.filter((it) => itemTypes.includes(it?.type)).map((it) => foundry.utils.deepClone(it));
+        await actor.createEmbeddedDocuments("Item", copies);
+      }
+      await actor.setFlag("foundry3d", "startItems", true);
+    }
   }
 }
 

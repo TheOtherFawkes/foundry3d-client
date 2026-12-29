@@ -1,5 +1,6 @@
 extends Node3D
 # Throwing an item (a child of main.gd): Throw in the Character window, or on a hotkey.
+# A thrown burning torch gives its light on the way
 #
 # While it is aimed one sees the line it flies along, a ring where it is to land (or around whoever stands there), and
 # around that how far off it can come down. Click: whoever stands there is hurt or catches it, which one is asked. The
@@ -368,12 +369,16 @@ func on_thrown(msg: Dictionary) -> void:
 		g.set_meta("no_pick", true)
 	add_child(node)
 	node.position = from
+	var light := "thrown:%d" % node.get_instance_id()
+	if msg.get("lt") is Array:
+		main.view.fx.set_carried(light, node, msg["lt"])
 	var turns := roundf(from.distance_to(to) / 4.0) * TAU
 	var tw := node.create_tween()
 	tw.tween_method(func(t: float):
 		node.position = on_way(from, to, t)
 		node.rotation = Vector3(-turns * t, atan2(from.x - to.x, from.z - to.z), 0), 0.0, 1.0, maxf(float(msg.get("ms", 300)) / 1000.0, 0.05))
 	tw.tween_callback(func():
+		main.view.fx.set_carried(light, null, null)
 		node.queue_free()
 		_landed(id, to, msg))
 

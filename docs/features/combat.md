@@ -27,6 +27,11 @@ Part of the developer brief; `CLAUDE.md` is the overview and lists the other fil
 - **Other new messages:** DM sends `enemy-types`, `enemy-place {enemies:[{type,x,z,rot}]}` (≤50), `enemy-move {id,x,z,rot}`, `enemy-delete {ids}` (no ids = all of the shown scene); bot answers `enemy-types {types:[{id,name}]}`. Player `joined.character.weapon {name, ranged}`.
 - Not yet: enemies don't move or attack on their own, no player damage, enemies don't block movement.
 
+### What the game's own creatures carry (owner ask, built 2026-12-29)
+
+- `items` in the rules module's `data/creatures.json` (Foundry items: name, type, system). `foundry.js kindActors` gives them once to that kind's actor in "3D Enemies", also to one from an earlier version that carries nothing; flag `foundry3d.startItems` = done, so what the GM changes stays. Creatures that stand in a scene already are copies of that actor and get them too.
+- A weapon with the same name as an attack in the creature's text is offered once (`rules.js ownAttacks`).
+
 ### Seventh slice: effect animations (roadmap step 3, built and working)
 
 - **`client/effects.gd`** (static helpers, everything procedural, no image files; light for potato PCs: CPUParticles3D with 10–28 particles, unshaded, no lights). On the Compatibility renderer, billboard particles not yet born draw as a dark disc, so looping effects use `preprocess = lifetime` and bursts `explosiveness = 1.0`.

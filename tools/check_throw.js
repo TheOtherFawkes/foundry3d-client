@@ -235,7 +235,12 @@ const rolled = [];
   check((await last()).lit === 0, "from the bag: not burning");
   await mike.ask({ do: "m._run_action({'kind': 'torch'})" });
   await wait(1500);
+  let torchSeen = false;
+  (async () => { for (let i = 0; i < 125; i++) { if ((await ann.see("m.view.fx._carried.keys().filter(func(k): return str(k).begins_with('thrown:')).size()")) > 0) torchSeen = true; await wait(40); } })();
   t = await go("Torch", [3, 0, 3], 15);
+  check(torchSeen, "Ann sees its light while it flies");
+  await wait(1000);
+  check((await ann.see("m.view.fx._carried.keys().filter(func(k): return str(k).begins_with('thrown:')).size()")) === 0, "and no longer once it lies there");
   l = await last();
   check(l.lit === 1 && t.lt, "from the hand: it burns: " + JSON.stringify(l));
   await until(async () => (await light(ann, [3, 0, 3])) === 2, "and gives light for Ann", 5);
@@ -305,6 +310,22 @@ const rolled = [];
   await gm.ask({ do: "m.settings.close()" });
   await wait(500);
   check((await far("Torch")) === 6, "back to the usual");
+
+  // ---------- Ask me ----------
+  karg.addItem(thing("Barrel", 2));
+  await wait(500);
+  await gm.ask({ do: `m._send({'type': 'item-weight-set', 'item': {'laid': '${(await loot()).find((x) => x.name === "Barrel").id}', 'scene': 'hall'}, 'size': 'ask'})` });
+  errors.length = 0;
+  await mike.ask({ do: `m._run_action({'kind': 'throw', 'itemId': '${it(karg, "Barrel").id}'})` });
+  await until(() => errors.some((e) => /GM is asked whether Barrel can be thrown/.test(e)), "the GM is asked whether Barrel can be thrown", 5);
+  await until(() => relay.find((r) => r.d.type === "prompt" && r.to.includes("gm") && /Throw Barrel/.test(r.d.title)), "the GM is asked about the Barrel", 5);
+  const ask = relay.find((r) => r.d.type === "prompt" && r.to.includes("gm") && /Throw Barrel/.test(r.d.title));
+  bot.message({ from: "gm", to: "bot", type: "prompt-answer", id: ask.d.id, step: ask.d.step, choice: "no" }, "gm");
+  ask.done = true;
+  await until(() => mike.see("m.sheet.no_throw.has('barrel')"), "a no: nobody has the button any more", 5);
+  errors.length = 0;
+  await mike.ask({ do: `m._run_action({'kind': 'throw', 'itemId': '${it(karg, "Barrel").id}'})` });
+  await until(() => errors.some((e) => /Barrel can't be thrown/.test(e)), "Barrel can't be thrown", 5);
 
   // ---------- A fight: one's turn, the attack is used up, Reset turn ----------
   await gm.ask({ do: "m.dm.send.call({'type': 'turn-start', 'scene': 'hall', 'members': [{'userId': 'p1'}]})" });

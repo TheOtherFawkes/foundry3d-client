@@ -260,7 +260,7 @@ func _show_detail() -> void:
 	if search.visible:  # (not a feat)
 		var place: Button = sheet._action_button(_buttons, "Place", {"kind": "place", "itemId": picked}, "Place " + str(i.get("name", "")))
 		place.tooltip_text = "Put it down in the scene: on the floor, on a wall, on a table. Anybody within reach can move it or take it.\nDrag it onto a hotkey slot to put it on a key."
-		if sheet.can_throw:
+		if sheet.can_throw and not sheet.no_throw.has(str(i.get("name", "")).strip_edges().to_lower()):
 			var throw: Button = sheet._action_button(_buttons, "Throw", {"kind": "throw", "itemId": picked}, "Throw " + str(i.get("name", "")))
 			throw.tooltip_text = "Throw it somewhere, at somebody, or to somebody. The dice say how close it lands.\nDrag it onto a hotkey slot to put it on a key."
 	var change := Button.new()
@@ -307,3 +307,8 @@ static func _empty(box: Node) -> void:
 	for c in box.get_children():
 		box.remove_child(c)
 		c.queue_free()
+
+
+func refresh() -> void:
+	if _detail != null and is_visible_in_tree() and _detail.visible:
+		_show_detail()

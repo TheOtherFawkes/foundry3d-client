@@ -30,6 +30,7 @@ var open_characters: Callable  # set by main: the Characters window
 var edit_button: Callable      # set by main: opens what a button does (macro_editor.gd): its key and name
 var reset_button: Callable     # set by main: puts a button (its key) back to the usual
 var can_throw := false         # the game system has rules for throwing (set by main)
+var no_throw: Array = []   # names (lower case) of items that can't be thrown (message no-throw)
 var use_kinds: Array = ["use"] # set by main: the kinds of buttons that use something on somebody
 var own_edit := false          # `edit` shows the player's own character
 var menu: PopupMenu            # of a right click on a button

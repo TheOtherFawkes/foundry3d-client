@@ -263,8 +263,8 @@ character sheet does: `{ kind: "attack", itemId }`, `{ kind: "test", ability }`,
 - `initiative`: `{ party, individual, hint }`, the words of that button. `macroExample`: lines of a macro.
 
 `data/creatures.json`: what the game's own creatures are when they are first placed, by their id
-(`skeleton-minion`, `skeleton-warrior`, `skeleton-rogue`, `skeleton-mage`): `{ "type", "system", "name" }`. Actors that
-exist already stay as they are.
+(`skeleton-minion`, `skeleton-warrior`, `skeleton-rogue`, `skeleton-mage`): `{ "type", "system", "name", "items" }`. Actors that
+exist already stay as they are; `items` (Foundry items: name, type, system) are also given once to those that carry nothing.
 `data/characters.json`: which actor types are players' characters, and the system's own generator, as `rules-bot/characters.json`.
 `"rerolls": false` in it = players' first random character stands, unless the GM allows re-rolls (Settings > Gameplay).
 

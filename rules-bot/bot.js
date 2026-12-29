@@ -2335,6 +2335,7 @@ const placed = Placing.placing(laying);
 const throws = Throwing.throwing({
   ...laying, placed, far: () => newChars.throwFar(), can: () => gameSystem.can.includes("throwing"),
   target: (scene, who) => targetRef(scene, { targetUserId: who?.userId, targetId: who?.id }),
+  askGm: (from, item) => askThrow(from, item),
   async start(from, { scene, b, itemId, target, on, light, hurt, thrown }) {
     const attacker = refOf(from, b.s), one = turnOneOf(from);
     const unpay = await pay(one, { scene, ref: attacker, what: hurt ? "attack" : "use", itemId: "" });
@@ -2372,6 +2373,45 @@ const throws = Throwing.throwing({
   },
   traded: tradeDone,
 });
+
+// Thrown things the GM is asked about: one open question per key.
+const throwAsks = new Map(); // item name -> number of questions about it so far; "open" while one is in flight
+const throwOpen = new Set(); // item names with a question in flight
+async function askThrow(from, { name, key }) {
+  if (throwOpen.has(key)) return; // one open question per key: a second try does nothing
+  const count = (throwAsks.get(key) || 0) + 1;
+  const who = userNames.get(from) || "";
+  let p;
+  try {
+    p = permits.need(`throw ${key} ${count}`, {
+      name: who,
+      title: `Throw ${name}?`,
+      text: `${who} wants to throw ${name}. The answer counts for every item of that name.`,
+    });
+  } catch (e) {
+    console.warn(e.message);
+    return;
+  }
+  if (p === null) return; // the GM is already asked about this throw
+  throwAsks.set(key, count);
+  throwOpen.add(key);
+  try {
+    const ok = await p;
+    await throws.say(key, ok ? "" : "none");
+    await tellNoThrow();
+    for (const to of dms.keys()) send({ to, type: "item-weight", item: null, name: key, set: ok ? "" : "none" });
+    send({ to: from, type: "trigger-say", text: ok ? `The GM allows it: ${name} can be thrown.` : `The GM says no: ${name} can't be thrown.` });
+  } catch (e) {
+    console.warn(e.message);
+  } finally {
+    throwOpen.delete(key);
+  }
+}
+async function tellNoThrow(to = "all") {
+  if (gameSystem.can.includes("throwing")) {
+    send({ to, type: "no-throw", names: await throws.never() });
+  }
+}
 
 // Every scene's items, read from Foundry once.
 const lootLists = new Map(); // scene name -> Promise of its list
@@ -3769,6 +3809,7 @@ function giveBack(userId) {
 function greet(from) {
   send({ to: from, ...systemMessage(), boot: BOOT });
   // Without a module the abilities are read off the characters: the first one may only just have been made.
+  tellNoThrow(from).catch((e) => console.warn("Could not read what can't be thrown: " + e.message));
   if (gameSystem.data.system?.abilities) return;
   const was = JSON.stringify(abilities);
   learnSystem(page).then(() => JSON.stringify(abilities) !== was && send({ to: "all", ...systemMessage() })).catch(() => {});
@@ -5659,6 +5700,7 @@ async function handle(from, msg) {
         const change = msg.type === "item-weight-set";
         const r = await throws.size({ ref, doc: l?.doc, ...(change ? { set: Throwing.SIZES.includes(msg.size) ? msg.size : null } : {}) });
         for (const to of change ? dms.keys() : [from]) send({ to, type: "item-weight", item: msg.item, ...r });
+        if (change) await tellNoThrow();
         break;
       }
       case "loot-lit": {

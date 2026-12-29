@@ -68,8 +68,8 @@ async function body({ sceneId, who, taker, near, take }) {
   const actor = who.tokenId ? token?.actor : game.actors.get(who.actorId);
   if (!actor || (token && (token.flags?.foundry3d?.scene || "") !== near.scene)) throw new Error("That body is gone.");
   const name = token?.name || actor.name;
-  // (as getPositions counts a creature: no hit points left)
-  if (!(token && !token.flags.foundry3d.body ? foundry3dCore.noHp(actor) : isDead(actor))) throw new Error(`${name} isn't dead.`);
+  // (as getPositions counts a creature: no hit points left; a player character that is down counts too)
+  if (!(token && !token.flags.foundry3d.body ? foundry3dCore.noHp(actor) : (isDead(actor) || !!rules.fallen?.({ actor })))) throw new Error(`${name} isn't down.`);
   const { size } = scene.grid, d = scene.dimensions;
   const at = token ? {
     x: (token.x + (token.width * size) / 2 - d.sceneX - d.sceneWidth / 2) / size,

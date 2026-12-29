@@ -46,6 +46,7 @@ Part of the developer brief; `CLAUDE.md` is the overview and lists the other fil
 - E at a body = `client/loot_window.gd`: Take, Take all. Items really move between the Foundry actors (`rules-bot/bodies.js body`), one take at a time (`bot.js openBody`), so nothing is ever handed out twice. In a fight only on one's own turn; looking is always allowed. A reset turn puts things back (`turn.player.bodyTaken`).
 - What can be taken is the module's rule `loot` (`systems/README.md`, "Bodies"): items, and money kept as a number on the actor.
 - A creature's token is its body. A player's dead character is one while it stands in the scene; when it leaves (new character, next scene) `leaveBodies` puts a linked token there, flags `foundry3d {enemy, body, scene, look}`. The same actor, so the same items. Anything that lists a player's characters by token has to leave out `flags.foundry3d.body`.
+- **Those who are down** (rule `fallen`, any state) can be searched like the dead (owner ask, built 2026-12-29); creatures at 0 HP count as dead anyway.
 - Alive again: it gets up where the body lies (`raiseBodies`). Removed by the GM: actor flag `foundry3d.bodyGone` until it lives again.
 - The dead are not in `positions` but in `bodies {scene, list, gone, all, first}`: everything when somebody comes to a scene, then only changes, always before `positions`. Bodies at rest are skipped in `main.gd`'s frame loop.
 - E with a door, a laid item or a USES trigger at hand: that wins unless the body is looked at (`_body_near`), or a body in a doorway would block the door for good.
@@ -94,6 +95,7 @@ Part of the developer brief; `CLAUDE.md` is the overview and lists the other fil
 - Reach is a true distance from the body; the client only shows it, the bot decides. Not for the GM.
 - **Every player within reach may move, put out or take whatever lies there, the GM's items too** (owner, 2026-12-26: a rule that only its owner may "breaks a core tenant"). Never build in a restriction for players that the owner didn't ask for.
 - Whoever is played as a creature picks up items too (owner, 2026-12-27, about "Enemies don't pick up items.": "an infuriatingly pointless limitation"); they go into that creature's own copy of the actor (`bot.js giveTo`).
+- **Moving one's own thing (owner ask, built 2026-12-29):** P takes a laid item in hand as the same ghost as a new one (`placing.gd carry`, `again` = its id, its picture hides in `view.flying`); a click puts it there (`item-move`, `live: false`), P again opens the gizmo, a right click leaves it where it was.
 - `client/placing.gd` is also the owner of a second `dm_gizmo.gd` (what the gizmo asks of dm_mode.gd is listed at its end). If the gizmo needs something new from `dm`, it has to be there too.
 - Light of a laid item: props key `shine` (`scene_view.gd _set_shine`, `gives_light`), from `lt` and `lit`; without `lit` an item shines as what it looks like.
 - While something is dragged everybody sees it (`loot-at`, about 5 a second, not stored); `view.held` = what is being dragged on this screen.
@@ -109,6 +111,8 @@ Part of the developer brief; `CLAUDE.md` is the overview and lists the other fil
 - It hits only where it lands, not on its way there (not decided by the owner; `land` in throwing.gd is the place).
 - Only clients know the walls: `place-get` with `land` asks one where it comes down and who stands there.
 - How heavy: by name, flag `foundry3d.itemWeights` of the bot's user, else by its weight. Distances: `foundry3d.gameplay` {throwFar, throwStrong}. `throwStrong` is off at first.
+- **"Ask me" and no button (owner asks, built 2026-12-29):** the size `ask` makes `throwing.js look` call `askGm`; `bot.js askThrow` puts the question to the GM (`permits.js`, one open question per item name) and keeps the answer as that name's size ("" or `none`). `no-throw {names}` tells every client which names can't be thrown (when somebody joins, and with each change); `item_list.gd` then leaves the Throw button out. The bot still refuses by itself.
+- A burning thing gives light while it flies: `throwing.gd on_thrown` registers it with `view.fx.set_carried("thrown:...")`, as carried torches do.
 - The d4 for improvised weapons is not in the Foundry system; it is from Alchemy RPG's help page for Mörk Borg, in `data/throw.json`.
 - A question a game asks itself, without the bot: `roll_prompt.gd ask_here`.
 - Check: `xvfb-run -a -s "-screen 0 1920x1200x24" node tools/check_throw.js`.

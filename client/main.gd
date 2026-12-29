@@ -2229,6 +2229,11 @@ func _on_module_message(msg: Dictionary) -> void:
 			anytime_kinds = msg["anytimeKinds"] if msg.get("anytimeKinds") is Array else []
 			macro_editor.set_abilities(msg.get("abilities"))
 			hud.set_system(str(msg.get("id", "")), msg.get("hud"))
+		"no-throw":
+			sheet.no_throw = msg["names"] if msg.get("names") is Array else []
+			for l in sheet.lists.values():
+				if l.has_method("refresh"):
+					l.refresh()
 		"attack-result":
 			if joined:
 				_on_attack_result(msg)
@@ -4934,7 +4939,7 @@ func _trades_near() -> Array:
 	return list.map(func(e): return e[1])
 
 
-# The dead one within reach that E searches, as a target key, or "". Bodies stay for good, so they
+# The dead or down one within reach that E searches, as a target key, or "". Bodies stay for good, so they
 # don't stand in the way: with something else to use here, it is only one we look at (aimed).
 func _body_near(aimed: bool) -> String:
 	var all := _bodies_near(aimed)
@@ -4952,7 +4957,7 @@ func _bodies_near(aimed: bool) -> Array:
 			if list == enemies:
 				if not o["dead"] or (possessing and id == possess_id):
 					continue
-			elif str(o.get("down", "")) != "dead" or (possessing and id == possess_owner):
+			elif str(o.get("down", "")) == "" or (possessing and id == possess_owner):
 				continue
 			var to: Vector3 = (o["node"] as Node3D).position - token.position
 			var d := Vector2(to.x, to.z).length()

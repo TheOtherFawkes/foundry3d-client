@@ -54,7 +54,7 @@ const SEND_LOGS_TIP := "When something breaks, the last lines of this game's log
 const QUALITY_NAMES := ["Low (weak PCs)", "Medium", "High"]
 const DOWNLOAD_NAMES := ["Small (512 pixels)", "Normal (1024 pixels)", "Large (2048 pixels)"]
 const UI_SCALES := [0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
-const FOV_RANGE := [50.0, 110.0]
+const FOV_RANGE := [1.0, 179.0]  # the engine needs less than 180, so 179 is the most it allows
 const SENS_RANGE := [0.25, 3.0]
 const GM_SPEED_RANGE := [0.25, 3.0]
 const RING_WIDTHS := [1.0, 50.0]  # cm
@@ -506,13 +506,8 @@ func _build_gameplay() -> void:
 	_picture_refused.pressed.connect(func(): send.call({"type": "pictures-forget"}))
 	g.add_child(_picture_refused)
 	tip = "How far things can be thrown, by how heavy they are, in a straight line. Without a weight in Foundry an item counts as medium.\nYou can say how heavy an item counts in Play mode: the Item tool's settings, or Selection of one that lies in the scene."
-	_row_label(g, "Throwing distance", tip)
-	var flow := HFlowContainer.new()
-	g.add_child(flow)
 	for k in ["light", "medium", "heavy"]:
-		var l := Label.new()
-		l.text = k.capitalize()
-		flow.add_child(l)
+		_row_label(g, "Throwing distance, %s things" % k, tip)
 		var s := SpinBox.new()
 		s.step = 0.05
 		s.custom_arrow_step = 1.5
@@ -520,7 +515,8 @@ func _build_gameplay() -> void:
 		s.suffix = "m"
 		s.tooltip_text = tip
 		s.value_changed.connect(func(v: float): send.call({"type": "gameplay-set", "set": {"throwFar": {k: v / Models.SQUARE}}}))
-		flow.add_child(s)
+		s.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		g.add_child(s)
 		_throw_far[k] = s
 	tip = "On: the thrower's Strength and the item's own weight decide how far it goes, based on the medium distance.\nOff: only the distances above count, for everybody."
 	_row_label(g, "Strength and weight decide throws", tip)

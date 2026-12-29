@@ -1,6 +1,6 @@
 {
-  "skeleton-minion": { "type": "creature", "system": { "hp": { "value": 4, "max": 4 }, "armor": { "name": "" }, "attack": { "name": "Claws d4" }, "morale": 12 } },
-  "skeleton-warrior": { "type": "creature", "system": { "hp": { "value": 8, "max": 8 }, "armor": { "name": "-d2" }, "attack": { "name": "Rusty sword d6" }, "morale": 12 } },
-  "skeleton-rogue": { "type": "creature", "system": { "hp": { "value": 6, "max": 6 }, "armor": { "name": "" }, "attack": { "name": "Dagger d4" }, "morale": 12 } },
-  "skeleton-mage": { "type": "creature", "system": { "hp": { "value": 5, "max": 5 }, "armor": { "name": "" }, "attack": { "name": "Grave bolt d6" }, "morale": 12 } }
+  "skeleton-minion": { "type": "creature", "system": { "hp": { "value": 4, "max": 4 }, "armor": { "name": "" }, "attack": { "name": "Claws d4" }, "morale": 12 }, "items": [ { "name": "Bone charm", "type": "misc", "system": { "quantity": 1 } } ] },
+  "skeleton-warrior": { "type": "creature", "system": { "hp": { "value": 8, "max": 8 }, "armor": { "name": "-d2" }, "attack": { "name": "Rusty sword d6" }, "morale": 12 }, "items": [ { "name": "Rusty sword", "type": "weapon", "system": { "damageDie": "d6", "weaponType": "melee", "handed": 1, "equipped": true } } ] },
+  "skeleton-rogue": { "type": "creature", "system": { "hp": { "value": 6, "max": 6 }, "armor": { "name": "" }, "attack": { "name": "Dagger d4" }, "morale": 12 }, "items": [ { "name": "Dagger", "type": "weapon", "system": { "damageDie": "d4", "weaponType": "melee", "handed": 1, "equipped": true } }, { "name": "Lockpicks", "type": "misc", "system": { "quantity": 1 } } ] },
+  "skeleton-mage": { "type": "creature", "system": { "hp": { "value": 5, "max": 5 }, "armor": { "name": "" }, "attack": { "name": "Grave bolt d6" }, "morale": 12 }, "items": [ { "name": "Grave dust", "type": "misc", "system": { "quantity": 1 } } ] }
 }

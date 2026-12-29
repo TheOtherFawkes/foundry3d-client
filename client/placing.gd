@@ -4,7 +4,7 @@ extends Node
 # Placing (P = the torch, or Place in the Character window): the item shows at the crosshair, on whatever
 # surface is there and within reach: floors, walls, ceilings, objects. Click = it is there. The rules bot takes it off
 # the character and lays it in the scene (rules-bot/placing.js).
-# Moving (P while looking at one of one's own): the GM's gizmo (dm_gizmo.gd). It asks its owner, usually
+# Moving (P while looking at one of one's own): the same ghost; P again: the GM's gizmo (dm_gizmo.gd). It asks its owner, usually
 # dm_mode.gd, for a few things; here that is this file: everything under "What the gizmo asks for".
 
 const InputActions := preload("res://input_actions.gd")
@@ -17,6 +17,7 @@ const SLACK := 0.4             # a step further away than the reach still leaves
 var main                       # main.gd
 var item := {}                 # what is being placed (message place-ready), {} = nothing
 var turn := 0.0                # by the wheel
+var again := ""               # laid id: it is an item that lies here already and is moved, "" = a new one
 var bar: PanelContainer        # while something is moved
 var _asked_ms := -10000        # the bot was asked what it is
 var _ghost: Node3D
@@ -84,6 +85,11 @@ func looked_at() -> Dictionary:
 
 # P: the item of ours that we look at is moved, else our torch is placed.
 func key() -> void:
+	if again != "":
+		var id := again
+		stop()
+		move(id)
+		return
 	if busy() or Time.get_ticks_msec() - _asked_ms < 1500:
 		stop()
 		return
@@ -91,7 +97,7 @@ func key() -> void:
 	if l.is_empty():
 		ask("")
 	else:
-		move(str(l["id"]))
+		carry(l)
 
 
 # itemId "" = our torch.
@@ -127,6 +133,10 @@ func _kind() -> String:
 func stop() -> void:
 	_asked_ms = -10000
 	item = {}
+	if again != "":
+		main.view.flying.erase(again)
+		again = ""
+		main.view.set_loot(main.loot)
 	_at = {}
 	_ghost_look = ""
 	if _ghost != null:
@@ -171,9 +181,23 @@ func put(all: bool) -> void:
 	if _at.is_empty():
 		main.roll_label.text = "There is no place for it there."
 		return
-	var msg := {"type": "item-place", "itemId": str(item["itemId"]), "all": all, "lit": true}
-	for k in _at:
-		msg[k] = _tidy(_at[k])
+	var msg: Dictionary
+	if again != "":
+		msg = {"type": "item-move", "id": again, "live": false}
+		for k in _at:
+			msg[k] = _tidy(_at[k])
+		if float(item["s"]) != 1.0:
+			msg["s"] = item["s"]
+		for l in main.loot:
+			if str(l["id"]) == again:
+				for k in ["r", "h", "m"]:
+					l.erase(k)
+				for k in _at:
+					l[k] = _tidy(_at[k])
+	else:
+		msg = {"type": "item-place", "itemId": str(item["itemId"]), "all": all, "lit": true}
+		for k in _at:
+			msg[k] = _tidy(_at[k])
 	main._send(msg)
 	stop()
 
@@ -187,6 +211,8 @@ static func _tidy(v):
 func hint() -> String:
 	if moving():
 		return InputActions.fmt("Drag an arrow to move it, a ring to turn it     {place}: done")
+	if again != "":
+		return InputActions.fmt("Click: put it there     Mouse wheel: turn     {place}: arrows and rings     Right click: leave it")
 	if item.is_empty():
 		return ""
 	var n := int(item.get("count", 1))
@@ -198,7 +224,7 @@ func hint() -> String:
 func _spot() -> Dictionary:
 	var view: SceneView = main.view
 	var kind := _kind()
-	var size: float = view.laid_model(str(item.get("look", "chest")))[1]
+	var size: float = view.laid_model(str(item.get("look", "chest")))[1] * float(item.get("s", 1.0))
 	var screen: Vector2 = main._mouse_aim()
 	var from: Vector3 = main.camera.project_ray_origin(screen)
 	var dir: Vector3 = main.camera.project_ray_normal(screen)
@@ -243,6 +269,9 @@ func _facing() -> float:
 
 
 func _process(_delta: float) -> void:
+	if again != "" and (not main._may_act_now() or not main.loot.any(func(l): return str(l["id"]) == again)):
+		stop()
+		return
 	if not busy():
 		return
 	if not main.joined or not main._playing() or main.load_state != "" or main.death.active() or main.look_editor.is_open():
@@ -260,7 +289,7 @@ func _process(_delta: float) -> void:
 		return
 	# It stands there as the laid item will.
 	var kind := _kind()
-	var size: float = main.view.laid_model(look)[1]
+	var size: float = main.view.laid_model(look)[1] * float(item.get("s", 1.0))
 	var r: Array = _at["r"]
 	var h := float(_at["h"]) if _at.has("h") else _low(kind, Basis.from_euler(Vector3(r[0], r[1], r[2]))) * size
 	_ghost.transform = Transform3D(Basis.from_euler(Vector3(r[0], r[1], r[2])).scaled_local(Vector3.ONE * size), Vector3(_at["x"], float(_at["y"]) + h, _at["z"]))
@@ -292,6 +321,19 @@ func _show_ghost(look: String) -> void:
 
 
 # ---------------- Moving ----------------
+
+# Take a laid item of ours in hand: its own picture goes away (only the ghost shows).
+func carry(l: Dictionary) -> void:
+	stop()
+	if not main._may_act_now():
+		main.roll_label.text = "Wait for your turn."
+		return
+	again = str(l["id"])
+	item = {"name": l.get("name", "it"), "count": 1, "look": str(l.get("look", "chest")), "reach": main.place_reach, "s": float(l.get("s", 1.0))}
+	turn = 0.0
+	main.view.flying[again] = true
+	main.view.set_loot(main.loot)
+
 
 func move(id: String) -> void:
 	stop()

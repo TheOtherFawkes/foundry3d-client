@@ -111,8 +111,12 @@ module.exports = (data) => {
   }
 
   // [[id, name]]: its attacks from that text, which may be empty when it has a weapon.
+  // A weapon item of the actor with the same name offers the attack, so the text's copy is left out.
+  // The name an attack text carries without its dice: "Rusty sword d6" -> "rusty sword".
+  const attackName = (text) => String(text || "").split(DICE).join("").trim().toLowerCase();
   const ownAttacks = (actor) => creatureAttacks(actor).map((text, i) => ["#" + i, text || t("MB.Attack")])
-    .filter(([, name], i) => i || ownText(actor, "attack") || !actor.items.contents.some((o) => o.type === "weapon"));
+    .filter(([, name], i) => i || ownText(actor, "attack") || !actor.items.contents.some((o) => o.type === "weapon"))
+    .filter(([, name]) => !actor.items.contents.some((o) => o.type === "weapon" && attackName(name) === String(o.name || "").toLowerCase()));
   // (Of two weapons the one in the right hand.)
   const heldBy = (actor, type) => {
     const all = actor.items.contents.filter((i) => i.type === type && i.system?.equipped);
