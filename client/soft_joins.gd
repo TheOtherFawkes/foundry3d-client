@@ -466,7 +466,7 @@ func _spec_at(p: Vector2, y: float):
 		var m: Dictionary = rooms[i]
 		if absf(float(m["y"]) - y) < 0.01 and Geometry2D.is_point_in_polygon(p, m["pts"]):
 			return m["f"] if _area["shapes"].any(func(sh): return absf(float(sh["y"]) - y) < 0.01 and Rooms.inside([sh], p)) else null
-	return top if top != null else (view.base if y < 0.01 else null)
+	return top if top != null else (view.base if absf(y) < 0.01 else null)
 
 
 func _floor_name(spec: Dictionary) -> String:
@@ -486,7 +486,7 @@ func _ceiling_at(p: Vector2, y: float, top: float) -> Dictionary:
 		var noise := Bumpy.noise(Bumpy.seed_of(view.seed_point(room)) + 101, float(room["b"][1]))
 		return {"spec": spec, "name": _roof_name(spec), "y": y, "even": false, "id": e[0]["id"], "amp": amp,
 				"at": func(q: Vector2): return top - (noise.get_noise_2d(q.x, q.y) + 1.0) / 2.0 * amp}
-	var r = view.roofs.get(view.floor_key(roundi(p.x), roundi(p.y))) if y < 0.01 and absf(top - view.WALL_HEIGHT) < 0.05 else null
+	var r = view.roofs.get(view.floor_key(roundi(p.x), roundi(p.y))) if absf(y) < 0.01 and absf(top - view.WALL_HEIGHT) < 0.05 else null
 	return {} if r == null else {"spec": r["spec"], "name": _roof_name(r["spec"]), "y": y, "at": func(_p): return top, "even": true, "id": "flat"}
 
 

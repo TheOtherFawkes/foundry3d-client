@@ -305,7 +305,7 @@ func _find_floors(view) -> void:
 			var dy := float(sh["y"]) - _at.y
 			if not Rooms.inside([sh], p):
 				continue
-			if dy <= 0.0 and float(sh["y"]) > 0.01:
+			if dy <= 0.0 and absf(float(sh["y"])) > 0.01:
 				_low = maxf(_low, dy - 0.02)
 			elif dy > 0.0:
 				_high = minf(_high, dy - 0.02)

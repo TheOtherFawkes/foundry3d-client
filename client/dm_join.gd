@@ -55,7 +55,8 @@ func build(owner_dm, part: VBoxContainer) -> void:
 	turn_box.allow_lesser = true
 	turn_box.tooltip_text = "Any angle. What lies on whole squares (effects, trigger zones, roof squares) goes to the squares it comes nearest to."
 	y_box = dm.builder._spin(dm.builder._row(part, "At height"), 0.0, 100.0, 1.0, 0.0)
-	y_box.tooltip_text = "The height its lowest storey gets: 0 = on the ground. Above it, its ground and effects stay out."
+	y_box.tooltip_text = "The height its lowest storey gets: 0 = on the ground. Above or below it, its ground and effects stay out."
+	y_box.allow_lesser = true
 	ground_check = CheckBox.new()
 	ground_check.text = "Its ground too"
 	ground_check.button_pressed = true
@@ -320,7 +321,7 @@ func _draw() -> void:
 		line.call(e[0], e[1], e[2])
 	for o in piece["scene"]["props"]:
 		var q := Vector2(o[1], o[2])
-		var y := maxf(0.0, float(o[8])) if o.size() > 8 else 0.0
+		var y := float(o[8]) if o.size() > 8 and float(o[8]) != -1.0 else 0.0
 		line.call(q - Vector2(0.2, 0.0), q + Vector2(0.2, 0.0), y)
 		line.call(q - Vector2(0.0, 0.2), q + Vector2(0.0, 0.2), y)
 	var r: Rect2 = piece["land"] if piece["ground"] and ground_check.button_pressed else piece["box"].grow(0.25)
@@ -347,7 +348,7 @@ func _show() -> void:
 	_filling = false
 	place_row.visible = step != null
 	again.visible = step != null
-	ground_check.disabled = y_box.value > 0.009
+	ground_check.disabled = absf(y_box.value) > 0.009
 
 
 func _typed() -> void:

@@ -231,7 +231,7 @@ func stroke(p: Vector2, spec, y: float, only_floors := false) -> void:
 			pts.remove_at(pts.size() - 1)  # (the first point once more)
 		fresh = [Regions.piece(pts)]
 	_last = p
-	if only_floors and y > 0.01:
+	if only_floors and absf(y) > 0.01:
 		fresh = Regions.common(fresh, floors_of(y))
 	if fresh.is_empty():
 		return
@@ -344,7 +344,7 @@ func paint_area(p: Vector2, spec: Dictionary, y: float) -> void:
 				view.ground.soften([Regions.piece(view.rooms[ri]["pts"])], at, sh, spec)
 		view.set_room(ri, "f", spec)
 		dm._status("Not walled in: painted that whole drawn room.")
-	elif y < 0.01:
+	elif absf(y) < 0.01:
 		view.set_base(spec)
 		dm.sync_world_look()
 		dm._status("Painted the world's own ground, everywhere nothing else lies.")

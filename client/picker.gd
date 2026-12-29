@@ -980,7 +980,7 @@ func outline(r: Dictionary) -> PackedVector3Array:
 		for s in list:
 			for q: Vector2 in s:
 				var lift := y
-				if y < 0.01:
+				if absf(y) < 0.01:
 					lift = maxf(y, view.terrain.height_at(q.x, q.y))
 				out.append(Vector3(q.x, lift + 0.08, q.y))
 	match r["t"]:

@@ -370,9 +370,9 @@ func to_data() -> Dictionary:
 	var e := []
 	for v in effects.values():
 		e.append([v["x"], v["z"], v["kind"], snappedf(v["rot"], 0.00001)])
-		if int(v.get("g", 0)) > 0 or v["y"] > 0.0:
+		if int(v.get("g", 0)) > 0 or v["y"] != 0.0:
 			e[-1].append(int(v.get("g", 0)))
-		if v["y"] > 0.0:
+		if v["y"] != 0.0:
 			e[-1].append(v["y"])
 	var parents := {}  # persistent ids that something is attached to
 	for v in props.values():
@@ -385,7 +385,7 @@ func to_data() -> Dictionary:
 		if v.has("world"):
 			continue  # placed by a script or laid loot while the scene is shown: not part of the scene
 		var oa := [v["kind"], snappedf(v["x"], 0.01), snappedf(v["z"], 0.01), snappedf(v["rot"], 0.00001),
-				snappedf(v["size"], 0.01), pal.call(v["spec"]), v["g"], v["seed"], -1.0 if v.get("t", false) else snappedf(v["y"], 0.01)]
+				snappedf(v["size"], 0.01), pal.call(v["spec"]), v["g"], v["seed"], -1.0 if v.get("t", false) else saved_level(v["y"])]
 		var blk := int(v.get("b", -1))
 		var hh := snappedf(float(v.get("h", 0.0)), 0.01)  # above its floor
 		var tx := snappedf(float(v.get("rx", 0.0)), 0.00001)  # tilt (on walls, ceilings)
@@ -847,7 +847,7 @@ func _load_spawn(data: Dictionary) -> void:
 	spawn = null
 	var sp = data.get("spawn")
 	if sp is Array and sp.size() >= 2 and _is_num(sp[0]) and _is_num(sp[1]):
-		spawn = Vector3(float(sp[0]), clampf(float(sp[2]), 0.0, MAX_LEVEL) if sp.size() >= 3 and _is_num(sp[2]) else 0.0, float(sp[1]))
+		spawn = Vector3(float(sp[0]), clampf(float(sp[2]), -MAX_LEVEL, MAX_LEVEL) if sp.size() >= 3 and _is_num(sp[2]) else 0.0, float(sp[1]))
 
 
 func _load_lighting(data: Dictionary) -> void:
@@ -1013,7 +1013,7 @@ func _load_prop(o, spec_at: Callable) -> int:
 	var group := maxi(0, int(o[6])) if o.size() >= 7 and _is_num(o[6]) else 0
 	var seed := clampi(int(o[7]), 0, 0x7fffffff) if o.size() >= 8 and _is_num(o[7]) and o[7] >= 0 else -1
 	# No height (or -1): it sits on the ground (the terrain, or a building's floor there).
-	var follow: bool = o.size() < 9 or (_is_num(o[8]) and float(o[8]) < 0.0)
+	var follow: bool = o.size() < 9 or (_is_num(o[8]) and float(o[8]) == -1.0)
 	var oy := 0.0 if follow else _level(o[8])
 	var blk := int(o[10]) if o.size() >= 11 and _is_num(o[10]) and int(o[10]) in [0, 1] else -1
 	var pid := add_prop(str(o[0]), float(o[1]), float(o[2]), rot, size, spec_at.call(o, 5), group, seed, oy, blk)
@@ -1496,7 +1496,7 @@ func _change_prop(id: int, o: Array, spec_at: Callable) -> void:
 	p["rot"] = wrapf(num.call(3, 0.0), -PI, PI)
 	p["size"] = maxf(num.call(4, 1.0), 0.01)
 	p["g"] = maxi(0, int(num.call(6, 0.0)))
-	if num.call(8, -1.0) < 0.0:
+	if num.call(8, -1.0) == -1.0:
 		p["t"] = true
 		p["y"] = terrain_y(Vector2(p["x"], p["z"]))
 	else:
@@ -1565,7 +1565,13 @@ func _release_unused_models() -> void:
 
 
 func _level(v) -> float:
-	return clampf(snappedf(float(v), 0.01), 0.0, MAX_LEVEL) if _is_num(v) else 0.0
+	return clampf(snappedf(float(v), 0.01), -MAX_LEVEL, MAX_LEVEL) if _is_num(v) else 0.0
+
+
+# How an object's height is written into the scene data: there -1 means "sits on the ground", so one that really is at -1 gets a hair less.
+static func saved_level(y: float) -> float:
+	y = snappedf(y, 0.01)
+	return -1.001 if is_equal_approx(y, -1.0) else y
 
 
 func _is_num(v) -> bool:
@@ -2345,7 +2351,7 @@ func paint_all_roofs(spec: Dictionary) -> void:
 
 # True when there is a floor at p on level y. The ground storey is ground everywhere.
 func has_floor(p: Vector2, y := 0.0) -> bool:
-	return y <= 0.01 or _on_terrain(y) or Rooms.inside(shapes_at(y), p) or ground_index_at(p, y) >= 0 or hollow.near(p, y, 1.0) > -INF
+	return absf(y) <= 0.01 or _on_terrain(y) or Rooms.inside(shapes_at(y), p) or ground_index_at(p, y) >= 0 or hollow.near(p, y, 1.0) > -INF
 
 
 # True when a body can stand at p (x, ground height, z): a floor under it and
@@ -2760,7 +2766,7 @@ func rebuild_rooms(sliced := false) -> void:
 	await _rough_floors(_warm if sliced else null)
 	if gen != _build_gen:
 		return
-	if not some or not _upper_list.is_empty() or grounds.any(func(g): return float(g["y"]) > 0.01):
+	if not some or not _upper_list.is_empty() or grounds.any(func(g): return absf(float(g["y"])) > 0.01):
 		for n in _upper_grounds:
 			_drop_node(n)
 		_upper_grounds = []
@@ -2872,6 +2878,7 @@ func _level_root(y: float) -> Node3D:
 # The DM looks inside: levels above `top` (and objects on them) are hidden.
 func show_levels(top: float) -> void:
 	levels_shown = top
+	_ground_root.visible = _shown(minf(terrain.bottom, 0.0))  # on a level lower than all the ground one looks below it
 	_cut_hull()
 	for y in _level_roots:
 		(_level_roots[y] as Node3D).visible = _shown(float(y))
@@ -2914,8 +2921,8 @@ func add_ramp(a: Vector2, b: Vector2, w: float, y0: float, y1: float, kind := "r
 	b = Rooms.snap(b)
 	if ramps.size() >= MAX_RAMPS or a.distance_to(b) < 0.05:
 		return false
-	ramps.append({"a": a, "b": b, "w": maxf(w, 0.01), "y0": clampf(y0, 0.0, MAX_LEVEL),
-			"y1": clampf(y1, 0.0, MAX_LEVEL), "k": kind if kind in RAMP_KINDS else "ramp", "s": spec, "fill": fill})
+	ramps.append({"a": a, "b": b, "w": maxf(w, 0.01), "y0": clampf(y0, -MAX_LEVEL, MAX_LEVEL),
+			"y1": clampf(y1, -MAX_LEVEL, MAX_LEVEL), "k": kind if kind in RAMP_KINDS else "ramp", "s": spec, "fill": fill})
 	if rebuild:
 		request_rebuild()
 	return true
@@ -3025,6 +3032,36 @@ func _stair_mat(spec: Dictionary) -> Material:
 
 # ---------------- Height under a body ----------------
 
+
+# The highest floor or stairs at p from `best` up to `reach` (on_floor and on_ramp say which), or `best` itself.
+# sunk: only floors below 0 and stairs that lead below 0.
+func _highest_at(p: Vector2, best: float, reach: float, sunk := false) -> float:
+	for sh in shapes:
+		var y: float = sh["y"]
+		if sunk and y > -0.01:
+			continue
+		if y >= best and y <= reach and _shape_box(sh).has_point(p) and Rooms.inside([sh], p):
+			best = y
+			on_floor = sh
+	for g in grounds:
+		var y: float = g["y"]
+		if absf(y) < 0.01 or (sunk and y > 0.0):
+			continue  # storey-0 ground lies on the terrain (counted above)
+		if y > best and y <= reach and Rooms.inside([g], p):
+			best = y
+			on_floor = g
+	for r in ramps:
+		if sunk and minf(r["y0"], r["y1"]) > -0.01:
+			continue
+		var t := _ramp_t(r, p)
+		if t >= 0.0:
+			var h := _ramp_height(r, t) if _post_depth(r, p) <= 0.0 else maxf(r["y0"], r["y1"])
+			if h > best and h <= reach:
+				best = h
+				on_ramp = true
+	return best
+
+
 # The ground height at p for a body whose feet are at from_y: the highest floor,
 # ramp or stair at or below from_y + STEP_UP (so bodies climb ramps and small
 # steps, and fall off edges).
@@ -3044,31 +3081,21 @@ func ground_at(p: Vector2, from_y: float) -> float:
 		best = cave
 		on_floor = {"rock": true, "y": cave}
 	elif not Rooms.inside(_terrain_shapes(), p):
-		best = terrain.height_at(p.x, p.y)
+		var ground: float = terrain.height_at(p.x, p.y)
+		# Under the ground: one gets there by stairs that lead down, and is there with one's feet below 0.
+		var under := from_y < -0.01 and from_y < ground - 0.01
+		best = _highest_at(p, -INF, reach, true)
+		if best == -INF or best > ground - 0.01 or not (under or on_ramp) or (best < from_y - STEP_UP and not (under and reach < ground)):
+			best = ground
+			on_floor = null
+			on_ramp = false
+	else:
+		best = minf(best, _bare_y(p, null))  # a building's own floor, in ground dug out below 0
 	var built_in := hull.floor_at(p, from_y)  # the scene's own 3D model
 	if built_in > best:
 		best = built_in
 		on_floor = {"rock": true, "y": built_in}
-	for sh in shapes:
-		var y: float = sh["y"]
-		if y >= best and y <= reach and _shape_box(sh).has_point(p) and Rooms.inside([sh], p):
-			best = y
-			on_floor = sh
-	for g in grounds:
-		var y: float = g["y"]
-		if y < 0.01:
-			continue  # storey-0 ground lies on the terrain (counted above)
-		if y > best and y <= reach and Rooms.inside([g], p):
-			best = y
-			on_floor = g
-	for r in ramps:
-		var t := _ramp_t(r, p)
-		if t >= 0.0:
-			var h := _ramp_height(r, t) if _post_depth(r, p) <= 0.0 else maxf(r["y0"], r["y1"])
-			if h > best and h <= reach:
-				best = h
-				on_ramp = true
-	return best
+	return _highest_at(p, best, reach)
 
 
 # The one rule for the floor under whoever or whatever is at p on height y: put there, walking,
@@ -3146,6 +3173,16 @@ func _shape_box(sh: Dictionary) -> Rect2:
 	return sh["bb"]
 
 
+# How high the ground is around a merged room, on average.
+func _ground_round(sh: Dictionary) -> float:
+	var ring: PackedVector2Array = sh["outer"]
+	var ground := 0.0
+	for i in ring.size():
+		var q := (ring[i] + ring[(i + 1) % ring.size()]) / 2.0
+		ground += terrain.height_at(q.x, q.y) / ring.size()
+	return ground
+
+
 # True for a room over another room, when the ground around it is nearer to the lower one's
 # floor: an upper storey. It gets no foundation and doesn't cut the terrain, however high the
 # hills are elsewhere. (A hall on a hill with a cellar below stands on the ground itself.)
@@ -3161,14 +3198,19 @@ func _upstairs(sh: Dictionary) -> bool:
 			if ly < y - 0.01 and ly > float(sh["under"]) and Areas.bbox(lo["outer"]).intersects(bb) and _overlap(sh, lo):
 				sh["under"] = ly
 	sh["up"] = false
+	if _buried(sh):
+		sh["up"] = true
+		return true
 	if float(sh["under"]) > -INF:
-		var ring: PackedVector2Array = sh["outer"]
-		var ground := 0.0
-		for i in ring.size():
-			var q := (ring[i] + ring[(i + 1) % ring.size()]) / 2.0
-			ground += terrain.height_at(q.x, q.y) / ring.size()
+		var ground := _ground_round(sh)
 		sh["up"] = y - ground > ground - float(sh["under"])
 	return sh["up"]
+
+
+# A cellar: its floor is below 0, and the ground around it nearer to its ceiling than to its floor. It leaves the ground above it whole.
+func _buried(sh: Dictionary) -> bool:
+	var y: float = sh["y"]
+	return y < -0.01 and _ground_round(sh) - y > float(rooms[sh["room"]]["h"]) / 2.0
 
 
 # True when two merged rooms share floor space (a shared wall doesn't count).
@@ -3210,7 +3252,7 @@ func _bare_y(p: Vector2, near) -> float:
 func _fit_terrain() -> void:
 	var boxes: Array = rooms.map(func(r): return Areas.bbox(r["pts"]))
 	for g in grounds:
-		if float(g["y"]) < 0.01:
+		if absf(float(g["y"])) < 0.01:
 			boxes.append(Ground.box_of(g))
 	if not boxes.is_empty():
 		terrain.cover(boxes.reduce(func(a, b): return a.merge(b)).grow(1.0))
@@ -3227,7 +3269,7 @@ func _lay_sheet(r = null) -> Array:
 	var list: Array = []
 	for u in [true, false]:
 		for g in grounds:
-			if g["u"] == u and float(g["y"]) < 0.01:
+			if g["u"] == u and absf(float(g["y"])) < 0.01:
 				var key := "=" + Textures.spec_key(g["f"])
 				sheet.over[key] = ground_material(g["f"])
 				soft_fx.specs[key] = g["f"]
@@ -3292,7 +3334,7 @@ func ground_changed(r: Rect2) -> void:
 			built.mark(r, s["y"])
 			_build_shape_floor(s, r)
 	_rough_floors()
-	var upper := grounds.filter(func(g): return float(g["y"]) > 0.01)
+	var upper := grounds.filter(func(g): return absf(float(g["y"])) > 0.01)
 	if upper.size() != _upper_list.size() or range(upper.size()).any(func(i): return not is_same(upper[i], _upper_list[i])):
 		_build_gen += 1
 		_ground_levels = {}
@@ -4424,7 +4466,8 @@ var _sky_waiting := ""
 
 # ---------------- Objects ----------------
 
-func add_prop(kind: String, x: float, z: float, rot: float, size: float, spec := {}, group := 0, seed := -1, y := -1.0, block := -1) -> int:
+
+func add_prop(kind: String, x: float, z: float, rot: float, size: float, spec := {}, group := 0, seed := -1, y := -INF, block := -1) -> int:
 	if not (Props.KINDS.has(kind) or Models.is_kind(kind)) or props.size() >= MAX_PROPS:
 		return -1
 	if Props.is_sprite_kind(kind) or Models.is_kind(kind):
@@ -4434,8 +4477,8 @@ func add_prop(kind: String, x: float, z: float, rot: float, size: float, spec :=
 	var o := {"node": null, "kind": kind, "x": x, "z": z, "rot": wrapf(rot, -PI, PI),
 			"size": maxf(size, 0.01), "spec": spec, "g": maxi(group, 0),
 			"seed": seed if seed >= 0 else Bumpy.seed_of(Vector2(x, z)) & 0x7fffffff,
-			"y": clampf(y, 0.0, MAX_LEVEL) if y >= 0.0 else edit_level, "b": block if block == 0 or block == 1 else -1}
-	if y < 0.0 and edit_level < 0.01:
+			"y": clampf(y, -MAX_LEVEL, MAX_LEVEL) if y > -INF else edit_level, "b": block if block == 0 or block == 1 else -1}
+	if y == -INF and absf(edit_level) < 0.01:
 		o["t"] = true  # no height given on the ground storey: sits on the ground
 		o["y"] = terrain_y(Vector2(x, z))
 	o["u"] = next_uid  # a persistent id (attached objects name their parent by it)
@@ -4531,7 +4574,7 @@ func set_loot(list: Array) -> void:
 			continue
 		var look := str(v.get("look", "chest"))
 		var model := laid_model(look)
-		var id := add_prop(model[0], float(v["x"]), float(v["z"]), 0.0, model[1], {}, 0, -1, maxf(laid_y(v), 0.0))
+		var id := add_prop(model[0], float(v["x"]), float(v["z"]), 0.0, model[1], {}, 0, -1, laid_y(v))
 		if id >= 0:
 			props[id]["y"] = laid_y(v)  # (below 0 in dug-out ground)
 			move_prop(id, float(v["x"]), float(v["z"]))
@@ -5647,18 +5690,18 @@ func _on_texture_loaded(id: String) -> void:
 
 
 static func effect_key(x: int, z: int, kind: String, y := 0.0) -> String:
-	return "%d,%d,%s" % [x, z, kind] + (",%.2f" % y if y > 0.0 else "")
+	return "%d,%d,%s" % [x, z, kind] + (",%.2f" % y if y != 0.0 else "")
 
 
 # The height saved with an effect (0 = none).
 func _effect_height(e: Array) -> float:
-	return snappedf(maxf(float(e[5]), 0.0), 0.01) if e.size() >= 6 and _is_num(e[5]) else 0.0
+	return snappedf(float(e[5]), 0.01) if e.size() >= 6 and _is_num(e[5]) else 0.0
 
 
 # How high it stands: on its cave floor, or on the ground storey's ground.
 func _effect_y(e: Dictionary) -> float:
 	var p := Vector2(e["x"], e["z"])
-	if e["y"] <= 0.0:
+	if e["y"] == 0.0:
 		return terrain_y(p)
 	var cave := hollow.near(p, e["y"], 1.0)
 	return cave if cave > -INF else e["y"]
@@ -5756,7 +5799,7 @@ func _wall_gap(p: Vector3, radius: float) -> float:
 	var half_long := (1.0 + WALL_THICK) / 2.0
 	var half_thin := WALL_THICK / 2.0
 	for w in walls.values():
-		if p.y >= WALL_HEIGHT - 0.05:
+		if p.y >= WALL_HEIGHT - 0.05 or p.y + BODY_HEIGHT <= 0.05:
 			break  # grid walls stand on the ground level only
 		var hx := half_long if w["axis"] == "x" else half_thin
 		var hz := half_thin if w["axis"] == "x" else half_long
@@ -6269,13 +6312,13 @@ func _soft_floor(s: Dictionary, parts: Callable, specs: Dictionary, y: float, bu
 # Ground areas on upper levels (the ground storey's are in its sheet): each where no
 # room floor and no later ground of its kind covers it.
 func _build_upper_grounds(r = null) -> void:
-	_upper_list = grounds.filter(func(g): return float(g["y"]) > 0.01)
+	_upper_list = grounds.filter(func(g): return absf(float(g["y"])) > 0.01)
 	var on := {}     # level -> {texture key -> area}, for the soft edges
 	var specs := {}
 	for gi in grounds.size():
 		var g: Dictionary = grounds[gi]
 		var y: float = g["y"]
-		if y < 0.01:
+		if absf(y) < 0.01:
 			continue
 		var left: Array = [g]
 		for sh in shapes_at(y):
@@ -6345,7 +6388,7 @@ func barriers_at(y: float) -> Array:
 	for dg in _door_gaps:
 		if absf(float(dg[2]) - y) < 0.01:
 			out.append([dg[0], dg[1]])
-	if y < 0.01:
+	if absf(y) < 0.01:
 		for w in walls.values():
 			var c := Vector2(w["x"], w["z"])
 			var half := Vector2(0.5, 0) if w["axis"] == "x" else Vector2(0, 0.5)
@@ -6372,7 +6415,7 @@ func fill_cells(p: Vector2, y: float, on_floor: bool) -> Dictionary:
 		_barred_of = hash(barriers)
 	var floors: Array = []
 	var box := Rect2i()
-	if on_floor and y > 0.01:  # (the ground storey is ground everywhere)
+	if on_floor and absf(y) > 0.01:  # (the ground storey is ground everywhere)
 		floors = floor_shapes_at(y)
 		for s in floors:
 			var bb := Areas.bbox(s["outer"])
@@ -6399,7 +6442,7 @@ func floor_spec_at(p: Vector2, y: float):
 		if not r["cut"] and absf(float(r["y"]) - y) < 0.01 and Geometry2D.is_point_in_polygon(p, r["pts"]):
 			return r["f"] if Rooms.inside(shapes_at(y), p) else null
 	var gi := ground_index_at(p, y)
-	return grounds[gi]["f"] if gi >= 0 else (base if y < 0.01 else null)
+	return grounds[gi]["f"] if gi >= 0 else (base if absf(y) < 0.01 else null)
 
 
 # Paints one face of a drawn wall part (FACES index), keeping the rest of what
@@ -6495,7 +6538,7 @@ func paint_all_floors(spec: Dictionary) -> void:
 			r["f"] = spec
 	if may_paint(base):
 		if not paint_ok.is_valid():
-			grounds = grounds.filter(func(g): return float(g["y"]) > 0.01)
+			grounds = grounds.filter(func(g): return absf(float(g["y"])) > 0.01)
 		set_base(spec)
 	grounds = grounds.map(func(g): return ground._like(g, g, spec) if may_paint(g["f"]) else g)
 	request_rebuild()

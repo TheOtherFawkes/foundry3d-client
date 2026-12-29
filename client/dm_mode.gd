@@ -1607,7 +1607,7 @@ func _inspect_object(id: int):
 	add.call("Always visible", TYPE_BOOL, "far", func(): return bool(o.call().get("far", false)), "Players see it however far away it is: draw distance and fog don't hide it.")
 	if view.props[id].get("far", false):
 		add.call("Fog on it (%)", TYPE_FLOAT, "fa", func(): return snappedf(float(o.call().get("fa", 0.0)) * 100.0, 0.1), builder.FAR_FOG_TIP, PROPERTY_HINT_RANGE, "0,100,0.1")
-	if int(view.props[id].get("p", 0)) == 0 and (view.props[id].get("t", false) or float(view.props[id]["y"]) < 0.01):
+	if int(view.props[id].get("p", 0)) == 0 and (view.props[id].get("t", false) or absf(float(view.props[id]["y"])) < 0.01):
 		add.call("Follows ground", TYPE_BOOL, "ground", func(): return bool(o.call().get("t", false)), "Rises and sinks with the terrain under it.")
 	if view.footing.can_sit(id):
 		add.call("Uneven ground", TYPE_INT, "sit", func(): return int(o.call().get("sit", 0)), SIT_TIP, PROPERTY_HINT_ENUM, "Automatic:0,Level:1,Tilted:2")
@@ -2141,7 +2141,7 @@ func _inspect_reshape(item: Dictionary, to: PackedVector2Array, y: float) -> voi
 	if room and (SceneView.Rooms.area(to) < 0.05 or Geometry2D.triangulate_polygon(to).is_empty()) or not room and to[0].distance_to(to[1]) < 0.05:
 		_status("That shape isn't possible: it has no size, or its sides cross.")
 		return
-	y = maxf(0.0, snappedf(y, 0.01))
+	y = snappedf(y, 0.01)
 	var side := func(list: Array, reach: float) -> int:  # the wall all these points are on, or -1
 		for e in (old.size() if room else 1):
 			if list.all(func(q): return Geometry2D.get_closest_point_to_segment(q, old[e], old[(e + 1) % old.size()]).distance_to(q) < reach):
@@ -2345,13 +2345,13 @@ func _inspect_ramp(add: Callable, i: int) -> void:
 			_status("Both ends can't be on the same spot.")
 			return
 		it.call()[k] = q
-		it.call()["y0" if k == "a" else "y1"] = maxf(0.0, snappedf(y, 0.01))
+		it.call()["y0" if k == "a" else "y1"] = snappedf(y, 0.01)
 		view.request_rebuild()
 	if spiral:
 		add.call("Centre", TYPE_VECTOR3, func(): return Vector3(it.call()["a"].x, it.call()["y0"], it.call()["a"].y), func(v):
 			it.call()["b"] = SceneView.Rooms.snap(it.call()["b"] + Vector2(v.x, v.z) - it.call()["a"])
 			it.call()["a"] = SceneView.Rooms.snap(Vector2(v.x, v.z))
-			it.call()["y0"] = maxf(0.0, snappedf(v.y, 0.01))
+			it.call()["y0"] = snappedf(v.y, 0.01)
 			view.request_rebuild(), "In metres; Y is the height of the bottom.")
 		add.call("Top height", TYPE_FLOAT, func(): return float(it.call()["y1"]), func(v): put.call("b", it.call()["b"], v), "In metres.")
 		add.call("Radius", TYPE_FLOAT, func(): return snappedf(it.call()["a"].distance_to(it.call()["b"]), 0.01), func(v):
@@ -2469,7 +2469,7 @@ func _inspect_ground(add: Callable, r: Dictionary) -> void:
 		var d: Vector3 = v - pos.call()
 		var by := Transform2D(0.0, Vector2(d.x, d.z))
 		var g: Dictionary = it.call()
-		put.call(by * (g["outer"] as PackedVector2Array), g["holes"].map(func(h): return by * (h as PackedVector2Array)), g["f"], maxf(0.0, snappedf(v.y, 0.01)), g["u"]), "The middle of the area, in metres; Y is its height.")
+		put.call(by * (g["outer"] as PackedVector2Array), g["holes"].map(func(h): return by * (h as PackedVector2Array)), g["f"], snappedf(v.y, 0.01), g["u"]), "The middle of the area, in metres; Y is its height.")
 	add.call("Under rooms", TYPE_BOOL, func(): return bool(it.call()["u"]), func(v):
 		var g: Dictionary = it.call()
 		put.call(g["outer"], g["holes"], g["f"], g["y"], v), "On: rooms show their own floors over it (grass around houses). Off: it lies on the floors too.")
@@ -2479,7 +2479,7 @@ func _inspect_ground(add: Callable, r: Dictionary) -> void:
 func _inspect_logic(add: Callable, r: Dictionary) -> void:
 	if r["t"] == "spawn":
 		add.call("Position", TYPE_VECTOR3, func(): return view.spawn, func(v):
-			view.spawn = Vector3(snappedf(v.x, 0.01), maxf(0.0, snappedf(v.y, 0.01)), snappedf(v.z, 0.01))
+			view.spawn = Vector3(snappedf(v.x, 0.01), snappedf(v.y, 0.01), snappedf(v.z, 0.01))
 			_redraw_logic(), "Where players start, in metres; Y is the height.")
 		return
 	var i := int(r["i"])
@@ -2497,7 +2497,7 @@ func _inspect_logic(add: Callable, r: Dictionary) -> void:
 				checkpoints[i][k] = int(v)
 				_refresh_trigger_ui(), "Checkpoints sit on whole squares.")
 		add.call("Height", TYPE_FLOAT, func(): return float(checkpoints[i]["y"]), func(v):
-			checkpoints[i]["y"] = maxf(0.0, snappedf(v, 0.01))
+			checkpoints[i]["y"] = snappedf(v, 0.01)
 			_refresh_trigger_ui(), "The height of the floor it is on, in metres.")
 		return
 	add.call("Name", TYPE_STRING, func(): return str(triggers[i]["name"]), func(v):
@@ -2525,7 +2525,7 @@ func _inspect_logic(add: Callable, r: Dictionary) -> void:
 			triggers[i]["show"] = bool(v)
 			_refresh_trigger_ui(), "Players see the area on the ground, and their ring follows it.")
 		add.call("Height", TYPE_FLOAT, func(): return float(triggers[i]["y"]), func(v):
-			triggers[i]["y"] = maxf(0.0, snappedf(v, 0.01))
+			triggers[i]["y"] = snappedf(v, 0.01)
 			_refresh_trigger_ui(), "The storey it is on, in metres.")
 		return
 	add.call("From height", TYPE_FLOAT, func(): return float(triggers[i].get("lo", 0.0)), func(v):
@@ -2578,10 +2578,10 @@ func _inspect_char(add: Callable, id: String) -> void:
 		var t: Vector3 = it.call()["target"]
 		return now.call("pos", Vector3(snappedf(t.x, 0.01), snappedf((it.call()["node"] as Node3D).position.y, 0.05), snappedf(t.z, 0.01)))
 	var turn := func() -> float: return now.call("rot", snappedf(rad_to_deg(float(it.call().get("rot", 0.0))), 0.01))
-	var move := func(v: Vector3, rot: float) -> Dictionary: return {"type": "enemy-move", "x": v.x, "z": v.z, "y": maxf(0.0, v.y), "rot": deg_to_rad(rot)}
+	var move := func(v: Vector3, rot: float) -> Dictionary: return {"type": "enemy-move", "x": v.x, "z": v.z, "y": v.y, "rot": deg_to_rad(rot)}
 	add.call("Position", TYPE_VECTOR3, pos, func(v):
 		if not is_equal_approx(v.x, pos.call().x) or not is_equal_approx(v.z, pos.call().z) or not view.hollow.is_empty():
-			v.y = snappedf(floor_for(Vector2(v.x, v.z), maxf(v.y, 0.0)), 0.01)  # (never inside the rock, or under it)
+			v.y = snappedf(floor_for(Vector2(v.x, v.z), v.y), 0.01)  # (never inside the rock, or under it)
 		tell.call("creature position", "pos", v, move.call(v, turn.call()), move.call(pos.call(), turn.call())), "In metres; Y is the height.")
 	add.call("Rotation", TYPE_FLOAT, turn, func(v): tell.call("creature rotation", "rot", v, move.call(pos.call(), wrapf(v, -180.0, 180.0)), move.call(pos.call(), turn.call())), "In degrees.")
 	add.call("Height", TYPE_INT, func(): return now.call("h", int(it.call().get("height", 50))), func(v):
@@ -4318,7 +4318,10 @@ func _terrain_point(screen: Vector2):
 # the ground storey that is the terrain, or a building's floor standing on it
 # (terrain_y, the same rule add_prop uses); higher up, the build level's plane.
 func _surface_point(screen: Vector2, seen := false):
-	if view.edit_level > 0.01 and not seen:
+	var eye := camera.global_position
+	# Below the ground its level's plane counts too when the ground isn't in between: hidden, or one looks from under it.
+	var under: bool = view.edit_level < -0.01 and (not view._shown(minf(view.terrain.bottom, 0.0)) or eye.y < view.terrain.height_at(eye.x, eye.z))
+	if absf(view.edit_level) > 0.01 and not seen or under:
 		return _ground_point(screen)
 	var low: float = view.terrain.bottom
 	var high: float = view.terrain.top
@@ -4364,7 +4367,7 @@ func _place_point(screen: Vector2):
 # On the build level (on_level) every square keeps that height: the zone counts on that storey only.
 func _square_height(c: Vector2i, on: Vector3) -> Variant:
 	if on_level and tool != "hard":
-		return snappedf(view.terrain_y(Vector2(c)) if view.edit_level <= 0.01 else view.edit_level, 0.01)
+		return snappedf(view.terrain_y(Vector2(c)) if absf(view.edit_level) <= 0.01 else view.edit_level, 0.01)
 	if view.hollow.is_empty() or view.hollow.near(Vector2(on.x, on.z), on.y, 0.3) == -INF:
 		return true
 	var y := view.hollow.near(Vector2(c), on.y, 1.0)
@@ -4388,7 +4391,7 @@ func zone_height(t: Dictionary, key: String) -> float:
 
 # How high a checkpoint's mark lies (older ones on hills were kept at 0).
 func checkpoint_height(c: Dictionary) -> float:
-	return float(c["y"]) if float(c["y"]) > 0.01 else view.terrain_y(Vector2(c["x"], c["z"]))
+	return float(c["y"]) if absf(float(c["y"])) > 0.01 else view.terrain_y(Vector2(c["x"], c["z"]))
 
 
 # Does something as if the build level were that of the cave floor under the mouse.
@@ -4503,7 +4506,7 @@ func _apply(screen: Vector2, erase: bool) -> void:
 			_redraw_logic()
 		return
 	if tool == "spawn":
-		view.spawn = null if erase else Vector3(snappedf(p.x, 0.05), maxf(0.0, snappedf(p.y, 0.01)), snappedf(p.z, 0.05))
+		view.spawn = null if erase else Vector3(snappedf(p.x, 0.05), snappedf(p.y, 0.01), snappedf(p.z, 0.05))
 		_redraw_logic()
 		_status("Spawn point removed." if erase else "Spawn point set. Save the scene to keep it.")
 		return
@@ -4528,7 +4531,7 @@ func _apply(screen: Vector2, erase: bool) -> void:
 			var kind: String = Effects.SCENE_EFFECTS[maxi(effect_list.selected, 0)]
 			for key in view.effects_at(c.x, c.y):
 				var e2: Dictionary = view.effects[key]
-				if e2["kind"] == kind and absf((e2["node"] as Node3D).position.y - p.y) < 1.0 or e2["kind"] == kind and e2["y"] <= 0.0 and _effect_height(c, p) <= 0.0:
+				if e2["kind"] == kind and absf((e2["node"] as Node3D).position.y - p.y) < 1.0 or e2["kind"] == kind and e2["y"] == 0.0 and _effect_height(c, p) == 0.0:
 					view.remove_effect(c.x, c.y, kind, e2["y"])
 		elif not _erase_top_effect(c) and not view.remove_prop(view.prop_at(p)) \
 				and not view.remove_wall(e["x"], e["z"], e["axis"]) and not view.remove_roof(c.x, c.y):
@@ -6332,7 +6335,7 @@ func _gm_input(event: InputEvent) -> bool:
 				var en: Dictionary = enemies[selected_id]
 				var t: Vector3 = en["target"]
 				_send_move(selected_id, Vector2(t.x, t.z),
-					wrapf(float(en["rot"]) - step, -PI, PI), -1.0, true)
+					wrapf(float(en["rot"]) - step, -PI, PI), -INF, true)
 			return true
 		if event.is_action_pressed("delete"):
 			_on_delete()
@@ -6523,7 +6526,7 @@ func _pick_one(hit: String, pid: String) -> void:
 # middle of a square, players' characters exactly there. All on the floor p is on.
 func _drop_spot(o: Dictionary, p: Vector3) -> Vector3:
 	var q: Vector3 = o["from"] + p - drag_floor
-	var at: Vector3 = view.spot_towards(Vector3(p.x, maxf(p.y, 0.0), p.z), Vector2(q.x, q.z))  # (one of several: not in a cave's wall)
+	var at: Vector3 = view.spot_towards(p, Vector2(q.x, q.z))  # (one of several: not in a cave's wall)
 	return at if o["player"] else _on_square(at, at.y)
 
 
@@ -6972,10 +6975,10 @@ func _send_orders(orders: Array, text: String) -> void:
 	_gm_status(text)
 
 
-# y < 0 keeps the enemy on the level it stands on (turning it); dragging puts it on the edited level.
+# y = -INF keeps the enemy on the level it stands on (turning it); dragging puts it on the edited level.
 # turn: it only turns, wherever it is on its way.
-func _send_move(id: String, cell: Vector2, rot: float, y := -1.0, turn := false) -> void:
-	if y < 0.0:
+func _send_move(id: String, cell: Vector2, rot: float, y := -INF, turn := false) -> void:
+	if y == -INF:
 		y = snappedf((enemies[id]["node"] as Node3D).position.y, 0.05) if enemies.has(id) else view.edit_level
 	send.call({"type": "enemy-move", "id": id, "x": cell.x, "z": cell.y, "rot": rot, "y": y, "turn": turn})
 
@@ -7144,7 +7147,7 @@ func floor_for(p: Vector2, lv: float) -> float:
 func _creature_spot(screen: Vector2, plane: Vector3) -> Vector3:
 	var seen = null if on_level else _floor_point(screen, true)
 	var at: Vector3 = seen if seen != null else plane
-	return _on_square(at, floor_for(Vector2(at.x, at.z), maxf(at.y, 0.0)))
+	return _on_square(at, floor_for(Vector2(at.x, at.z), at.y))
 
 
 # The middle of the square at p on the floor at y. In a carved cave only where a body fits there on
@@ -7169,7 +7172,7 @@ func free_cells(in_view := false) -> Array:
 	var lv := view.edit_level
 	if not view.hollow.is_empty():
 		free = view.hollow.cells(lv)
-	if free.is_empty() and view.shapes_at(lv).is_empty() and (lv < 0.01 or view._on_terrain(lv)):
+	if free.is_empty() and view.shapes_at(lv).is_empty() and (absf(lv) < 0.01 or view._on_terrain(lv)):
 		var c := _cell_of(focus)
 		for dz in range(-6, 7):
 			for dx in range(-6, 7):
@@ -7834,7 +7837,7 @@ static func _same_height(a, b) -> bool:
 
 func _place_checkpoint(c: Vector2i, add: bool, high: float) -> void:
 	var y = _square_height(c, Vector3(c.x, high, c.y))
-	high = y if y is float else maxf(0.0, snappedf(high, 0.01))
+	high = y if y is float else snappedf(high, 0.01)
 	for i in checkpoints.size():
 		if checkpoints[i]["x"] == c.x and checkpoints[i]["z"] == c.y and absf(checkpoint_height(checkpoints[i]) - high) < 1.0:
 			if not add:
@@ -8668,7 +8671,7 @@ func _placement(screen: Vector2) -> Dictionary:
 	if sp == null:
 		return {}
 	var at := _prop_snap(sp)
-	var flat := {"x": at.x, "z": at.z, "y": -1.0, "h": free_h if free_place else 0.0, "rot": prop_rot, "rx": 0.0, "rz": 0.0}
+	var flat := {"x": at.x, "z": at.z, "y": -INF, "h": free_h if free_place else 0.0, "rot": prop_rot, "rx": 0.0, "rz": 0.0}
 	var pic: bool = tool == "pictures"
 	if pic and _prop_kind() == "":
 		return {}
@@ -8732,7 +8735,7 @@ func _placement(screen: Vector2) -> Dictionary:
 		var on := -1 if ground else view.prop_of_node(hit.get("node"))
 		return _lying(_prop_kind(), view.resting.status(on) if on >= 0 else Resting.surface_of(n), p, n, prop_rot, _prop_size(), ground).merged({"ceil": ceil, "on": on})
 	if mount == "base" and n.y > 0.5 and ground:
-		return _seated({"x": p.x, "z": p.z, "y": -1.0, "h": 0.0, "rot": wrapf(prop_rot + turn, -PI, PI), "rx": 0.0, "rz": 0.0}, _prop_kind(), _prop_size())
+		return _seated({"x": p.x, "z": p.z, "y": -INF, "h": 0.0, "rot": wrapf(prop_rot + turn, -PI, PI), "rx": 0.0, "rz": 0.0}, _prop_kind(), _prop_size())
 	var off := mount_offset(_prop_kind(), mount, _prop_size(), 1.0, p)
 	var o := p + n * off  # the mount side touches the surface
 	var e := _mount_basis(n, mount, turn).get_euler()
@@ -8742,7 +8745,7 @@ func _placement(screen: Vector2) -> Dictionary:
 
 # A place on the floor or ground of the build level: standing on it as it is there, bumps and all.
 func _seated(pl: Dictionary, kind: String, size: float, mount := "") -> Dictionary:
-	var low := view.edit_level < 0.01
+	var low := absf(view.edit_level) < 0.01
 	if Footing.stands(kind, mount if mount != "" else _mount(kind)):
 		pl.merge(view.footing.seat(kind, pl["x"], pl["z"], view.terrain_y(Vector2(pl["x"], pl["z"])) if low else view.edit_level, low, pl["rot"], size, pl.get("v", 1.0)), true)
 	return pl
@@ -8752,7 +8755,7 @@ func _seated(pl: Dictionary, kind: String, size: float, mount := "") -> Dictiona
 func _lying(kind: String, surface: String, p: Vector3, n: Vector3, rot: float, size: float, ground: bool) -> Dictionary:
 	var how: Array = view.resting.of(kind, surface)
 	if ground and Resting.upright(how):
-		return _seated({"x": p.x, "z": p.z, "y": -1.0, "h": 0.0, "rot": wrapf(rot + (how[0] as Basis).get_euler().y, -PI, PI), "rx": 0.0, "rz": 0.0, "m": "base"}, kind, size, "base")
+		return _seated({"x": p.x, "z": p.z, "y": -INF, "h": 0.0, "rot": wrapf(rot + (how[0] as Basis).get_euler().y, -PI, PI), "rx": 0.0, "rz": 0.0, "m": "base"}, kind, size, "base")
 	var at: Dictionary = view.resting.put(kind, surface, p, n, rot, size)
 	var e: Vector3 = (at["turn"] as Basis).get_euler()
 	var o: Vector3 = at["pos"]
@@ -8760,8 +8763,8 @@ func _lying(kind: String, surface: String, p: Vector3, n: Vector3, rot: float, s
 	if ground:
 		out["m"] = "base"
 		out["lie"] = true
-		if view.edit_level < 0.01:
-			out["y"] = -1.0
+		if absf(view.edit_level) < 0.01:
+			out["y"] = -INF
 			out["h"] = o.y - view.terrain_y(Vector2(o.x, o.z))
 	return out
 
@@ -8956,10 +8959,10 @@ func _name_prop(id: int) -> void:
 # _placement(), {} = it hangs and there is no ceiling.
 func _scatter_spot(kind: String, q: Vector2, size: float, rot: float) -> Dictionary:
 	var mount := _mount(kind)
-	var ground := view.terrain_y(q) if view.edit_level < 0.01 else view.edit_level
+	var ground := view.terrain_y(q) if absf(view.edit_level) < 0.01 else view.edit_level
 	var top := _ceiling_at(q, ground) if mount == "top" or _hangs(kind) or kind == "column_gen" else -INF
 	var up := Vector3(snappedf(q.x, 0.05), 0.0, snappedf(q.y, 0.05))
-	var out := {"x": up.x, "z": up.z, "y": -1.0, "h": free_h if free_place else 0.0, "rot": rot, "rx": 0.0, "rz": 0.0}
+	var out := {"x": up.x, "z": up.z, "y": -INF, "h": free_h if free_place else 0.0, "rot": rot, "rx": 0.0, "rz": 0.0}
 	if free_place:
 		return out
 	if mount_pick.selected <= 0 and view.resting.has(kind):
@@ -9031,7 +9034,7 @@ func _show_prop_preview(pl: Dictionary) -> void:
 		add_child(prop_preview)
 	# The same height add_prop() gives a new object placed without one: the
 	# terrain on the ground storey, else the build level.
-	var base: float = float(pl["y"]) if float(pl["y"]) >= 0.0 else (view.terrain_y(Vector2(pl["x"], pl["z"])) if view.edit_level < 0.01 else view.edit_level)
+	var base: float = float(pl["y"]) if float(pl["y"]) > -INF else (view.terrain_y(Vector2(pl["x"], pl["z"])) if absf(view.edit_level) < 0.01 else view.edit_level)
 	prop_preview.position = Vector3(pl["x"], base + float(pl["h"]), pl["z"])
 	prop_preview.rotation = Vector3(pl["rx"], pl["rot"], pl["rz"])
 	prop_preview.scale = Vector3(1.0, float(pl.get("v", 1.0)), 1.0) * _prop_size()
@@ -9695,7 +9698,7 @@ func _place_stamp(at: Vector2) -> void:
 		no[6] = group
 		while no.size() < 9:
 			no.append(-1 if no.size() == 7 else 0.0)
-		no[8] = y + maxf(float(no[8]), 0.0)
+		no[8] = SceneView.saved_level(y + (0.0 if float(no[8]) == -1.0 else float(no[8])))
 		data["props"].append(no)
 	builder.clear_selection()
 	if not await view.load_data(data):

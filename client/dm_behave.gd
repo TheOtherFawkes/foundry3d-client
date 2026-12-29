@@ -459,7 +459,7 @@ func finish_route() -> void:
 
 
 static func _list(p: Vector3) -> Array:
-	return [snappedf(p.x, 0.01), snappedf(p.z, 0.01), snappedf(maxf(p.y, 0.0), 0.01)]
+	return [snappedf(p.x, 0.01), snappedf(p.z, 0.01), snappedf(p.y, 0.01)]
 
 
 # Mouse and keys while a route is drawn. Returns true if used.

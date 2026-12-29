@@ -54,7 +54,7 @@ func what(p: Vector2, y: float, follows := false):
 		return sh
 	if sh != null:
 		return sh
-	if y < 0.01:
+	if absf(y) < 0.01:
 		return null
 	var gi: int = view.ground_index_at(p, y)
 	return view.grounds[gi] if gi >= 0 else false
@@ -283,7 +283,7 @@ func leans(kind: String, size: Vector3, sit: int, on) -> bool:
 func is_ground(hit: Dictionary, y: float) -> bool:
 	var p: Vector3 = hit["position"]
 	var at := Vector2(p.x, p.z)
-	var on = what(at, y, y < 0.01)
+	var on = what(at, y, absf(y) < 0.01)
 	return not on is bool and absf(top(on, at) - p.y) < 0.06 and view.prop_of_node(hit.get("node")) < 0
 
 
@@ -456,7 +456,7 @@ func _on_slope(id: int, o: Dictionary) -> void:
 # The object belongs to the floor at height y now, and what hangs on it too. It goes up or down with it.
 func relevel(id: int, y: float) -> void:
 	var o: Dictionary = view.props[id]
-	var up := snappedf(maxf(y, 0.0), 0.01) - float(o["y"])
+	var up := snappedf(y, 0.01) - float(o["y"])
 	if o.get("t", false):
 		o.erase("t")
 	(o["node"] as Node3D).position.y += up

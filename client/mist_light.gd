@@ -206,7 +206,7 @@ func _make_rows(id: int, p: Vector3, reach: float, sig: int, darks: Array) -> vo
 
 
 func _reaches(p: Vector3, reach: float, y: float) -> bool:
-	if y < 0.01:
+	if absf(y) < 0.01:
 		return true  # the ground storey is everywhere
 	if p.y - reach > y + fog.fx.view.fog["h"] or p.y + reach < y:
 		return false
@@ -236,7 +236,7 @@ func _make_row(row: int, p: Vector3, reach: float, floor_y: float, walls: Array,
 	to.fill(FAR)
 	# The mist's middle there, seen from the lamp, and the floors and roofs in between.
 	var base := floor_y
-	if floor_y < 0.01:
+	if absf(floor_y) < 0.01:
 		base = maxf(0.0, fog.fx.view.terrain.height_at(p.x, p.z))
 	var mist := base + minf(float(fog.fx.view.fog["h"]) * 0.5, 0.5)
 	var between := false

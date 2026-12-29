@@ -445,7 +445,7 @@ func shift(up: float) -> void:
 				else:
 					_apply_join(it)
 			"light", "sound":
-				_fx(it)["y"] = snappedf(maxf(0.0, float(_fx(it)["y"]) + up), 0.01)
+				_fx(it)["y"] = snappedf(float(_fx(it)["y"]) + up, 0.01)
 			"prop":
 				if view.props.has(it["i"]) and view.props[it["i"]]["node"] != null:
 					_raise_prop(int(it["i"]), up, built)
@@ -496,7 +496,7 @@ func _apply_join(it: Dictionary) -> void:
 		if x[0]["id"] == it["i"]:
 			x[0]["x"] = snappedf(now.origin.x, 0.01)
 			x[0]["z"] = snappedf(now.origin.z, 0.01)
-			x[0]["y"] = maxf(0.0, snappedf(float(x[1]["y"]) + now.origin.y - was.origin.y, 0.01))
+			x[0]["y"] = snappedf(float(x[1]["y"]) + now.origin.y - was.origin.y, 0.01)
 			x[0]["t"] = snappedf(wrapf(float(x[1]["t"]) - (now.basis * was.basis.inverse()).get_euler().y, -PI, PI), 0.00001)
 
 

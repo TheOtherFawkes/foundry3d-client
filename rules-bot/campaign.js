@@ -37,12 +37,12 @@ function content(raw, clean) {
 function placed(raw) {
   const nth = {}, count = {};
   const mark = (kind, key) => `${kind}:${key}:${(nth[kind + key] = (nth[kind + key] || 0) + 1)}`;
-  const spot = (e) => ({ x: num(e.x), z: num(e.z), y: Math.max(0, num(e.y)) });
+  const spot = (e) => ({ x: num(e.x), z: num(e.z), y: num(e.y) });
   const creatures = list(raw.creatures).filter((c) => c.actor);
   for (const c of creatures) count[c.actor] = (count[c.actor] || 0) + 1;
   return {
     creatures: creatures.map((c) => ({ mark: mark("creature", c.actor), actor: String(c.actor), name: text(c.name, 200), once: count[c.actor] === 1, ...spot(c), rot: num(c.rot),
-      attitude: text(c.attitude, 20), known: c.known, look: c.look, behave: c.behave ? JSON.stringify(Behave.clean({ ...c.behave, centre: c.behave.centre || [num(c.x), num(c.z), Math.max(0, num(c.y))] })) : "" })),
+      attitude: text(c.attitude, 20), known: c.known, look: c.look, behave: c.behave ? JSON.stringify(Behave.clean({ ...c.behave, centre: c.behave.centre || [num(c.x), num(c.z), num(c.y)] })) : "" })),
     loot: list(raw.loot).filter((l) => l.item).map((l) => ({ mark: mark("item", l.item), item: String(l.item), count: Math.max(1, Math.round(num(l.count)) || 1), look: text(l.look, 300), ...spot(l) })),
   };
 }

@@ -842,7 +842,7 @@ func _next_level(now: float, dir: int) -> float:
 
 
 func _next_built(now: float, dir: int) -> float:
-	var to := clampf(now + dir * _storey(now, dir), 0.0, SceneView.MAX_LEVEL)
+	var to := clampf(now + dir * _storey(now, dir), -SceneView.MAX_LEVEL, SceneView.MAX_LEVEL)
 	var near := 0.551
 	var aim := to
 	for list in [view.rooms, view.lines, view.grounds]:
@@ -1309,7 +1309,7 @@ func release(tool: String, p: Vector3) -> void:
 	if tool == "stairs" and ramp_from != null:
 		var to := _snap(p)
 		var lv := view.edit_level
-		if view.add_ramp(ramp_from, to, ramp_width.value, lv, clampf(lv + ramp_climb.value, 0.0, SceneView.MAX_LEVEL),
+		if view.add_ramp(ramp_from, to, ramp_width.value, lv, clampf(lv + ramp_climb.value, -SceneView.MAX_LEVEL, SceneView.MAX_LEVEL),
 				["stairs", "spiral", "ramp"][clampi(ramp_kind.selected, 0, 2)], dm._new_spec("floor"), true, ramp_body.selected == 0):
 			dm.smoother.stairs_drawn()
 			dm._status("%s added." % ramp_kind.get_item_text(ramp_kind.selected))
@@ -1940,18 +1940,7 @@ func _move_by(d: Vector2, turn: float, pivot: Vector2, lift := 0.0) -> void:
 	var began := Time.get_ticks_usec()
 	var tf := func(q: Vector2) -> Vector2:
 		return Rooms.snap((q - pivot).rotated(turn) + pivot + d if turn != 0.0 else q + d)
-	# Nothing goes below 0; what is lowest decides for all, so they keep their distances.
-	for w in move_snap.get("walls", {}).values():
-		if w["all"]:
-			lift = maxf(lift, -float(w["y"]))
-	for m in move_snap.get("ramps", {}).values():
-		lift = maxf(lift, -minf(m[2], m[3]))
-	for g in move_snap.get("grounds", []):
-		lift = maxf(lift, -float(g[0]["y"]))
-	for m in move_snap.get("marks", []):
-		if m[0] != "zone":
-			lift = maxf(lift, -float(m[3]))
-	var up := func(y: float) -> float: return maxf(0.0, snappedf(y + lift, 0.01)) if lift != 0.0 else y
+	var up := func(y: float) -> float: return snappedf(y + lift, 0.01) if lift != 0.0 else y
 	for x in join_snap:  # its creatures and laid items follow (rules-bot/joins.js)
 		var to: Vector2 = tf.call(Vector2(x[1]["x"], x[1]["z"]))
 		x[0]["x"] = snappedf(to.x, 0.01)
@@ -2191,7 +2180,7 @@ func _move_squares(tf: Callable, turn: float) -> void:
 			e["y"] = to[k][3]
 			(e["node"] as Node3D).position.x = c.x
 			(e["node"] as Node3D).position.z = c.y
-			if e["y"] > 0.0:
+			if e["y"] != 0.0:
 				(e["node"] as Node3D).position.y = view._effect_y(e)
 				if cave_from == null:
 					to[k][2][4] = e["y"]
@@ -2374,7 +2363,7 @@ func select_all() -> void:
 	for i in view.stickers.size():
 		if on.call(view.sticker_fx.level(view.stickers[i])):
 			sel.append({"t": "sticker", "i": i})
-	if lv < 0.01:
+	if absf(lv) < 0.01:
 		for key in view.effects:
 			sel.append({"t": "effect", "i": key})
 	for j in _picked_joins():
@@ -2592,7 +2581,7 @@ func _note_cave(o: Dictionary, y: float, levels: Array) -> void:
 func _paste_level(o: Dictionary, y: float, shift: float, p: Vector2) -> float:
 	var was: float = o.get("cave", y - shift) + shift
 	var on: float = view.hollow.near(p, was)
-	return snappedf(maxf(0.0, y + on - was), 0.01) if on > -INF else y
+	return snappedf(y + on - was, 0.01) if on > -INF else y
 
 
 # Adds a copy of `data` moved by d and raised by `shift`, with new group numbers
@@ -2603,7 +2592,7 @@ func _paste_data(data: Dictionary, d: Vector2, shift: float) -> int:
 	var skipped := 0
 	var loose: bool = not view.hollow.is_empty() and data["rooms"].is_empty() and data["lines"].is_empty()
 	var new_sel: Array = []
-	var lv := func(y) -> float: return clampf(float(y) + shift, 0.0, SceneView.MAX_LEVEL)
+	var lv := func(y) -> float: return clampf(float(y) + shift, -SceneView.MAX_LEVEL, SceneView.MAX_LEVEL)
 	var move := func(q: Vector2) -> Vector2: return Rooms.snap(q + d)
 	for rm in data["rooms"]:
 		if view.rooms.size() >= SceneView.MAX_ROOMS:
@@ -2681,11 +2670,11 @@ func _paste_data(data: Dictionary, d: Vector2, shift: float) -> int:
 			in_cave = view.hollow.near(on, float(top.get("cave", was - shift)) + shift) > -INF
 			oy += _paste_level(top, was, shift, on) - was
 		var pid := view.add_prop(str(o["kind"]), at.x, at.y, float(o["rot"]), float(o["size"]), (o["spec"] as Dictionary).duplicate(true),
-				_new_group(int(o["g"]), gmap), int(o["seed"]), clampf(oy, 0.0, SceneView.MAX_LEVEL), int(o.get("b", -1)))
+				_new_group(int(o["g"]), gmap), int(o["seed"]), clampf(oy, -SceneView.MAX_LEVEL, SceneView.MAX_LEVEL), int(o.get("b", -1)))
 		if pid < 0:
 			skipped += 1
 			continue
-		if o.get("t", false) and oy < 0.01 and not in_cave:
+		if o.get("t", false) and absf(oy) < 0.01 and not in_cave:
 			view.props[pid]["t"] = true  # sits on the ground, as the original does
 			view.move_prop(pid, at.x, at.y)
 		view.set_prop_h(pid, float(o.get("h", 0.0)))
@@ -2755,10 +2744,11 @@ func _paste_data(data: Dictionary, d: Vector2, shift: float) -> int:
 		var ex := roundi(float(fx["x"]) + d.x)
 		var ez := roundi(float(fx["z"]) + d.y)
 		var cave: float = view.hollow.near(Vector2(ex, ez), ey + shift)
-		if absf(shift) > 0.01 and ey <= 0.0 and cave == -INF:
+		if absf(shift) > 0.01 and ey == 0.0 and cave == -INF:
 			skipped += 1  # effects live on level 0 only, except in carved caves
 			continue
-		ey = snappedf(cave, 0.01) if cave > -INF and (ey > 0.0 or absf(shift) > 0.01) else maxf(0.01, ey + shift) if ey > 0.0 else 0.0
+		var to_y := ey + shift if absf(ey + shift) > 0.01 else 0.01  # (0 would mean: on the ground)
+		ey = snappedf(cave, 0.01) if cave > -INF and (ey != 0.0 or absf(shift) > 0.01) else to_y if ey != 0.0 else 0.0
 		view.add_effect(ex, ez, str(fx["kind"]), float(fx["rot"]), 0, ey)
 		new_sel.append({"t": "effect", "i": SceneView.effect_key(ex, ez, str(fx["kind"]), ey)})
 	if view.fx != null:

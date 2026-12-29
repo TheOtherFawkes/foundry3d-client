@@ -71,7 +71,7 @@ func _drag(from: Vector2, to: Vector2, button := MOUSE_BUTTON_LEFT) -> void:
 
 
 func _screen(p: Vector2) -> Vector2:
-	return dm.camera.unproject_position(Vector3(p.x, dm.view.terrain.height_at(p.x, p.y) if dm.view.edit_level < 0.01 else dm.view.edit_level, p.y))
+	return dm.camera.unproject_position(Vector3(p.x, dm.view.terrain.height_at(p.x, p.y) if absf(dm.view.edit_level) < 0.01 else dm.view.edit_level, p.y))
 
 
 func _at(p: Vector2, button := 0) -> void:

@@ -322,7 +322,7 @@ func plan(n: int) -> Dictionary:
 func _in_the_way(n: int) -> Dictionary:
 	var box := Rect2(-1.0e5, n * STRIP, 2.0e5, STRIP).grow(8.0)
 	var areas: Array = view.shapes.filter(func(s): return view._shape_box(s).intersects(box))
-	areas.append_array(view.grounds.filter(func(g): return float(g["y"]) < 0.01 and view.Ground.box_of(g).intersects(box)))
+	areas.append_array(view.grounds.filter(func(g): return absf(float(g["y"])) < 0.01 and view.Ground.box_of(g).intersects(box)))
 	var walls: Array = view.lines.filter(func(l): return Rect2(l["a"], Vector2.ZERO).expand(l["b"]).grow(0.01).intersects(box))
 	var objects: Array = []
 	for o in view.props.values():

@@ -9,7 +9,7 @@ function clean(list) {
   const out = [], ids = new Set();
   for (const a of Array.isArray(list) ? list : []) {
     if (!a || typeof a !== "object") continue;
-    const id = String(a.id || "").replace(/[^\w-]/g, "").slice(0, 24), f = Number(a.f), y = Math.max(0, Number(a.y) || 0);
+    const id = String(a.id || "").replace(/[^\w-]/g, "").slice(0, 24), f = Number(a.f), y = Number(a.y) || 0;
     if (!id || ids.has(id) || !(f > 0) || !Number.isFinite(f)) continue;
     ids.add(id);
     const cells = new Map();

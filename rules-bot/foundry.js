@@ -111,7 +111,7 @@ async function joinCharacter({ userId, actorId, sceneName }) {
     position: {
       x: (token.x + half - originX) / size,
       z: (token.y + half - originY) / size,
-      y: Math.max(0, (Number(token.elevation) || 0) / (scene.grid.distance || 1)),
+      y: (Number(token.elevation) || 0) / (scene.grid.distance || 1),
     },
     spot: token.getFlag("foundry3d", "spot") || null, // exact last spot (moveToken)
     vision: visionOf(token, scene),

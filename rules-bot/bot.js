@@ -1693,10 +1693,10 @@ function cleanScene(scene) {
   // Effects on squares: [x, z, kind, facing, group, height of the cave floor]. Unknown kinds are dropped.
   const effects = (Array.isArray(scene.effects) ? scene.effects : [])
     .filter((e) => Array.isArray(e) && num(e[0]) && num(e[1]) && SCENE_EFFECTS.includes(e[2]))
-    .map((e) => [Math.round(e[0]), Math.round(e[1]), e[2], num(e[3]) ? Math.round(e[3] * 1e5) / 1e5 : 0, ...(num(e[5]) && e[5] > 0 ? [num(e[4]) ? Math.max(0, Math.round(e[4])) : 0, Math.round(e[5] * 100) / 100] : num(e[4]) && e[4] > 0 ? [Math.round(e[4])] : [])]);
+    .map((e) => [Math.round(e[0]), Math.round(e[1]), e[2], num(e[3]) ? Math.round(e[3] * 1e5) / 1e5 : 0, ...(num(e[5]) && e[5] !== 0 ? [num(e[4]) ? Math.max(0, Math.round(e[4])) : 0, Math.round(e[5] * 100) / 100] : num(e[4]) && e[4] > 0 ? [Math.round(e[4])] : [])]);
   // Objects anywhere on the map: [kind, x, z, facing, size, texture or -1].
-  // Level heights (builder update 2): 0 = ground.
-  const lvl = (v) => (num(v) ? Math.max(0, r2(v)) : 0);
+  // Level heights (builder update 2): 0 = ground, below 0 = under it.
+  const lvl = (v) => (num(v) ? r2(v) : 0);
   // A model from the asset library (client/models.gd): "asset:<library>/<path>".
   const assetKind = (k) => /^asset:(bundled|external)\/[A-Za-z0-9_.\/-]{1,200}\.(gltf|glb|obj|fbx)$/i.test(k) && !k.includes("..");
   // A picture as scenery (client/picture_piece.gd).
@@ -1710,8 +1710,8 @@ function cleanScene(scene) {
       const blk = o[10] === 0 || o[10] === 1 ? o[10] : -1; // the DM's "Blocks movement" (missing = the kind's own)
       // Free place (client scene_view.gd "h"): height above the object's floor.
       const hh = num(o[11]) ? r2(o[11]) : 0;
-      // -1 = sits on the ground and follows the terrain; lvl() alone would make it 0.
-      const oy = num(o[8]) && o[8] < 0 ? -1 : lvl(o[8]);
+      // Exactly -1 = sits on the ground and follows the terrain; one that really is at -1 has a hair less (client scene_view.gd saved_level).
+      const oy = o[8] === -1 ? -1 : lvl(o[8]) === -1 ? -1.001 : lvl(o[8]);
       // Tilt (client "rx", "rz", radians): objects placed against walls and ceilings.
       const ang = (v) => (num(v) ? Math.round(v * 1e5) / 1e5 : 0);
       const tx = ang(o[12]), tz = ang(o[13]);
@@ -2155,7 +2155,7 @@ async function placeFor(enemies, sceneName) {
       x: Math.round(Number(e?.x) * 100) / 100,
       z: Math.round(Number(e?.z) * 100) / 100,
       rot: Math.round((Number(e?.rot) || 0) * 100) / 100,
-      y: Math.max(0, Math.round((Number(e?.y) || 0) * 100) / 100),
+      y: Math.round((Number(e?.y) || 0) * 100) / 100,
       scene: sceneName,
     }))
     .filter((e) => (ENEMY_TYPES[e.type] || ACTOR_TYPE.test(e.type) || e.ref) && Number.isFinite(e.x) && Number.isFinite(e.z));
@@ -3131,7 +3131,7 @@ async function fillPlace(from, msg) {
   const loot = await lootOf(scene);
   const lay = (at, what, count, look) => {
     const l = { id: String(nextLootId++), ...what, count, x: Math.round(Number(at.x) * 100) / 100, z: Math.round(Number(at.z) * 100) / 100,
-      y: Math.max(0, Math.round((Number(at.y) || 0) * 100) / 100), look: laidLook(look) };
+      y: Math.round((Number(at.y) || 0) * 100) / 100, look: laidLook(look) };
     loot.push(l);
     lootIds.push(l.id);
   };
@@ -3671,7 +3671,7 @@ async function haulSet(from, msg) {
     const p = msg.at, nums = p && ["x", "z", "y", "rot"].every((k) => Number.isFinite(p[k]));
     const turn = turnOneOf(from), at = { ...(v.at || behave.where(b)) };
     if (turn?.rode && !turn.rode.has(id) && turn.hauls?.id !== id) turn.rode.set(id, at);
-    riders.unhook(sc, id, nums ? { x: p.x, z: p.z, y: Math.max(0, p.y), rot: p.rot } : null);
+    riders.unhook(sc, id, nums ? { x: p.x, z: p.z, y: p.y, rot: p.rot } : null);
     return ridesChanged(sc);
   }
   if (!mine(key)) throw new Error("That isn't yours to tell.");
@@ -4178,14 +4178,14 @@ async function handle(from, msg) {
           .filter((p) => p && Number.isFinite(p[0]) && Number.isFinite(p[1]))
           // [x, z] plus, when the client sends them, the way the character
           // faces and their height (levels, ramps).
-          .map((p) => (Number.isFinite(p[3]) ? [p[0], p[1], Number.isFinite(p[2]) ? p[2] : 0, Math.max(0, p[3])]
+          .map((p) => (Number.isFinite(p[3]) ? [p[0], p[1], Number.isFinite(p[2]) ? p[2] : 0, p[3]]
             : Number.isFinite(p[2]) ? p.slice(0, 3) : p.slice(0, 2)).map((n) => Math.round(n * 100) / 100));
         if (points.length > 0) {
           // A possessed enemy walks the enemy way; a character the player way.
           if (s.enemy) send({ to: "all", type: "enemy-path", scene: sc.name, id: s.tokenId, points: points.map((p) => [p[0], p[1]]) });
           else send({ to: "all", type: "path", scene: sc.name, userId: s.ownerId || from, points });
         }
-        const y = Number.isFinite(Number(msg.y)) ? Math.max(0, Number(msg.y)) : undefined;
+        const y = Number.isFinite(Number(msg.y)) ? Number(msg.y) : undefined;
         const last = points.length > 0 ? points[points.length - 1] : null;
         if (last && last.length >= 3) s.rot = last[2]; // which way a possessed enemy faces
         pendingMoves.set(from, { x, z, y });
@@ -5238,7 +5238,7 @@ async function handle(from, msg) {
           });
           break;
         }
-        const n = msg.near && typeof msg.near === "object" ? { x: Number(msg.near.x), z: Number(msg.near.z), y: Math.max(0, Number(msg.near.y) || 0) } : null;
+        const n = msg.near && typeof msg.near === "object" ? { x: Number(msg.near.x), z: Number(msg.near.z), y: Number(msg.near.y) || 0 } : null;
         const c = await playCharacter(from, { actorId: String(msg.actorId || ""), tokenId: String(msg.tokenId || "") },
           n && Number.isFinite(n.x) && Number.isFinite(n.z) ? n : null);
         send({ to: from, type: "char-result", text: `You now play ${c.name}.` });
@@ -5445,7 +5445,7 @@ async function handle(from, msg) {
         for (const o of objects) {
           const name = cleanText(o.name, 60) || "Vehicle";
           const a = await contentLocked(() => foundry(F.charCreate, { userId: from, name, type: all.companions?.vehicleType || all.npcType || "", rules, npc: true, attitude: "neutral" }));
-          list.push({ type: "actor:" + a.id, name, known: true, attitude: "neutral", x: r2(o.x), z: r2(o.z), y: Math.max(0, r2(o.y)), rot: r2(Number(o.rot) || 0), scene,
+          list.push({ type: "actor:" + a.id, name, known: true, attitude: "neutral", x: r2(o.x), z: r2(o.z), y: r2(o.y), rot: r2(Number(o.rot) || 0), scene,
             ...bodyLook(cleanLook(o.look)), h: undefined, model: "", ride: Riders.clean({ m: "self", r: 1 }) });
         }
         send({ to: from, type: "object-rode", scene, ids: await placeEnemies(list), objects: objects.map((o) => o.u) });
@@ -5765,7 +5765,7 @@ async function handle(from, msg) {
           await placed.take(from, { s, ref: actorRef(s), key: s.enemy ? "" : s.ownerId || from, by: s.actorId }, l.id);
           break;
         }
-        if (!at || Math.hypot(at.x - l.x, at.z - l.z) > Math.max(2, placed.reach()) || Math.abs((at.y || 0) - Math.max(0, Number.isFinite(msg.y) ? msg.y : l.y)) > 1.5) { // (y: the floor it lies on, which only games know)
+        if (!at || Math.hypot(at.x - l.x, at.z - l.z) > Math.max(2, placed.reach()) || Math.abs((at.y || 0) - (Number.isFinite(msg.y) ? msg.y : l.y)) > 1.5) { // (y: the floor it lies on, which only games know)
           send({ to: from, type: "away-notice", text: "You are too far away from it." });
           break;
         }
@@ -5843,7 +5843,7 @@ async function handle(from, msg) {
         const id = String(msg.id || ""), rot = Number(msg.rot) || 0;
         let x = Number(msg.x), z = Number(msg.z);
         if (!Number.isFinite(x) || !Number.isFinite(z)) throw new Error("Bad position.");
-        let y = Number.isFinite(Number(msg.y)) ? Math.max(0, Number(msg.y)) : undefined;
+        let y = Number.isFinite(Number(msg.y)) ? Number(msg.y) : undefined;
         const home = [...states.values()].find((sc) => sc.beings.has(id));
         const b = home?.beings.get(id);
         if (msg.turn && b?.walk) ({ x, z, y } = behave.where(b)); // only turned: it stays where it is seen
@@ -5863,7 +5863,7 @@ async function handle(from, msg) {
         requireDm(from);
         const key = String(msg.userId || "");
         const s = sessions.get(key);
-        const x = Number(msg.x), z = Number(msg.z), y = Math.max(0, Number(msg.y) || 0);
+        const x = Number(msg.x), z = Number(msg.z), y = Number(msg.y) || 0;
         if (!s) throw new Error("That character isn't in the game.");
         if (!Number.isFinite(x) || !Number.isFinite(z)) throw new Error("Bad position.");
         if (s.scene !== sceneOf(msg)) throw new Error(s.character.name + " is in another scene.");
@@ -7113,7 +7113,7 @@ function cleanPath(path) {
   for (const p of Array.isArray(path) ? path : []) {
     const x = Number(p?.[0]), z = Number(p?.[1]), y = Number(p?.[2]);
     if (!Array.isArray(p) || !Number.isFinite(x) || !Number.isFinite(z)) break;
-    out.push([x, z, Number.isFinite(y) ? Math.max(0, y) : 0]);
+    out.push([x, z, Number.isFinite(y) ? y : 0]);
   }
   return out;
 }
@@ -7344,7 +7344,7 @@ async function freeSpots(sc, list, from = null) {
   const msg = await askClient(sc, { type: "place-get", spots: list.map((p) => ({ x: r2(p.x), z: r2(p.z), y: r2(p.y), ...(from ? { from: [r2(from.x), r2(from.z), r2(from.y)] } : {}) })) }, 3000);
   return list.map((p, i) => {
     const a = msg?.spots?.[i];
-    return Array.isArray(a) && a.length === 3 && a.every(Number.isFinite) ? { ...p, x: a[0], z: a[1], y: Math.max(0, a[2]) } : p;
+    return Array.isArray(a) && a.length === 3 && a.every(Number.isFinite) ? { ...p, x: a[0], z: a[1], y: a[2] } : p;
   });
 }
 

@@ -224,6 +224,7 @@ there. "Target" notes below say where a job moves a part.
 - `client/tests/menu_check.gd`, run by `tools/check_menus.sh`: checks every GM
   control against `client/tests/menu_list.txt` and the rules in `docs/ui-rules.md`.
 - `client/tests/storey_check.tscn`: Shift+PgUp / PgDn, dragging out a light's reach, Recently used, recent servers.
+- `client/tests/below_check.tscn`: building below 0 with the GM's tools, saving, walking there. `tools/check_below.js` (`node tools/check_below.js`): the same in a player's and the GM's game with the whole rules bot.
 - `client/tests/controls_check.gd`, run by `tools/check_controls.sh <report> [--only=part] [--state=name]`:
   presses, picks, types and drags every one of those controls (players' windows too) with
   real input and writes down what each changed: scene, messages, windows, texts, and what a

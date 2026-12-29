@@ -360,7 +360,7 @@ function parseAction(op, line) {
           out.at = { x: num(a(i + 1), -1e9, 1e9, "X"), z: num(a(i + 2), -1e9, 1e9, "Z") };
           i += 3;
         } else if (k2 === "level") {
-          out.y = num(a(i + 1), 0, 1e9, "The level");
+          out.y = num(a(i + 1), -1e9, 1e9, "The level");
           i += 2;
         } else if (k2 === "count" && op === "spawn") {
           out.count = Math.round(num(a(i + 1), 1, 1e9, "The count"));
@@ -568,8 +568,8 @@ function cleanLogic(logic, known) {
     const name = String(c.name || "").trim();
     if (!name || seenNames.has(name.toLowerCase())) continue;
     seenNames.add(name.toLowerCase());
-    const y = isNum(c.y) ? Math.max(0, Math.round(c.y * 100) / 100) : 0;
-    checkpoints.push({ name, x: Math.round(c.x), z: Math.round(c.z), ...(y > 0 ? { y } : {}), ...(isNum(c.g) && c.g > 0 ? { g: Math.round(c.g) } : {}) });
+    const y = isNum(c.y) ? Math.round(c.y * 100) / 100 : 0;
+    checkpoints.push({ name, x: Math.round(c.x), z: Math.round(c.z), ...(y !== 0 ? { y } : {}), ...(isNum(c.g) && c.g > 0 ? { g: Math.round(c.g) } : {}) });
   }
   const triggers = [];
   const seenIds = new Set();

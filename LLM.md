@@ -102,7 +102,8 @@ has removed them. Delete the scene in the game to get them back with the next im
 - The map is centred on 0,0: Foundry's scene centre. Keep maps within about
   -100..100.
 - Levels: y in metres, ~3 per floor (room height + 0.5). Everything has an
-  optional `y`; missing = 0 (ground).
+  optional `y`; missing = 0 (ground). Below 0 = under the ground (cellars);
+  only an object's y of exactly -1 means "sits on the ground": write -1.001 for one at -1.
 - Angles (`facing`, `rot`) are radians; 0 faces -z (north).
 
 ## Scene data

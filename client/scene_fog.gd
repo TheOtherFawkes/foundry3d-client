@@ -409,7 +409,7 @@ func _floor_under(eye: Vector3) -> Dictionary:
 		if absf(s["y"] - base) < 0.05 and s["bb"].has_point(p) and Rooms.inside([s], p):
 			return {"base": base, "room": s["cap"], "storey": s["y"]} if f["in"] == 1 and _storey_on(s["y"]) else {}
 	for r in _squares:
-		if base < 0.05 and r.has_point(p):
+		if absf(base) < 0.05 and r.has_point(p):
 			return {"base": base, "room": fx.view.WALL_HEIGHT - GAP, "storey": 0.0} if f["in"] == 1 and _storey_on(0.0) else {}
 	var storey := 0.0 if fx.view._on_terrain(base) else base
 	return {"base": base, "room": INF, "storey": storey} if f["out"] == 1 and _storey_on(storey) else {}
@@ -478,10 +478,10 @@ func _look(q: int) -> void:
 		var room: Dictionary = v.rooms[s["room"]]
 		var y := float(s["y"])
 		_areas.append({"outer": s["outer"], "holes": s["holes"], "y": y, "bb": _bbox(s["outer"]),
-				"cap": float(room["h"]) - GAP if room["roof"] else INF, "ground": y < 0.01 or v._on_terrain(y)})
+				"cap": float(room["h"]) - GAP if room["roof"] else INF, "ground": absf(y) < 0.01 or v._on_terrain(y)})
 	_balconies = []
 	for g in v.grounds:
-		if float(g["y"]) > 0.01:
+		if absf(float(g["y"])) > 0.01:
 			_balconies.append({"outer": g["outer"], "holes": g["holes"], "y": float(g["y"]), "bb": _bbox(g["outer"])})
 	# Roof squares: neighbours along x become one strip.
 	_squares = []

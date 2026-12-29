@@ -16,6 +16,7 @@ const Rooms := preload("res://rooms.gd")
 const Areas := preload("res://areas.gd")
 const Stickers := preload("res://stickers.gd")
 const Footing := preload("res://footing.gd")
+const SceneView := preload("res://scene_view.gd")
 const WALL_HEIGHT := 2.0       # scene_view.gd WALL_HEIGHT: what one-square walls of old scenes are high
 const RIM := 3.0               # squares around the piece in which its ground runs over into the ground there
 const SAME := 0.01
@@ -123,7 +124,7 @@ static func joined(open: Dictionary, p: Dictionary, at: Vector2, turn: float, y:
 			out[k] = []
 	var pivot: Vector2 = p["pivot"]
 	var spin := spin_of(p, at, turn)
-	var level := y > SAME
+	var level := absf(y) > SAME
 	ground = ground and not level  # only the lowest storey has land
 	var fine := func(q, step := 0.01) -> Array:
 		var v: Vector2 = spin * _v(q)
@@ -241,7 +242,7 @@ static func joined(open: Dictionary, p: Dictionary, at: Vector2, turn: float, y:
 				i = have[key]
 			out["grounds"].append({"p": ring, "f": i, "y": 0.0, "u": 1})
 	for g in src["grounds"]:
-		if int(g.get("u", 0)) == 1 and not ground and float(g.get("y", 0.0)) < SAME:
+		if int(g.get("u", 0)) == 1 and not ground and absf(float(g.get("y", 0.0))) < SAME:
 			continue
 		var n: Dictionary = paint.call(g.duplicate(true), ["f"])
 		n["p"] = g["p"].map(fine3)
@@ -314,7 +315,7 @@ static func joined(open: Dictionary, p: Dictionary, at: Vector2, turn: float, y:
 		var c := square(spin * _v(e))
 		var high: float = up.call(e[5]) if e.size() > 5 else 0.0  # (in a carved cave)
 		var key := "%d,%d,%s,%s" % [c.x, c.y, e[2], high]
-		if level and high <= 0.0 or taken_squares.has(key):
+		if level and high == 0.0 or taken_squares.has(key):
 			left_out += 1
 			continue
 		taken_squares[key] = true
@@ -451,12 +452,12 @@ static func _object(o: Array, p: Dictionary, fine: Callable, up: Callable, turn:
 	n[3] = snappedf(wrapf(float(n[3]) - turn, -PI, PI), 0.00001)
 	n[5] = of["tex"].call(n[5])
 	n[6] = of["g"].call(n[6])
-	if float(n[8]) >= 0.0:
+	if float(n[8]) != -1.0:
 		# On hills it is put on the ground as it is now: the samples lie elsewhere, or there are other hills.
 		var stood: bool = uneven and not level and Footing.stands(str(o[0]), str(o[16]) if o.size() > 16 else "") and (o.size() < 22 or int(o[21]) == 0) \
 				and (o.size() < 16 or int(o[15]) == 0) and absf(float(o[8]) + (float(o[11]) if o.size() > 11 else 0.0) - (p["hills"].height_at(o[1], o[2]) if p["hills"] != null else 0.0)) < 0.25 \
 				and not _indoors(p, _v([o[1], o[2]]))
-		n[8] = up.call(n[8])
+		n[8] = SceneView.saved_level(up.call(n[8]))
 		if stood:
 			while n.size() < 21:
 				n.append(PROP_REST[n.size() - 3])
@@ -467,7 +468,7 @@ static func _object(o: Array, p: Dictionary, fine: Callable, up: Callable, turn:
 			n[13] = 0.0
 			n[21] = Footing.NOT_YET
 	elif level:
-		n[8] = up.call(0.0)
+		n[8] = SceneView.saved_level(up.call(0.0))
 	if n.size() > 9 and str(n[9]) != "":
 		n[9] = of["called"].call(str(n[9]))
 	if n.size() > 15:
@@ -479,7 +480,7 @@ static func _object(o: Array, p: Dictionary, fine: Callable, up: Callable, turn:
 
 static func _indoors(p: Dictionary, q: Vector2) -> bool:
 	if not p.has("floors"):
-		p["floors"] = Rooms.merge(p["scene"]["rooms"].filter(func(r): return float(r.get("y", 0.0)) < SAME).map(func(r):
+		p["floors"] = Rooms.merge(p["scene"]["rooms"].filter(func(r): return absf(float(r.get("y", 0.0))) < SAME).map(func(r):
 			return {"pts": PackedVector2Array(r["p"].map(_v)), "cut": int(r.get("cut", 0)) == 1}))
 	return Rooms.inside(p["floors"], q)
 

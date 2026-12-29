@@ -252,7 +252,7 @@ func _ground_brush(at: Vector2, y: float, only_floors: bool) -> Dictionary:
 	var g = dm.ground_tools
 	var part: Array = g.spot(at)
 	var box: Rect2 = Regions.box(part)
-	if only_floors and y > 0.01:
+	if only_floors and absf(y) > 0.01:
 		var on: Array = []
 		for s in view.floor_shapes_at(y):
 			if Areas.bbox(s["outer"]).intersects(box):
@@ -260,13 +260,13 @@ func _ground_brush(at: Vector2, y: float, only_floors: bool) -> Dictionary:
 		part = Regions.common(part, on)
 	if view.paint_ok.is_valid() and dm.tool != "smooth":
 		return _masked(part, y)
-	if only_floors and y > 0.01:
+	if only_floors and absf(y) > 0.01:
 		pass
 	elif g.shape_list.selected == 1:
 		return {"floors": [{"rect": box, "y": y}]}
 	elif not g.on_grid():
 		return _spot(at, box.size.x / 2.0, y, 1)
-	return {} if part.is_empty() else {"floors": [{"shapes": part, "g": 0.5 if g.on_grid() and y < 0.01 else clampf(box.size.x / 100.0, 0.005, 0.25), "y": y}]}
+	return {} if part.is_empty() else {"floors": [{"shapes": part, "g": 0.5 if g.on_grid() and absf(y) < 0.01 else clampf(box.size.x / 100.0, 0.005, 0.25), "y": y}]}
 
 
 func _cells_rect(c: Vector2i, lo: int, n: int, y: float) -> Dictionary:
@@ -653,7 +653,7 @@ func _lay(mi: MeshInstance3D, f: Dictionary) -> void:
 	m.set_shader_parameter("look", int(f.get("look", 0)))
 	var low := y
 	var high := y
-	var hills: bool = y < 0.01 and not (view.terrain.top == 0.0 and view.terrain.bottom == 0.0 and view._terrain_shapes().all(func(sh): return absf(float(sh["y"])) < 0.01))
+	var hills: bool = absf(y) < 0.01 and not (view.terrain.top == 0.0 and view.terrain.bottom == 0.0 and view._terrain_shapes().all(func(sh): return absf(float(sh["y"])) < 0.01))
 	m.set_shader_parameter("hills", hills)
 	if hills:
 		var nx := clampi(ceili(rect.size.x / 0.25) + 1, 2, HEIGHTS)

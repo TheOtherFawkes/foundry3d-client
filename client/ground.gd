@@ -46,7 +46,7 @@ func lay(area: Array, spec, y: float, keep_rooms := false) -> Rect2:
 func showing(area: Array, y: float, sh: Dictionary) -> Array:
 	var box := Regions.box(area)
 	var layers: Array = []
-	var specs := {"": view.base if y < SAME else null}
+	var specs := {"": view.base if absf(y) < SAME else null}
 	if sh.is_empty():
 		for u in [true, false]:
 			for g in view.grounds:
@@ -97,7 +97,7 @@ func soften(area: Array, y: float, sh: Dictionary, spec) -> void:
 	if masked:
 		# What shows there now may fade, whatever the mask says of it.
 		if spec == null:
-			spec = view.rooms[sh["room"]]["f"] if not sh.is_empty() else (view.base if y < SAME else {})
+			spec = view.rooms[sh["room"]]["f"] if not sh.is_empty() else (view.base if absf(y) < SAME else {})
 		mask = mask_for(spec)
 		# (edges between other textures beside it stay as they are)
 		var near := Regions.grown(area, w / view.SoftEdges.TAPER + SAME)
@@ -176,7 +176,7 @@ func erase(area: Array, y: float, keep_rooms := false) -> Rect2:
 
 # The rooms the ground of level y goes around: on the ground storey those standing on the terrain.
 func _rooms_at(y: float, box: Rect2) -> Array:
-	var all: Array = view._terrain_shapes() if y < SAME else view.shapes_at(y)
+	var all: Array = view._terrain_shapes() if absf(y) < SAME else view.shapes_at(y)
 	return all.filter(func(sh): return view._shape_box(sh).intersects(box))
 
 

@@ -79,7 +79,7 @@ function clean(raw, was = null) {
   const src = raw && typeof raw === "object" ? raw : {};
   const old = was || DEFAULTS;
   const n = (v, or, least) => (isNum(v) && v >= least ? v : or);
-  const point = (p) => (Array.isArray(p) && isNum(p[0]) && isNum(p[1]) ? [r2(p[0]), r2(p[1]), r2(Math.max(0, isNum(p[2]) ? p[2] : 0))] : null);
+  const point = (p) => (Array.isArray(p) && isNum(p[0]) && isNum(p[1]) ? [r2(p[0]), r2(p[1]), r2(isNum(p[2]) ? p[2] : 0)] : null);
   const bit = (v, or) => (v === undefined ? or : v ? 1 : 0);
   const f = src.flee && typeof src.flee === "object" ? src.flee : {};
   return {

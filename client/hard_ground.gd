@@ -80,7 +80,7 @@ func set_areas(areas: Array) -> void:
 			box = r if map.is_empty() else box.merge(r)
 			if not map.has(c):
 				map[c] = []
-			map[c].append([float(a.get("f", 1.0)), own[c], y < 0.01])
+			map[c].append([float(a.get("f", 1.0)), own[c], absf(y) < 0.01])
 			var ends := [Vector2i(1, 0), Vector2i(0, 1), Vector2i(-1, 0), Vector2i(0, -1)].map(func(d): return 0.0 if own.has(c + d) else 1.0)
 			draw.append([Vector3(c.x, own[c], c.y), Color(ends[0], ends[1], ends[2], ends[3]), SHOWN if bool(a.get("show", false)) else HIDDEN])
 	var mm := _mesh.multimesh

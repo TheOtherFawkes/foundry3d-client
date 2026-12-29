@@ -236,7 +236,7 @@ func data() -> Array:
 		for key in t["cells"]:
 			if not t["_h"].has(key):
 				var p := Vector2(int(str(key).get_slice(",", 0)), int(str(key).get_slice(",", 1)))
-				var h: float = dm.view.terrain_y(p) if y < 0.01 else dm.view.hollow.floor_at(p, y)
+				var h: float = dm.view.terrain_y(p) if absf(y) < 0.01 else dm.view.hollow.floor_at(p, y)
 				if t["cells"][key] is float:
 					h = dm.view.hollow.near(p, t["cells"][key], 1.0)
 					h = h if h > -INF else t["cells"][key]

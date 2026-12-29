@@ -30,13 +30,13 @@ function cleanJoins(raw) {
 // How places of the saved scene come to where its entry says: { at([x, z, y]), turn }.
 function way(j) {
   const c = Math.cos(j.t), s = Math.sin(j.t);
-  return { turn: j.t, at: ([x, z, y]) => [r2((x - j.px) * c - (z - j.pz) * s + j.x), r2((x - j.px) * s + (z - j.pz) * c + j.z), r2(Math.max(0, (y || 0) + j.y))] };
+  return { turn: j.t, at: ([x, z, y]) => [r2((x - j.px) * c - (z - j.pz) * s + j.x), r2((x - j.px) * s + (z - j.pz) * c + j.z), r2((y || 0) + j.y)] };
 }
 
 // From where entry a says to where entry b says.
 function between(a, b) {
   const c = Math.cos(b.t - a.t), s = Math.sin(b.t - a.t);
-  return { turn: b.t - a.t, at: ([x, z, y]) => [r2((x - a.x) * c - (z - a.z) * s + b.x), r2((x - a.x) * s + (z - a.z) * c + b.z), r2(Math.max(0, (y || 0) + b.y - a.y))] };
+  return { turn: b.t - a.t, at: ([x, z, y]) => [r2((x - a.x) * c - (z - a.z) * s + b.x), r2((x - a.x) * s + (z - a.z) * c + b.z), r2((y || 0) + b.y - a.y)] };
 }
 
 function behaviour(text, to, names) {

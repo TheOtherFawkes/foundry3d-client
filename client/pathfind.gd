@@ -79,7 +79,11 @@ func _find_storeys() -> void:
 # 0, at any height; a floor above another floor there is a level of its own.
 func _key(p: Vector2, y: float) -> float:
 	if view._on_terrain(y):
+		if y < -0.01 and view.terrain.height_at(p.x, p.y) - y > SceneView.HEAD_ROOM:
+			return snappedf(y, 0.01)  # under the ground
 		for sh in view.shapes:
+			if float(sh["y"]) < -0.01 and (not view._on_terrain(float(sh["y"])) or view._buried(sh)):
+				continue  # a cellar: what stands on the ground above it is on the ground storey all the same
 			if float(sh["y"]) < y - SceneView.STEP_UP and SceneView.Rooms.inside([sh], p):
 				return snappedf(y, 0.01)
 		return 0.0
@@ -101,6 +105,10 @@ func _level_at(q: Vector3) -> float:
 		var y := float(sh["y"])
 		if y > best and y <= q.y + SceneView.STEP_UP and SceneView.Rooms.inside([sh], at):
 			best = y
+	if best < -0.01 and best > -INF:
+		var ground: float = view.terrain.height_at(at.x, at.y)
+		if best < ground - 0.01 and q.y + SceneView.STEP_UP >= ground:
+			return 0.0  # on the ground over a cellar
 	return _key(at, best) if best > -INF else 0.0
 
 
@@ -336,6 +344,7 @@ static func _quarters(r: Rect2) -> Array:
 # in them the other.
 func _sources(list: Array) -> Array:
 	var out: Array = []
+	var g := list.find(0.0)  # the ground storey.
 	for k in list:
 		out.append([[], []])
 	var floors_of: Array = []  # per level: the outlines that have a floor
@@ -352,10 +361,10 @@ func _sources(list: Array) -> Array:
 	# The ground storey is ground everywhere.
 	var land := _open_land()
 	_land = SceneView.Areas.bbox(land).grow(-1.0)
-	out[0][0].append(_ring(land))
-	holes[0] = []
+	out[g][0].append(_ring(land))
+	holes[g] = []
 	for i in list.size():
-		if i > 0:
+		if i != g:
 			for o in floors_of[i]:
 				out[i][0].append(_ring(o))
 		# A hole counts where no other floor lies in it.
@@ -391,7 +400,7 @@ func _sources(list: Array) -> Array:
 	for w in view.walls.values():
 		var c := Vector2(float(w["x"]), float(w["z"]))
 		var d := Vector2(0.5, 0) if w["axis"] == "x" else Vector2(0, 0.5)
-		out[0][1].append(_box(c - d, c + d, half, half))
+		out[g][1].append(_box(c - d, c + d, half, half))
 	var flat: bool = view.terrain.top == view.terrain.bottom
 	# Solid objects: boxes turned with the object.
 	for o in view.props.values():
@@ -797,7 +806,7 @@ func _search(start: Array, goal: Vector2, through_locked: bool) -> Dictionary:
 				var n := ceili(last.distance_to(m) / 0.5)
 				for k in range(1, n):
 					pts.append(_from_map(last.lerp(m, float(k) / n)))
-			elif i > 0 and float(_levels[level]) < 0.01 and view.terrain != null and roundi(last.x / _gap) == level:
+			elif i > 0 and absf(float(_levels[level])) < 0.01 and view.terrain != null and roundi(last.x / _gap) == level:
 				# Over hills too, but only where they aren't as high as a straight line: the turn's movement goes by height
 				# (difficult ground).
 				var a := _from_map(last)

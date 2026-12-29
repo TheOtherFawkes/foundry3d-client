@@ -44,6 +44,7 @@ func _servers() -> void:
 
 
 func _storeys() -> void:
+	dm.builder.height_spin.value = 2.0
 	dm._set_tool("select")
 	v.apply_data(v.to_data(), v.to_data().merged({"rooms": [{"p": [[-2, -2], [2, -2], [2, 2], [-2, 2]], "h": 2.0, "f": 0, "w": 0, "b": [0, 1]}]}, true), true)
 	await _wait(10)
@@ -63,11 +64,13 @@ func _storeys() -> void:
 	await _press(KEY_PAGEDOWN)
 	_is("and down again", is_equal_approx(v.rooms[0]["y"], 0.0) and is_equal_approx(v.props[id]["y"], 0.0) and is_equal_approx(v.lights[0]["y"], 0.0))
 	await _press(KEY_PAGEDOWN)
-	_is("not below the ground", is_equal_approx(v.rooms[0]["y"], 0.0))
+	_is("and a storey below the ground", is_equal_approx(v.rooms[0]["y"], -2.0) and is_equal_approx(v.props[id]["y"], -2.0) and is_equal_approx(v.lights[0]["y"], -2.0))
+	await _press(KEY_PAGEUP)
+	_is("up again from there", is_equal_approx(v.rooms[0]["y"], 0.0) and is_equal_approx(v.props[id]["y"], 0.0) and is_equal_approx(v.lights[0]["y"], 0.0))
 	dm.builder.show_pick({"t": "prop", "i": id})
 	await _press(KEY_PAGEUP)
 	_is("the table alone goes up: %s" % [v.props[id]["y"]], float(v.props[id]["y"]) > 1.5)
-	for k in 3:
+	for k in 5:  # (five moves)
 		await dm.undo_step(false)
 	await _wait(5)
 	var now: Dictionary = v.to_data()

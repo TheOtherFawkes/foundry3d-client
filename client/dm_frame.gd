@@ -209,6 +209,7 @@ func _build_line() -> void:
 	var h := SpinBox.new()
 	h.suffix = "m"
 	h.max_value = dm.SceneView.MAX_LEVEL
+	h.allow_lesser = true  # below the ground too
 	h.step = 0.01
 	h.custom_arrow_step = 0.5
 	h.get_line_edit().focus_mode = Control.FOCUS_CLICK

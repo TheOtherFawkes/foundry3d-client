@@ -184,12 +184,12 @@ func _look_around() -> void:
 		_walls.append([Vector2(w["x"], w["z"]) - half, Vector2(w["x"], w["z"]) + half, 0.0, v.WALL_HEIGHT])
 	_planes = []
 	for s in v.shapes:
-		if float(s["y"]) > 0.01:
+		if absf(float(s["y"])) > 0.01:
 			_add_plane(float(s["y"]), s["outer"], s["holes"])
 		if v.rooms[s["room"]]["roof"]:
 			_add_plane(float(s["y"]) + float(v.rooms[s["room"]]["h"]), s["outer"], s["holes"])
 	for g in v.grounds:
-		if float(g["y"]) > 0.01:
+		if absf(float(g["y"])) > 0.01:
 			_add_plane(float(g["y"]), g["outer"], g["holes"])
 	for r in v.roofs.values():
 		var at := Vector2(r["x"], r["z"])

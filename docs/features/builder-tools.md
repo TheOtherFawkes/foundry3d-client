@@ -130,5 +130,16 @@ Part of the developer brief; `CLAUDE.md` is the overview and lists the other fil
 
 - **Owner's words:** "Height is the biggest trouble maker at the moment"; the GM chooses for every placing tool.
 - `dm_mode.gd on_level` (row `level_row`, `_build_level_row`): asked by `_place_point`, `_effect_point`, `_object_point`, `_on_cave_level`, `_placement`, `_creature_spot`, `_item_spot`, `_square_height`. A new placing tool goes through one of these. Difficult ground keeps its own storey.
-- On the build level = `_surface_point`: the ground on the ground storey, the level's plane higher up.
+- On the build level = `_surface_point`: the ground on the ground storey, the level's plane higher up; below 0 the plane when the ground is hidden or one looks from under it (see "Building below 0").
 - Effects go on whatever faces up under the mouse (`_effect_point`, `surface_hit`) and keep that height; 0 = on the ground, which they follow. They still sit in the middle of their square.
+
+### Building below 0 (owner ask, built 2026-12-29, awaiting the owner's test)
+
+- Levels run from `-MAX_LEVEL` to `MAX_LEVEL` (`scene_view.gd`). "The ground storey" is only the level at 0: conditions ask `absf(y) < 0.01`, never `y < 0.01`.
+- **An object's height in the scene data** (`props`, place 8): exactly -1 = sits on the ground. One that really is at -1 is written as -1.001 (`SceneView.saved_level`; the bot's `cleanScene` keeps it). In the game "no height given" is `-INF` (`add_prop`, `_placement`, `_send_move`).
+- **Walking:** `ground_at` asks `_highest_at` twice, first for what lies below 0. The floors and stairs there count for a body whose feet are below the ground, and stairs that lead below 0 also for one at their upper end. Over a cellar one stays on the ground.
+- **A cellar** (`_buried`: the ground around is nearer to its ceiling than to its floor) doesn't cut the ground above it. A floor less deep in dug-out ground does, as before.
+- **Hide above** on a level lower than all the ground hides the ground too (`show_levels`), and the tools then work on the level's plane.
+- `pathfind.gd`: a floor under the ground has its own key; the ground storey is the key 0.0, no longer the first of the list.
+- Not below 0: carved caves and the Carve tool (`carved.gd` levels), floors of a 3D model as scene, the generator. The ground doesn't open by itself over stairs: one walks through it. Dig it out with Terrain to have a hole. From below the ground isn't drawn, so a cellar without a roof shows the sky.
+- Checks: `client/tests/below_check.tscn`, `node tools/check_below.js`.
