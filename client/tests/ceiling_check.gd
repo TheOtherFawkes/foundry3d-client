@@ -161,7 +161,7 @@ func _room(rough: float) -> void:
 	await _shot(what + "_up")
 	for i in 30:
 		dm._zoom_at(Vector2(800, 450), 1.15)
-	_is(what + ": zooming out stays above the ground (camera %.2f)" % dm.camera.position.y, dm.camera.position.y > 0.1)
+	_is(what + ": zooming out goes on, also under the ground (camera %.2f)" % dm.camera.position.y, dm.camera.position.y < 0.0 and dm.cam_pitch < 0.0)
 
 
 func _ceil(with: String, o: Dictionary, rough: float) -> void:
