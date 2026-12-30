@@ -93,6 +93,7 @@ Part of the developer brief; `CLAUDE.md` is the overview and lists the other fil
   The result was saved and sent to the players at once, as every change is.
 - **Now:** `dm.standing()` waits until nothing is being built (`view.scene_loading`). Undo, redo, placing a building, Generate, adding a scene and "Vehicle or mount" call it before they read or change the scene. `undo_mark`, `undo_commit` and what records changes without a step of their own do nothing until then. Whatever reads or replaces the whole scene has to call it too.
 - What the GM changes by hand while something is being built belongs to that step.
+- Saving waits too. If another scene was opened meanwhile, nothing is saved and the status line says so (the counter `opened`); before, that scene was saved under the first one's name. A build the GM only stopped: the scene as it was before is saved.
 - A new login begins with an empty history; a drag that is cut off by Play as is a step of its own.
 - A scene without lighting of its own has the base light 0 from the start (it was the word "dark", which came back as 0, so Reload scene threw the undo steps away).
 - Check: `tests/undo_load_check.tscn` (`--headless`): 32 situations; 15 of them fail without this.

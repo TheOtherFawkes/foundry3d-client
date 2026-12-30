@@ -377,6 +377,31 @@ func _stopped() -> void:
 	ended += 1
 
 
+func _saved_late() -> void:
+	# Another scene is opened while the save still waits: it isn't saved under the first one's name.
+	await _open(_world(3000, 8))
+	dm.start_stamp(_house())
+	await _click(Vector2.ZERO)
+	ok("a building is going up before the save", v.scene_loading)
+	dm.save_pending = ""
+	dm._save_named("first")
+	await _open(_world(3, 1))
+	await _over()
+	ok("the other scene isn't saved under the first one's name", dm.save_pending == "", dm.save_pending)
+	# The GM only stops the build: the scene as it was before is saved.
+	await _open(_world(100, 2))
+	dm.start_stamp(_house())
+	await _click(Vector2.ZERO)
+	ok("a building is going up again", v.scene_loading)
+	dm._save_named("second")
+	await _esc()
+	await _over()
+	ok("after Esc the scene is saved as it was", dm.save_pending == "second" and dm.save_pending_state["scene"]["props"].size() == 100, dm.save_pending)
+	dm.save_pending = ""
+	dm._stop_stamp()
+	ended += 1
+
+
 func _check() -> void:
 	v = dm.view
 	await _opened()
@@ -387,4 +412,5 @@ func _check() -> void:
 	await _played()
 	await _many()
 	await _stopped()
-	ok("every part ran to its end", ended == 8, ended)  # (a script error stops one)
+	await _saved_late()
+	ok("every part ran to its end", ended == 9, ended)  # (a script error stops one)

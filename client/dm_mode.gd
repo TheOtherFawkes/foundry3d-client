@@ -4132,7 +4132,13 @@ func _on_save() -> void:
 # message bigger than 64 KB never left this computer. then_show: show it to the
 # players once the bot confirms the save ("scene-saved").
 func _save_named(n: String, then_show := false) -> void:
+	var here := opened
 	await standing()  # (not half a scene)
+	if opened != here:  # what is in the view now isn't what was to be saved
+		name_note = ""
+		after_save = Callable()
+		_status("'%s' wasn't saved: another scene was opened before it was finished." % n)
+		return
 	var data := view.to_data()
 	if _model_first(data, _save_named.bind(n, then_show)):
 		return
