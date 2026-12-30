@@ -228,16 +228,27 @@ static func _opened(w, window_id: String, rect: Rect2i) -> void:
 		w.set_meta("kept", window_id)
 		w.visibility_changed.connect(_on_window.bind(w))
 		w.tree_exiting.connect(_on_window.bind(w, true))
+		var timer := Timer.new()
+		timer.one_shot = true
+		timer.wait_time = 0.5
+		w.add_child(timer, false, Node.INTERNAL_MODE_BACK)
+		timer.timeout.connect(_store.bind(w))
+		w.size_changed.connect(timer.start)
 
 
 # Closed (or the game ends): what the player made of it is kept.
 static func _on_window(w: Window, going := false) -> void:
 	if w.visible and not going or not w.has_meta("opened"):
 		return
-	if w.get_meta("opened") != [w.position, w.size]:
+	_store(w)
+	w.remove_meta("opened")
+
+
+# Sized or moved by hand since it opened: saved, so that it is kept even when the game ends by force.
+static func _store(w: Window) -> void:
+	if w.has_meta("opened") and w.get_meta("opened") != [w.position, w.size]:
 		all()[w.get_meta("kept")] = {"x": w.position.x, "y": w.position.y, "w": w.size.x, "h": w.size.y}
 		save_all()
-	w.remove_meta("opened")
 
 
 # A popup opens where its button is: only its size is remembered. Call it once.

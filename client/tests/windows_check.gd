@@ -29,6 +29,7 @@ func _ready() -> void:
 	await _gm()
 	await _own()
 	await _godots()
+	await _browsers()
 	await _room()
 	print("WINDOWS CHECK: %d problems" % bad)
 	get_tree().quit(1 if bad > 0 else 0)
@@ -386,6 +387,61 @@ func _godots() -> void:
 	await _godot_room()
 	p.reset_layout()
 	_ok("Reset layout: all sizes gone", GameWindow.all().is_empty())
+
+
+# The browsers, sized by hand: they open as big again, also after the game was closed.
+func _browsers() -> void:
+	var dm = m.dm
+	var opens := {
+		"Browse": func():
+			dm.library.browse()
+			return dm.library._viewer,
+		"Clutter": func():
+			dm.generator._edit_clutter()
+			return dm.generator._clutter,
+		"Sounds": func():
+			dm.mixer.picker.open("")
+			return dm.mixer.picker,
+	}
+	var ids := {"Browse": "gm.browse", "Clutter": "gm.clutter", "Sounds": "gm.sounds"}
+	for what: String in opens:
+		var w: Window = opens[what].call()
+		await _wait(8)
+		var r := Rect2(w.position, w.size)
+		await _drag(r.end + Vector2(2, 2), r.end + Vector2(-118, -78))
+		var size: Vector2i = w.size
+		_ok(what + ": its corner sizes it", _near(size.x, r.size.x - 120) and size.y < r.size.y - 40.0, [r.size, size])
+		await get_tree().create_timer(0.8).timeout
+		GameWindow._all = null  # (the game was ended by force: only what stands in the file is left)
+		_ok(what + ": saved while it is open", _near(float(GameWindow.all().get(ids[what], {}).get("w", 0.0)), size.x), GameWindow.all())
+		w.hide()
+		await _wait(8)
+		GameWindow._all = null
+		opens[what].call()
+		await _wait(8)
+		_ok(what + ": opens as big again", w.size == size, [size, w.size])
+		w.hide()
+		await _wait(8)
+	p.reset_layout()
+	var key: String = p._slot_key()
+	p.slots[key] = ["", "", "", ""]
+	p.floats[key] = [{"id": "dm.library", "x": 300.0, "y": 100.0}]
+	p._layout_slots()
+	await _wait(8)
+	var r: Rect2 = p.float_frames["dm.library"]["frame"].get_global_rect()
+	await _drag(r.end + Vector2(2, 2), r.end + Vector2(82, 62))
+	var big: Vector2 = p.float_frames["dm.library"]["frame"].size
+	_ok("Library: its corner sizes it", _near(big.x, r.size.x + 80) and _near(big.y, r.size.y + 60), [r.size, big])
+	p.close_window("dm.library")
+	await _wait(8)
+	p.places = {}
+	p.floats = {}
+	p._load()
+	p.open_window("dm.library")
+	await _wait(8)
+	var now: Vector2 = p.float_frames["dm.library"]["frame"].size if p.float_frames.has("dm.library") else Vector2.ZERO
+	_ok("Library: opens as big again", now.is_equal_approx(big), [big, now])
+	p.reset_layout()
 
 
 # ---------------- Contents use the room ----------------
