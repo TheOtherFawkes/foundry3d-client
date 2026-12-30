@@ -96,6 +96,20 @@ Part of the developer brief; `CLAUDE.md` is the overview and lists the other fil
 - A scene without lighting of its own has the base light 0 from the start (it was the word "dark", which came back as 0, so Reload scene threw the undo steps away).
 - Check: `tests/undo_load_check.tscn` (`--headless`): 32 situations; 15 of them fail without this.
 
+### A way out of large builds (owner report: 500 m area, cancelled, then 100 m: "the client crashed"; built 2026-12-30, awaiting the owner's test)
+
+- **What was wrong:** the game didn't crash, it stood still for ever. The game's own log of that evening simply ends in the middle of building, without an error. Two threads waited for each other: breaking off a load (another map, Ctrl+Z, opening a scene) made the main thread wait for the background tasks of that load, while one of those waited for an answer of the graphics card (`mesh.get_faces()` and the like), which only the main thread serves. It never shows with `--headless`, because nothing has to be asked of a graphics card there.
+- **Now:** `scene_warm.gd wait_for(task, group)` waits and serves the graphics card meanwhile (`RenderingServer.force_sync`). Whatever stops the main thread for a background task that reads or makes models uses it, never `WorkerThreadPool.wait_for_...` directly.
+- The second stop: Generate worked in the main thread (7 s for 500 m, a minute and more with trees close together). It runs in the background now (`dm_generator.gd _generate`), so it must not fill shared lists such as `Models._cache`: what it measures is read beforehand (`KIT_PARTS`: the parts of village houses).
+- **Stop button and Esc:** they stand in the middle, below "Making the map ..." or "Loading scene ...". They stop Generate, a building being put down, and a big undo, redo or added scene. The scene is then exactly what it was before, also in the undo history. What waited for that build is called off with it.
+  - `dm_mode.gd build(data, back)` builds a scene as something that can be stopped, `stop_build()` stops it; `scene_view.gd load_stop` is what the button calls. Opening a scene has no Stop.
+  - While a map is still being made, `Gen.stopped` ends the long loops of `land_gen.gd`. The other kinds of map finish their work first ("Stopping ...").
+- Generate again while a map is still being made: only the last one is built. While one is being built: the next waits for it, as before.
+- Another scene opened meanwhile: the map is left out. Play as meanwhile: it waits until the GM is back.
+- Save as and Play as wait until the scene stands; they could take half of it.
+- No size limit and no refusal.
+- Checks: `tests/wait_check.tscn` (needs `xvfb-run`: without the change it freezes every time), `tests/undo_load_check.tscn` (`_stopped`), and to measure `tests/big_land_bench.tscn -- --land=500`, or `--soak=30` for many maps broken off at random moments.
+
 ### Which floor something is on (owner reports, built 2026-12-26, awaiting the owner's test)
 
 - **Owner's words:** in carved caves creatures and items "are always on the bottom of the world. X and Y position are perfect. It's the Z position that constantly breaks"; "When GM moving an creature or vehicle using the left mouse button, it shouldn't walk there like with the right mouse button, it should teleport there."

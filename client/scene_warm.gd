@@ -134,10 +134,22 @@ func many(jobs: Array, work: Callable, done: Callable) -> void:
 			done.call(j, r), false)
 
 
+# Waits for a task of the WorkerThreadPool. It may itself wait for the graphics card, which only the main thread
+# serves: so that goes on meanwhile, or both would wait for ever.
+static func wait_for(task: int, group := false) -> void:
+	while not (WorkerThreadPool.is_group_task_completed(task) if group else WorkerThreadPool.is_task_completed(task)):
+		RenderingServer.force_sync()
+		OS.delay_usec(200)
+	if group:
+		WorkerThreadPool.wait_for_group_task_completion(task)
+	else:
+		WorkerThreadPool.wait_for_task_completion(task)
+
+
 # Something else changes the scene now: what is worked out from it ends first.
 func stop() -> void:
 	if _task >= 0:
-		WorkerThreadPool.wait_for_group_task_completion(_task)
+		wait_for(_task, true)
 		_task = -1
 
 

@@ -103,8 +103,12 @@ static func make(o: Dictionary) -> Dictionary:
 	_place_water(o, rng, land)
 	_place_clearings(o, rng, land)
 	_heights(o, rng, land)
+	if Gen.stopped:
+		return {"scene": scene, "rooms": 0, "wanted": 0, "land": land}
 	_make_trails(o, rng, land)
 	land.ter._changed()
+	if Gen.stopped:
+		return {"scene": scene, "rooms": 0, "wanted": 0, "land": land}
 
 	# What the ground is made of; later ones lie on the ones before.
 	var woods := _woods(o, rng, land)
@@ -112,6 +116,8 @@ static func make(o: Dictionary) -> Dictionary:
 	_cover(scene, o, land, "woods", 1, func(p: Vector2) -> bool: return woods.has(Vector2i(p.floor())))
 	_cover(scene, o, land, "steep", 2, func(p: Vector2) -> bool: return land.slope(p) > STEEP)
 	_cover(scene, o, land, "shore", 3, func(p: Vector2) -> bool: return land.to_shore(p) < 0.7)
+	if Gen.stopped:
+		return {"scene": scene, "rooms": 0, "wanted": 0, "land": land}
 	var area: Array = []
 	var pw: float = o["hall_w"]
 	for t: PackedVector2Array in land.trails:
@@ -135,6 +141,8 @@ static func make(o: Dictionary) -> Dictionary:
 	var spawn := _spawn(land)
 	land.taken[Vector2i((spawn / 2.0).floor())] = [[spawn, 1.5]]
 	var trees := _plant(scene, o, rng, land, woods)
+	if Gen.stopped:
+		return {"scene": scene, "rooms": 0, "wanted": 0, "land": land}
 	Gen._clear_lines(scene, 0, land.trails)
 	scene["terrain"] = land.ter.to_data()
 	if scene["terrain"].is_empty():
@@ -233,6 +241,8 @@ static func _heights(o: Dictionary, rng: RandomNumberGenerator, land: Land) -> v
 	var flat: float = o["valleys"] * 0.9
 	var level: Array = land.clear.map(func(c): return _hill(ter.heights[land.index(c[0])], flat) * high * smoothstep(0.0, bank, land.to_shore(c[0])))
 	for j in ter.used.y:
+		if Gen.stopped:
+			return
 		for i in ter.used.x:
 			var k: int = j * ter.w + i
 			var p: Vector2 = ter.origin + Vector2(i, j) * ter.cell
@@ -274,6 +284,8 @@ static func _find_shores(land: Land, most: float) -> void:
 		var reach := maxf(r * 1.5, least) + most
 		var far := {}    # sample -> how far from the middle
 		for n in maxi(spots.size() - 1, 1):
+			if Gen.stopped:
+				return
 			var s := spots[n]
 			var e := spots[mini(n + 1, spots.size() - 1)]
 			var a := ((s.min(e) - Vector2(reach, reach) - ter.origin) / ter.cell).ceil().max(Vector2.ZERO)
@@ -310,6 +322,8 @@ static func _make_trails(o: Dictionary, rng: RandomNumberGenerator, land: Land) 
 	whim.seed = rng.randi()
 	whim.frequency = 1.0 / 9.0
 	for z in range(grid.region.position.y, grid.region.end.y):
+		if Gen.stopped:
+			return
 		for x in range(grid.region.position.x, grid.region.end.x):
 			var p := Vector2(x, z)
 			var v := 1.0 + 2.5 * (whim.get_noise_2dv(p) + 1.0) + land.slope(p) * 12.0
@@ -328,6 +342,8 @@ static func _make_trails(o: Dictionary, rng: RandomNumberGenerator, land: Land) 
 	var first := rng.randi_range(0, 3)
 	var stops: Array = land.clear.map(func(c): return c[0])
 	for i in o["trails"]:
+		if Gen.stopped:
+			return
 		var side: int = (first + [0, 1, 3, 2][i % 4]) % 4
 		var from: Vector2 = _at_edge(rng, all, side)
 		var via: Array = [from]
@@ -449,6 +465,8 @@ static func _woods(o: Dictionary, rng: RandomNumberGenerator, land: Land) -> Dic
 	var all: Array = []
 	var box := land.box.grow(land.rim * 0.4)
 	for z in range(floori(box.position.y), ceili(box.end.y)):
+		if Gen.stopped:
+			return out
 		for x in range(floori(box.position.x), ceili(box.end.x)):
 			var p := Vector2(x + 0.5, z + 0.5)
 			if land.to_shore(p) < 1.2 or land.clear.any(func(c): return c[0].distance_to(p) < c[1]):
@@ -474,6 +492,8 @@ static func _cover(scene: Dictionary, o: Dictionary, land: Land, key: String, nu
 	var label := PackedInt32Array()
 	label.resize(nx * nz)
 	for z in nz:
+		if Gen.stopped:
+			return
 		for x in nx:
 			if where.call(at + Vector2(x + 0.5, z + 0.5) * step):
 				label[z * nx + x] = 1
@@ -519,6 +539,8 @@ static func _plant(scene: Dictionary, o: Dictionary, rng: RandomNumberGenerator,
 	var gap: float = maxf(o["trees"] / Models.SQUARE, 0.4)
 	var box := land.box.grow(land.rim * 0.4)
 	for z in ceili(box.size.y / gap):
+		if Gen.stopped:
+			return trees
 		for x in ceili(box.size.x / gap):
 			var p := box.position + Vector2(x + rng.randf_range(0.1, 0.9), z + rng.randf_range(0.1, 0.9)) * gap
 			var deep = woods.get(Vector2i(p.floor()))
@@ -528,11 +550,15 @@ static func _plant(scene: Dictionary, o: Dictionary, rng: RandomNumberGenerator,
 				trees += 1
 	var in_woods := woods.keys()
 	for k in int(in_woods.size() * full * AR.num(th, "undergrowth_density")):
+		if Gen.stopped:
+			return trees
 		var c: Vector2i = in_woods[rng.randi_range(0, in_woods.size() - 1)]
 		put.call("undergrowth", Vector2(c) + Vector2(rng.randf(), rng.randf()), 0.3)
 	# Rocks lie in groups, a large one with smaller ones around it, most of them on slopes.
 	var groups := int(squares * float(o["rocks"]) * AR.num(th, "rocks_density"))
 	for k in groups:
+		if Gen.stopped:
+			return trees
 		var c := Vector2.ZERO
 		for attempt in 6:
 			c = land.box.position + Vector2(rng.randf(), rng.randf()) * land.box.size
@@ -550,9 +576,13 @@ static func _plant(scene: Dictionary, o: Dictionary, rng: RandomNumberGenerator,
 				edge.append(land.spot(k))
 		if not edge.is_empty():
 			for k in int(edge.size() * land.ter.cell * land.ter.cell * full * AR.num(th, "shore_density")):
+				if Gen.stopped:
+					return trees
 				put.call("shore", edge[rng.randi_range(0, edge.size() - 1)] + Vector2(rng.randf() - 0.5, rng.randf() - 0.5) * 0.6, 0.25)
 	# The open land.
 	for k in int(squares * full * AR.num(th, "outside_density") * 4.0):
+		if Gen.stopped:
+			return trees
 		var p := land.box.position + Vector2(rng.randf(), rng.randf()) * land.box.size
 		if not woods.has(Vector2i(p.floor())) and land.to_shore(p) > 0.8:
 			put.call("outside", p, 0.4)

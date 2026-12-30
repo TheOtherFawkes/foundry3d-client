@@ -1751,6 +1751,9 @@ func _help_mode() -> String:
 # "Play as": the GM plays a token in first person. The DM layer waits, untouched,
 # until the GM comes back (Return to GM or F4). is_dm stays true.
 func _start_possession(msg: Dictionary) -> void:
+	await dm.standing()  # (or half a scene would be kept for the way back)
+	if possessing:
+		return
 	area.stop()
 	sheet.edit.close()
 	possessing = true

@@ -1,6 +1,7 @@
 extends "res://tests/ground_check.gd"
 # One Ctrl+Z takes back exactly the last step and nothing else: right after a scene was opened, opened anew or
 # joined, and while a building, a map or a big step back is still being built (load_data takes many frames):
+# It also stops them with Esc: then the scene is what it was before.
 #   godot --headless --path client res://tests/undo_load_check.tscn
 
 var v
@@ -63,7 +64,7 @@ func _open(data: Dictionary) -> void:
 
 func _over() -> void:
 	for i in 3:
-		while v.scene_loading:
+		while v.scene_loading or dm.generator._reading:
 			await _wait(1)
 		await _wait(5)
 
@@ -222,6 +223,8 @@ func _map() -> void:
 
 
 func _loading() -> void:
+	while dm.generator._reading:  # a map is being made first
+		await _wait(1)
 	for i in 600:
 		if v.scene_loading:
 			return
@@ -277,6 +280,103 @@ func _many() -> void:
 	ended += 1
 
 
+func _esc() -> void:
+	for down in [true, false]:
+		var e := InputEventKey.new()
+		e.keycode = KEY_ESCAPE
+		e.physical_keycode = KEY_ESCAPE
+		e.pressed = down
+		Input.parse_input_event(e)
+	await _wait(2)
+
+
+func _land(across: float, trees: float) -> void:
+	dm.generator._apply(Gen.PRESETS["Forest"].merged({"land": across, "trees": trees}, true))
+
+
+func _stopped() -> void:
+	await _open(_world(3000, 8))
+	var a: Dictionary = dm._snapshot()
+	var g = dm.generator
+	# A building.
+	dm.start_stamp(_house())
+	await _click(Vector2.ZERO)
+	while v.scene_loading and v.props.size() < 100:
+		await _wait(1)
+	ok("a building is going up", v.scene_loading)
+	await _esc()
+	await _over()
+	_same("Esc while a building goes up: as before it", a)
+	ok("and no step of it is left", dm.undo_stack.is_empty(), dm.undo_stack.size())
+	dm._stop_stamp()
+	# A large map while it is being made: the game goes on, and Esc ends it soon.
+	_land(400.0, 1.0)
+	g._generate()
+	var longest := 0
+	var last := Time.get_ticks_msec()
+	for i in 100:
+		await _wait(1)
+		longest = maxi(longest, Time.get_ticks_msec() - last)
+		last = Time.get_ticks_msec()
+	ok("a large map is being made", g._reading and not v.scene_loading)
+	ok("the picture goes on meanwhile", longest < 1000, longest)
+	await _esc()
+	last = Time.get_ticks_msec()
+	await _over()
+	ok("Esc ends it soon", Time.get_ticks_msec() - last < 3000, Time.get_ticks_msec() - last)
+	_same("Esc while a map is made: as before it", a)
+	# Another Generate takes the place of the one that is being made.
+	g._generate()
+	await _wait(20)
+	_land(60.0, 4.0)
+	g._generate()
+	await _over()
+	var b: Dictionary = dm._snapshot()
+	ok("only the small map was made", v.props.size() > 50 and v.props.size() < 1500 and dm.undo_stack.size() == 1, [v.props.size(), dm.undo_stack.size()])
+	# A big undo and a big redo.
+	dm.undo_step(false)
+	await _loading()
+	await _esc()
+	await _over()
+	_same("Esc during an undo: as before it", b)
+	await dm.undo_step(false)
+	await _over()
+	_same("and the undo can be taken again", a)
+	dm.undo_step(true)
+	await _loading()
+	await _esc()
+	await _over()
+	_same("Esc during a redo: as before it", a)
+	await dm.undo_step(true)
+	await _over()
+	_same("and the redo can be taken again", b)
+	await dm.undo_step(false)
+	await _over()
+	# While the map is being built, and at once another one.
+	_land(300.0, 2.0)
+	g._generate()
+	await _loading()
+	await _wait(10)
+	await _esc()
+	_land(60.0, 4.0)
+	g._generate()
+	await _over()
+	ok("a small map right after stopping a large one", v.props.size() > 50 and v.props.size() < 1500, v.props.size())
+	await dm.undo_step(false)
+	await _over()
+	_same("and undo takes it back", a)
+	# Save as while something is being built takes all of it.
+	_land(60.0, 4.0)
+	g._generate()
+	await _loading()
+	dm._save_named("later")
+	await _over()
+	var now: Dictionary = dm._snapshot()
+	ok("Save as takes the whole scene", dm.save_pending_state.get("scene", {}).get("props", []).size() == now["scene"]["props"].size() and now["scene"]["props"].size() > 50, dm.save_pending_state.get("scene", {}).get("props", []).size())
+	dm.save_pending = ""
+	ended += 1
+
+
 func _check() -> void:
 	v = dm.view
 	await _opened()
@@ -286,4 +386,5 @@ func _check() -> void:
 	await _joined()
 	await _played()
 	await _many()
-	ok("every part ran to its end", ended == 7, ended)  # (a script error stops one)
+	await _stopped()
+	ok("every part ran to its end", ended == 8, ended)  # (a script error stops one)

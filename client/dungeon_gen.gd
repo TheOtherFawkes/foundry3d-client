@@ -329,6 +329,9 @@ static func _dress(wall: Dictionary, scene: Dictionary, o: Dictionary, st: Strin
 			wall[k[0]] = i
 
 
+static var stopped := false     # the GM has stopped the map that is being made (dm_generator.gd): the long loops end early
+
+
 # Returns {"scene": scene data, "rooms": rooms made, "wanted": rooms asked for}.
 static func generate(opts: Dictionary) -> Dictionary:
 	var out := _generate(clean(opts))

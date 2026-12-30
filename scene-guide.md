@@ -246,6 +246,8 @@ Pick the textures and items allowed, click the button, and the scene builds itse
 
 **Landscapes:** What to make > Landscape gives open country: hills and valleys, lakes, rivers, woods, rocks, paths and level clearings, running down to the flat land around it. Everything is in metres. Players start on the first path; paths cross rivers in shallow fords. "More about the land" has the sizes. The clutter style decides what grows: Wilderness, Autumn woods, Dead land, or your own. Many trees cost speed on weak computers: a larger "Tree to tree" or a smaller area helps. Afterwards all of it can be changed by hand like any other scene.
 
+**Large maps take time:** the game goes on while a map is made and built. **Stop** in the middle of the screen, or Esc, ends it at any time, and the scene is again what it was. The same works while a building is put down and during a big undo or redo.
+
 What it strews about is yours to decide: **Edit...** beside **Clutter style** in the Generator opens the Clutter window. Changes count at once, in every world.
 
 - **Clutter lists** are sets of objects. Fill a list with tags, with parts of file names, or by hand from "All objects" (pick, then Add; or drag). The x takes an object out, and it stays out. "How often" says how much each one comes up: 2 is twice as often as 1, 0 is never.

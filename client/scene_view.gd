@@ -2516,6 +2516,8 @@ var _slice_start := 0            # usec when this frame's share of building bega
 var _load_total := 1             # items the load builds (for the percent)
 var _load_done := 0
 var _load_label: CanvasLayer = null
+var _load_box: VBoxContainer = null   # in it: the text and the Stop button
+var load_stop := Callable()      # the GM's way out of what is being built (dm_mode.gd build): with it there is a Stop button
 var quiet_load := false          # main.gd shows its own loading screen: no text here
 
 
@@ -2537,25 +2539,49 @@ func _breathe() -> void:
 func _show_load_progress() -> void:
 	if quiet_load or not scene_loading:
 		return
+	show_work("Loading scene ... %d%%" % mini(99, int(100.0 * _load_done / maxi(_load_total, 1))))
+
+
+# A text in the middle of the picture, and below it a Stop button while load_stop is there.
+func show_work(text: String) -> void:
 	if _load_label == null:
 		_load_label = CanvasLayer.new()
 		_load_label.layer = 100
+		var middle := CenterContainer.new()
+		middle.set_anchors_preset(Control.PRESET_FULL_RECT)
+		middle.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_load_box = VBoxContainer.new()
+		_load_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var l := Label.new()
-		l.set_anchors_preset(Control.PRESET_FULL_RECT)
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		l.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		l.add_theme_constant_override("outline_size", 6)
-		_load_label.add_child(l)
+		var b := Button.new()
+		b.text = "Stop (%s)" % preload("res://input_actions.gd").key_text("cancel")
+		b.tooltip_text = "Stops building. The scene is again what it was before."
+		b.focus_mode = Control.FOCUS_NONE
+		b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		b.pressed.connect(func():
+			if load_stop.is_valid():
+				load_stop.call())
+		_load_box.add_child(l)
+		_load_box.add_child(b)
+		middle.add_child(_load_box)
+		_load_label.add_child(middle)
 		add_child(_load_label)
-	(_load_label.get_child(0) as Label).text = "Loading scene ... %d%%" % mini(99, int(100.0 * _load_done / maxi(_load_total, 1)))
+	(_load_box.get_child(0) as Label).text = text
+	(_load_box.get_child(1) as Button).visible = load_stop.is_valid()
+
+
+func hide_work() -> void:
+	if _load_label != null:
+		_load_label.queue_free()
+		_load_label = null
 
 
 func _end_load() -> void:
 	scene_loading = false
-	if _load_label != null:
-		_load_label.queue_free()
-		_load_label = null
+	hide_work()
 
 
 # What was asked for, now: the objects on changed floors belong to the same undo step.

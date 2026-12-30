@@ -374,6 +374,7 @@ func put_down() -> void:
 	var before: Dictionary = dm.undo_pending
 	var r := Join.joined(before, piece, at, turn, y_box.value, ground_check.button_pressed and piece["ground"], walls_check.button_pressed, id, taken)
 	if not await dm._go_to(before, {"scene": r["scene"], "logic": r["logic"]}):
+		step = null  # stopped by the GM: it isn't there, it can be put down again
 		busy = false
 		return
 	dm.undo_pending = before  # (a load forgets it)
@@ -394,6 +395,9 @@ func _put_again() -> void:
 		return
 	busy = true
 	await dm.undo_step(false)
+	if _is_last():  # stopped by the GM: it stays where it was
+		busy = false
+		return
 	await put_down()
 
 
@@ -422,6 +426,9 @@ func take_up() -> void:
 		return
 	busy = true
 	await dm.undo_step(false)
+	if _is_last():  # stopped by the GM: it stays where it was
+		busy = false
+		return
 	busy = false
 	step = null
 	_draw()

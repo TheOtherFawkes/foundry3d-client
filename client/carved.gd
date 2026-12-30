@@ -844,7 +844,7 @@ func work() -> bool:
 
 func _take() -> void:
 	for b in _jobs:
-		WorkerThreadPool.wait_for_task_completion(_jobs[b][0])
+		preload("res://scene_warm.gd").wait_for(_jobs[b][0])
 		_show(b, _jobs[b][1])
 	_jobs = {}
 	view.sticker_fx.surfaces_moved()
@@ -852,7 +852,7 @@ func _take() -> void:
 
 func _wait() -> void:
 	for j in _jobs.values():
-		WorkerThreadPool.wait_for_task_completion(j[0])
+		preload("res://scene_warm.gd").wait_for(j[0])
 	_jobs = {}
 
 

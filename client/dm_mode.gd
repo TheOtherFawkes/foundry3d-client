@@ -4132,6 +4132,7 @@ func _on_save() -> void:
 # message bigger than 64 KB never left this computer. then_show: show it to the
 # players once the bot confirms the save ("scene-saved").
 func _save_named(n: String, then_show := false) -> void:
+	await standing()  # (not half a scene)
 	var data := view.to_data()
 	if _model_first(data, _save_named.bind(n, then_show)):
 		return
@@ -4652,6 +4653,10 @@ func holds_mouse() -> bool:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not active:
+		return
+	if event.is_action_pressed("cancel") and view.load_stop.is_valid():
+		view.load_stop.call()
+		get_viewport().set_input_as_handled()
 		return
 	if event is InputEventMouseButton and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_LEFT, MOUSE_BUTTON_WHEEL_RIGHT] \
 			and get_viewport().gui_get_hovered_control() != null:
@@ -9155,8 +9160,12 @@ static func _same_state(a: Dictionary, b: Dictionary) -> bool:
 	return a.get("scene") == b.get("scene") and a.get("logic") == b.get("logic")
 
 
+var opened := 0                # how often another scene came into the view (dm_generator.gd)
+
+
 # Another scene is in the view: undo must not bring the last one back into it.
 func _undo_forget() -> void:
+	opened += 1
 	undo_stack.clear()
 	redo_stack.clear()
 	undo_pending = null
@@ -9376,15 +9385,56 @@ func _undo_input(event: InputEvent) -> bool:
 
 
 # While a scene is being built only part of it is there: what records, changes or takes back a step waits until it stands.
-func standing() -> void:
+# False: the GM stopped it meanwhile, and what waited for it is called off too.
+func standing() -> bool:
+	var was := stops
 	while view.scene_loading:
 		await get_tree().process_frame
+	return stops == was
+
+
+var stops := 0          # how often the GM has stopped something
+var build_back := {}    # what the scene was (_snapshot) before what is being built now
+var build_load := -1    # the load of view that builds it
+
+
+# Builds the whole scene from data; the GM can stop it (stop_build), and then it is again what it was: back, a _snapshot().
+# False: it was stopped, or another scene came.
+func build(data: Dictionary, back: Dictionary) -> bool:
+	var mine: int = view._load_gen + 1  # (load_data begins with it)
+	build_load = mine
+	build_back = back
+	view.load_stop = stop_build
+	var stood: bool = await view.load_data(data)
+	if build_load == mine:
+		build_load = -1
+		build_back = {}
+		view.load_stop = Callable()
+	return stood
+
+
+func stop_build() -> void:
+	if not view.scene_loading or view._load_gen != build_load:
+		return
+	var back := build_back
+	build_load = -1
+	build_back = {}
+	view.load_stop = Callable()
+	stops += 1
+	undo_pending = null
+	_status("Stopped. The scene comes back as it was ...")
+	await restore_view(back["scene"], view.edit_level)
+	if view.scene_loading:
+		return  # another scene came
+	undo_last = _snapshot()
+	_status("Stopped: the scene is as it was.")
 
 
 # One step back (or forward: redo) on the scene's undo stack. Ctrl+Z / Ctrl+Y
 # and every panel's Undo button come here, so there is only one stack.
 func undo_step(redo: bool) -> void:
-	await standing()
+	if not await standing():
+		return
 	var from: Array = redo_stack if redo else undo_stack
 	var to: Array = undo_stack if redo else redo_stack
 	if redo and from.is_empty():
@@ -9415,6 +9465,9 @@ func undo_step(redo: bool) -> void:
 	cur["label"] = snap.get("label", "Change scene")  # the step keeps its name on the other stack
 	to.append(cur)
 	if not await _go_to(cur, snap):
+		if not to.is_empty() and is_same(to.back(), cur):  # stopped: the step is still there to be taken
+			to.pop_back()
+			from.append(snap)
 		return
 	undo_last = _snapshot()
 	dirty_timer = 0.0
@@ -9433,7 +9486,7 @@ func _go_to(cur: Dictionary, snap: Dictionary) -> bool:
 	if whole:
 		var level := view.edit_level
 		builder.clear_selection()
-		if not await view.load_data(snap["scene"]):
+		if not await build(snap["scene"], cur):
 			return false
 		view.edit_level = level
 		view._cut_hull()
@@ -9622,8 +9675,7 @@ func _show_stamp(screen: Vector2) -> void:
 
 # Adds the building to the scene: its own lock group, on the level being edited.
 func _place_stamp(at: Vector2) -> void:
-	await standing()  # (the building clicked down before this one)
-	if stamp == null:
+	if not await standing() or stamp == null:  # (the building clicked down before this one)
 		return
 	undo_mark("Place building")
 	var data := view.to_data()
@@ -9713,7 +9765,7 @@ func _place_stamp(at: Vector2) -> void:
 		no[8] = SceneView.saved_level(y + (0.0 if float(no[8]) == -1.0 else float(no[8])))
 		data["props"].append(no)
 	builder.clear_selection()
-	if not await view.load_data(data):
+	if not await build(data, undo_pending):
 		return
 	view.edit_level = y
 	view._cut_hull()

@@ -17,6 +17,7 @@ const STYLE_NAMES := {"theme": "By clutter style", "plain": "Plain", "kit_plaste
 const Models := preload("res://models.gd")
 const Textures := preload("res://textures.gd")
 const PRESET_FILE := "user://generator_presets.json"
+const KIT_PARTS := ["Roof_", "Prop_", "Floor_", "Balcony_", "Window_Roof", "Stairs_"]  # what house_gen.gd and dungeon_gen.gd put on houses
 
 # key: [label, tooltip, shows as]
 const ROWS := [
@@ -122,7 +123,8 @@ var _parts := {}                # setting -> its controls (shown when the kind u
 var _roofs: CheckBox
 var _seed: SpinBox
 var _status: Label
-var _reading := false           # Generate waits for objects
+var _reading := false           # a map is being made (its objects read first)
+var _asked := 0                 # how often Generate was pressed: the last one counts
 var _clutter                    # clutter_editor.gd, made when first opened
 var _own := {}                  # name -> settings, the DM's saved presets
 
@@ -758,20 +760,52 @@ func _sky_for(kind: String) -> Dictionary:
 
 
 func _generate() -> void:
+	_asked += 1
+	var mine := _asked
+	var opened: int = dm.opened
+	if _reading:
+		stop_making()  # another map instead of the one that is being made
+		while _reading:
+			await dm.get_tree().process_frame
+		if mine != _asked:
+			return
 	var s := settings()
 	s["seed"] = int(_seed.value)
 	var gone := _leave_out(s)
 	var left := "" if gone.is_empty() else " Not in the Library, so left out: %s." % ", ".join(PackedStringArray(gone))
-	if _reading:
-		return
-	# The generator measures the objects it places: those not used yet are read in the background first.
-	var kinds := AR.kinds_in(s["theme"]).filter(func(k): return not Models._cache.has(k))
-	if (s["kind"] == "land" or s["kind"] in ["town", "building"] and s["houses"] == "village") and kinds.size() > 3:
-		_reading = true
+	_reading = true
+	if s["kind"] != "building" and dm.view.scene_loading:
+		_status.text = "Waits until the scene stands that is being built (%s stops both)." % preload("res://input_actions.gd").key_text("cancel")
+		if not await dm.standing():
+			_reading = false
+			_status.text = "Stopped: the scene is as it was."
+			return
+	dm.view.load_stop = stop_making
+	dm.view.show_work("Making the map ...")
+	# The generator measures the objects it places: those not used yet are read first, for it must not do that itself in the background.
+	var used := AR.kinds_in(s["theme"])
+	if s["kind"] in ["town", "building"]:  # and the parts of houses
+		for m in Models.list():
+			var part: String = str(m["kind"])
+			if part.begins_with(Models.KIT_DIR) and KIT_PARTS.any(func(n): return part.get_file().begins_with(n)):
+				used.append(part)
+	var kinds := used.filter(func(k): return not Models._cache.has(k))
+	if not kinds.is_empty():
 		_status.text = "Reading the objects of this clutter style..."
 		await SceneWarm.new(dm.view).run({"props": kinds.map(func(k): return [k, 0.0, 0.0])})
-		_reading = false
-	var r: Dictionary = Gen.generate(s)
+	_status.text = "Making the map..."
+	var made: Array = []
+	await SceneWarm.new(dm.view)._all([s], func(o): return Gen.generate(o), func(_o, r): made.append(r), false)
+	if dm.view.load_stop == stop_making:
+		dm.view.load_stop = Callable()
+		dm.view.hide_work()
+	var over := Gen.stopped or made.is_empty()
+	Gen.stopped = false
+	_reading = false
+	if over:
+		_status.text = "Stopped: the scene is as it was."
+		return
+	var r: Dictionary = made[0]
 	var data: Dictionary = r["scene"]
 	dm.Footing.mark_new(data)
 	if s["kind"] == "building":
@@ -779,7 +813,14 @@ func _generate() -> void:
 		dm.start_stamp(data)
 		_status.text = "Made a building with %d room%s. Click the map to place it (%s / %s turn it, right click or %s stops). Generate again or change the layout number for another." % [r["rooms"], "" if r["rooms"] == 1 else "s", preload("res://input_actions.gd").key_text("rotate"), preload("res://input_actions.gd").key_text("rotate_back"), preload("res://input_actions.gd").key_text("cancel")] + left
 		return
-	await dm.standing()  # (the map asked for before this one)
+	while not dm.active:
+		await dm.get_tree().process_frame  # (the GM plays a character)
+	if not await dm.standing():
+		_status.text = "Stopped: the scene is as it was."
+		return
+	if dm.opened != opened:
+		_status.text = "Another scene was opened, so the map was left out. Generate makes it here."
+		return
 	data["sky"] = _sky_for(s["kind"])
 	data["distance"] = dm.view.distance.duplicate()
 	data["fog"] = dm.view.fog.duplicate()
@@ -794,7 +835,8 @@ func _generate() -> void:
 		data["mask"] = dm.view.gm_mask.duplicate(true)
 	dm.undo_mark("Generate map")
 	dm.builder.clear_selection()
-	if not await dm.view.load_data(data):
+	if not await dm.build(data, dm.undo_pending):
+		_status.text = "Stopped: the scene is as it was."
 		return
 	dm.builder.sync_sky()
 	dm.fx_panel.sync()
@@ -807,6 +849,12 @@ func _generate() -> void:
 		msg += " (%d asked; no room for more with these sizes)" % r["wanted"]
 	_status.text = msg + ". Players start at the blue Spawn mark." + left
 	dm._status("Map generated (layout %d)." % int(_seed.value))
+
+
+# The GM's way out while a map is being made (Stop, or another Generate).
+func stop_making() -> void:
+	Gen.stopped = true
+	dm.view.show_work("Stopping ...")
 
 
 # ---------------- Presets ----------------

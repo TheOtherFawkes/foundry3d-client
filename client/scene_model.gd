@@ -116,7 +116,7 @@ func _exit_tree() -> void:
 
 func _wait() -> void:
 	if _task >= 0:
-		WorkerThreadPool.wait_for_task_completion(_task)
+		preload("res://scene_warm.gd").wait_for(_task)
 		_task = -1
 		for o in _out:
 			if o is Dictionary and o.has("root") and not is_same(o.get("root"), _file.get("root")):

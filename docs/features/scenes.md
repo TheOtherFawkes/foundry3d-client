@@ -30,6 +30,7 @@ Part of the developer brief; `CLAUDE.md` is the overview and lists the other fil
 - **Owner's words:** the loading screen's game was "VERY stuttery": remove it or make it smooth. The cause: models, pictures and characters were read in the middle of a frame (stops of up to 10 s), and the unfinished scene was drawn behind the black screen.
 - `client/scene_warm.gd` reads what a scene (`run`) and its characters (`characters`) need on the WorkerThreadPool and works out big meshes there (`off`, `many`); the main thread only takes over what is done, 4 ms a frame. The results land in the usual caches, so whatever it leaves out is still read when it is needed, only with a stop. A new kind of thing that has to be read for a scene or a look needs its line there.
 - Work in the background may only read what it is given: no nodes in the tree, no caches without a lock (`models.gd _shared_lock`).
+- The main thread waits for such work only with `scene_warm.gd wait_for`, or the game can stand still for ever (`builder-tools.md`, "A way out of large builds").
 - `rebuild_rooms(true)` = the sliced way of a load; edits still build at once. Every `await` in it is followed by a look at `_build_gen`. Soft edges wait in `soft_edges.gd _todo`, as after a brush stroke.
 - Characters are placed one after the other (`main.gd _place_by_and_by`), looks that come meanwhile too (`load_looks`).
 - 3D is off while the loading screen shows (`disable_3d`); the first picture of the finished scene comes just before it goes and is the one stop that is left.

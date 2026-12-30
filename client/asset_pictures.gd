@@ -82,7 +82,7 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	for key in _busy:
-		WorkerThreadPool.wait_for_task_completion(_busy[key])
+		preload("res://scene_warm.gd").wait_for(_busy[key])
 	_busy.clear()
 	for o in _out:
 		if o[2] is Node:
@@ -130,7 +130,7 @@ func _process(_delta: float) -> void:
 	_out = []
 	_lock.unlock()
 	for o in done:
-		WorkerThreadPool.wait_for_task_completion(_busy[o[0]])
+		preload("res://scene_warm.gd").wait_for(_busy[o[0]])
 		_busy.erase(o[0])
 		_take(o[0], o[1], o[2])
 	_photograph()
