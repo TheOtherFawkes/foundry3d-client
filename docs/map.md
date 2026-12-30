@@ -248,6 +248,7 @@ there. "Target" notes below say where a job moves a part.
   and their floors, so that an edit builds only what is next to it anew (`scene_view.gd rebuild_rooms`).
   `client/tests/build_check.tscn`: many random changes, compared with the same scene built from nothing.
   `client/tests/undo_check.tscn`: undo and redo of every kind of edit, and what players get of them.
+  `client/tests/undo_load_check.tscn`: undo right after opening, and while a building or map is still being built.
 - `client/tests/mouse_bench.tscn`: how long a mouse move takes with every tool and drag, in a
   big town, dungeon or cave; `--picks=<file>`: what the mouse is on, to compare two versions.
 - `client/tests/ways_check.tscn`: walks generated maps to every door, room and stair, as a creature

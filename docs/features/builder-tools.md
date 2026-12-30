@@ -83,6 +83,19 @@ Part of the developer brief; `CLAUDE.md` is the overview and lists the other fil
 - What is built must not depend on what was built before it, or an edit gives something else than loading the scene does: village walls make room only for their own doors (`_kit_door_end` with `_unit.ends`).
 - Check: `tests/undo_check.tscn` (`xvfb-run`): every kind of edit, long mixed chains, and what players get.
 
+### Undo while a scene is being built (owner report "Ctrl+Z deletes the world", built 2026-12-30, awaiting the owner's test)
+
+- **What was wrong:** placing a building, Generate and big undo steps empty the view and build everything anew over many frames (`load_data`: rooms and ground first, objects last), while mouse and keys go on working. The undo history took that half-built view for the scene:
+  - letting go of the mouse button after placing a building recorded the empty view as the last state, so the next Ctrl+Z emptied the world;
+  - Ctrl+Z meanwhile took the walls and the ground away while the building went on putting up its objects;
+  - a second building or map meanwhile was made from the half-built scene.
+  The result was saved and sent to the players at once, as every change is.
+- **Now:** `dm.standing()` waits until nothing is being built (`view.scene_loading`). Undo, redo, placing a building, Generate, adding a scene and "Vehicle or mount" call it before they read or change the scene. `undo_mark`, `undo_commit` and what records changes without a step of their own do nothing until then. Whatever reads or replaces the whole scene has to call it too.
+- What the GM changes by hand while something is being built belongs to that step.
+- A new login begins with an empty history; a drag that is cut off by Play as is a step of its own.
+- A scene without lighting of its own has the base light 0 from the start (it was the word "dark", which came back as 0, so Reload scene threw the undo steps away).
+- Check: `tests/undo_load_check.tscn` (`--headless`): 32 situations; 15 of them fail without this.
+
 ### Which floor something is on (owner reports, built 2026-12-26, awaiting the owner's test)
 
 - **Owner's words:** in carved caves creatures and items "are always on the bottom of the world. X and Y position are perfect. It's the Z position that constantly breaks"; "When GM moving an creature or vehicle using the left mouse button, it shouldn't walk there like with the right mouse button, it should teleport there."

@@ -656,6 +656,7 @@ func activate(dm_name: String) -> void:
 		base_title = get_window().title
 	loaded_scene = ""  # each session starts on an empty, unnamed scene
 	_mark_saved()
+	_undo_forget()
 
 
 func deactivate() -> void:
@@ -714,6 +715,7 @@ func suspend() -> void:
 	view.show_roofs(true)
 	view.show_marks(false)
 	builder.cancel()
+	undo_commit()  # a drag that was going on is a step of its own
 	prop_drag = -1
 	if prop_preview != null:
 		prop_preview.visible = false
@@ -2611,7 +2613,7 @@ func _inspect_edit(title: String, prop: String, change: Callable) -> void:
 
 # The undo history's idea of "now" catches up with quick changes once they stop, or at once.
 func _inspect_settle_step(at_once: bool) -> void:
-	if not inspect_settle or (not at_once and Time.get_ticks_msec() - inspect_ms < 300):
+	if not inspect_settle or view.scene_loading or (not at_once and Time.get_ticks_msec() - inspect_ms < 300):
 		return
 	inspect_settle = false
 	if undo_pending == null and not undo_stack.is_empty() and is_same(undo_stack.back(), inspect_step):
@@ -9325,7 +9327,7 @@ func _edit_label(right: bool) -> String:
 
 
 func undo_mark(label := "Change scene") -> void:
-	if undo_pending == null:
+	if undo_pending == null and not view.scene_loading:
 		_inspect_settle_step(true)
 		var cur := _snapshot()
 		_record_unrecorded(cur)
@@ -9339,7 +9341,7 @@ func undo_mark(label := "Change scene") -> void:
 # Keeps the snapshot taken by undo_mark if the scene changed since. keep_open:
 # leave it pending when nothing changed yet (the edit may finish later).
 func undo_commit(keep_open := false) -> void:
-	if undo_pending == null:
+	if undo_pending == null or view.scene_loading:  # (what is being built is a step once it stands)
 		return
 	if view._rebuild_queued and not view.props.is_empty():
 		view.build_now()
@@ -9373,9 +9375,16 @@ func _undo_input(event: InputEvent) -> bool:
 	return true
 
 
+# While a scene is being built only part of it is there: what records, changes or takes back a step waits until it stands.
+func standing() -> void:
+	while view.scene_loading:
+		await get_tree().process_frame
+
+
 # One step back (or forward: redo) on the scene's undo stack. Ctrl+Z / Ctrl+Y
 # and every panel's Undo button come here, so there is only one stack.
 func undo_step(redo: bool) -> void:
+	await standing()
 	var from: Array = redo_stack if redo else undo_stack
 	var to: Array = undo_stack if redo else redo_stack
 	if redo and from.is_empty():
@@ -9555,7 +9564,6 @@ func _stamp_input(event: InputEvent) -> bool:
 		if event.button_index == MOUSE_BUTTON_LEFT:
 			var p = _ground_point(event.position)
 			if p != null:
-				undo_mark("Place building")
 				_place_stamp(_stamp_spot(p))  # commits the undo step once built
 			return true
 	return false
@@ -9614,6 +9622,10 @@ func _show_stamp(screen: Vector2) -> void:
 
 # Adds the building to the scene: its own lock group, on the level being edited.
 func _place_stamp(at: Vector2) -> void:
+	await standing()  # (the building clicked down before this one)
+	if stamp == null:
+		return
+	undo_mark("Place building")
 	var data := view.to_data()
 	var base: int = data["textures"].size()
 	data["textures"].append_array(stamp["textures"])

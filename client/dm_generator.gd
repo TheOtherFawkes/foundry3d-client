@@ -779,6 +779,7 @@ func _generate() -> void:
 		dm.start_stamp(data)
 		_status.text = "Made a building with %d room%s. Click the map to place it (%s / %s turn it, right click or %s stops). Generate again or change the layout number for another." % [r["rooms"], "" if r["rooms"] == 1 else "s", preload("res://input_actions.gd").key_text("rotate"), preload("res://input_actions.gd").key_text("rotate_back"), preload("res://input_actions.gd").key_text("cancel")] + left
 		return
+	await dm.standing()  # (the map asked for before this one)
 	data["sky"] = _sky_for(s["kind"])
 	data["distance"] = dm.view.distance.duplicate()
 	data["fog"] = dm.view.fog.duplicate()

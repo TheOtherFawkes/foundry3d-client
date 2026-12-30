@@ -64,6 +64,7 @@ func _make() -> void:
 func made(msg: Dictionary) -> void:
 	if str(msg.get("scene", "")) != dm.loaded_scene:
 		return
+	await dm.standing()
 	var ids: Array = msg.get("ids", [])
 	dm.undo_mark("Make it a vehicle or mount")
 	for u in msg.get("objects", []):

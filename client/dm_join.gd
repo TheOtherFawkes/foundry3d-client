@@ -369,6 +369,7 @@ func put_down() -> void:
 	busy = true
 	dm._status("Adding '%s' ..." % piece["name"])
 	await dm.get_tree().process_frame
+	await dm.standing()
 	dm.undo_mark("Add scene")
 	var before: Dictionary = dm.undo_pending
 	var r := Join.joined(before, piece, at, turn, y_box.value, ground_check.button_pressed and piece["ground"], walls_check.button_pressed, id, taken)
@@ -388,6 +389,7 @@ func put_down() -> void:
 
 # Somewhere else: as if it had never been where it is, in the same undo step.
 func _put_again() -> void:
+	await dm.standing()
 	if not _still_last():
 		return
 	busy = true
@@ -413,6 +415,9 @@ func _still_last() -> bool:
 
 
 func take_up() -> void:
+	if busy:
+		return
+	await dm.standing()
 	if busy or not _still_last():
 		return
 	busy = true

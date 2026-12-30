@@ -250,7 +250,7 @@ func can_undo(redo: bool) -> bool:
 
 
 func _note_scene() -> void:
-	if dm.active and dm.undo_pending == null:
+	if dm.active and dm.undo_pending == null and not dm.view.scene_loading:
 		dm._inspect_settle_step(true)
 		var cur: Dictionary = dm._snapshot()
 		dm._record_unrecorded(cur)

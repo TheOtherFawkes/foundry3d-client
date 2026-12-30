@@ -278,7 +278,7 @@ func _one(kind: String, at: Vector2, r: float, level: float, near: Array, from :
 		if pl.is_empty():
 			_count(why, "there is no ceiling here to hang it from.")
 			continue
-		var foot := (float(pl["y"]) if float(pl["y"]) >= 0.0 else _floor_y(q)) + float(pl["h"])
+		var foot := (float(pl["y"]) if float(pl["y"]) > -INF else _floor_y(q)) + float(pl["h"])
 		var top: float = foot + dm._kind_bounds(kind).size.y * size
 		if near.any(func(n): return n[2] < top and n[3] > foot and n[0].distance_squared_to(q) < (n[1] + half) * (n[1] + half)):
 			_count(why, "other objects are in the way. A smaller Size or a bigger Brush size helps.")

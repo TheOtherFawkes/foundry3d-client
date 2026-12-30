@@ -115,7 +115,7 @@ var roofs := {}                # "x,z" -> {node, x, z, spec}: roof squares over 
 var clock := WorldClock.new()      # the world's time, for scenes that follow it (sky "c")
 var sky := {"k": "dark"}
 var distance: Dictionary = SceneSky.DEFAULTS.duplicate()  # draw distance, landscape on the horizon
-var lighting := {"on": 0, "amb": "dark"}  # scene lighting (scene_fx.gd); off = evenly lit
+var lighting := {"on": 0, "amb": 0}  # scene lighting (scene_fx.gd); off = evenly lit
 var lights: Array = []         # [{x, z, y, b, d, c, neg, on}] light and darkness sources
 var sounds: Array = []         # [{x, z, y, s, r, v, on}] sound sources
 var water: Water              # water.gd: the sheets of water
@@ -298,7 +298,7 @@ func clear() -> void:
 	rock.clear()
 	hull.clear()
 	spawn = null
-	lighting = {"on": 0, "amb": "dark"}
+	lighting = {"on": 0, "amb": 0}
 	lights = []
 	sounds = []
 	vol = {}
@@ -851,7 +851,7 @@ func _load_spawn(data: Dictionary) -> void:
 
 
 func _load_lighting(data: Dictionary) -> void:
-	lighting = {"on": 0, "amb": "dark"}
+	lighting = {"on": 0, "amb": 0}
 	var li = data.get("lighting")
 	if li is Dictionary:
 		lighting = {"on": 1 if li.get("on") else 0, "amb": roundi(SceneFx.base_light(li.get("amb")) * 100.0)}

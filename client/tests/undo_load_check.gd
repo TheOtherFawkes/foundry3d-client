@@ -1,0 +1,289 @@
+extends "res://tests/ground_check.gd"
+# One Ctrl+Z takes back exactly the last step and nothing else: right after a scene was opened, opened anew or
+# joined, and while a building, a map or a big step back is still being built (load_data takes many frames):
+#   godot --headless --path client res://tests/undo_load_check.tscn
+
+var v
+var ended := 0
+const Gen := preload("res://dungeon_gen.gd")
+
+
+func _world(props: int, storeys: int) -> Dictionary:
+	var rooms: Array = []
+	for y in storeys:
+		for i in 4:
+			rooms.append({
+				"p": [[20 + i * 6, 20], [26 + i * 6, 20], [26 + i * 6, 28], [20 + i * 6, 28]],
+				"cut": 0, "roof": 0, "f": 0, "w": 1, "r": 1, "h": 3,
+				"b": [0, 1], "g": 0, "y": y * 3
+			})
+	var list: Array = []
+	for i in props:
+		list.append(["crate", -90 + (i % 60) * 3, -90 + (i / 60) * 3, 0.0, 1.0, -1])
+	return {
+		"format": 1,
+		"sky": {"k": "day"},
+		"textures": [
+			{"t": "planks", "s": 1, "r": 0, "c": "ffffff"},
+			{"t": "bricks", "s": 1, "r": 0, "c": "ffffff"},
+			{"t": "moss", "s": 1, "r": 0, "c": "ffffff"},
+			{"t": "dirt", "s": 1, "r": 0, "c": "ffffff"}
+		],
+		"base": 2,
+		"rooms": rooms,
+		"grounds": [{"p": [[-100, -100], [100, -100], [100, 100], [-100, 100]], "f": 3, "y": 0, "u": 1}],
+		"props": list
+	}
+
+
+func _house(each := 40) -> Dictionary:
+	var rooms: Array = []
+	var list: Array = []
+	for y in 8:
+		rooms.append({
+			"p": [[-4, -4], [4, -4], [4, 4], [-4, 4]],
+			"cut": 0, "roof": 0, "f": 0, "w": 0, "r": 0, "h": 3,
+			"b": [0, 1], "g": 0, "y": y * 3
+		})
+		for i in each:
+			list.append(["crate", -3.5 + (i % 8), -3 + (i / 8) % 6, 0.0, 0.5, -1, 0, i, y * 3])
+	return {
+		"textures": [{"t": "plaster", "s": 1, "r": 0, "c": "ffffff"}],
+		"rooms": rooms,
+		"lines": [],
+		"doors": [],
+		"props": list
+	}
+
+
+func _open(data: Dictionary) -> void:
+	await dm.on_message({"type": "scene", "name": "world", "scene": data, "logic": {}})
+	await _wait(5)
+
+
+func _over() -> void:
+	for i in 3:
+		while v.scene_loading:
+			await _wait(1)
+		await _wait(5)
+
+
+func _same(what: String, was: Dictionary) -> void:
+	var now: Dictionary = dm._snapshot()
+	var other: Dictionary = dm._scene_diff(was["scene"], now["scene"])
+	ok(what, dm._same_state(now, was), "%d rooms, %d objects, it was %d, %d; other: %s%s" % [now["scene"]["rooms"].size(), now["scene"]["props"].size(), was["scene"]["rooms"].size(), was["scene"]["props"].size(),
+			str(other).left(600), "" if now["logic"] == was["logic"] else " logic"])
+
+
+func _step(x: float) -> void:
+	dm.undo_mark("Place object")
+	v.add_prop("table", x, 5.0, 0.0, 1.0)
+	dm.undo_commit()
+	await _wait(3)
+
+
+func _click(p: Vector2) -> void:
+	_at(p)
+	await _wait(1)
+	_press(p, MOUSE_BUTTON_LEFT, true)
+	await _wait(2)
+	_press(p, MOUSE_BUTTON_LEFT, false)
+	await _wait(1)
+
+
+func _opened() -> void:
+	await _open(_world(3000, 8))
+	var a: Dictionary = dm._snapshot()
+	await dm.undo_step(false)
+	await _over()
+	_same("undo right after opening changes nothing", a)
+	await _step(3.0)
+	var b: Dictionary = dm._snapshot()
+	await dm.undo_step(false)
+	_same("undo takes the object back", a)
+	await dm.undo_step(true)
+	_same("redo puts it there again", b)
+	v.set_sky({"k": "dusk"})
+	var c: Dictionary = dm._snapshot()
+	await dm.undo_step(false)
+	_same("a change without a step of its own is one step", b)
+	await dm.undo_step(true)
+	_same("and redo brings it", c)
+	dm.reload_keep = {"name": "world", "undo": dm.undo_stack.duplicate(), "redo": [], "state": dm._snapshot(), "level": 0.0, "focus": dm.focus}
+	await _open(c["scene"].duplicate(true))
+	_same("opened anew it is the same", c)
+	await dm.undo_step(false)
+	_same("undo after opening it anew", b)
+	ended += 1
+
+
+func _building() -> void:
+	await _open(_world(3000, 8))
+	var a: Dictionary = dm._snapshot()
+	dm.start_stamp(_house())
+	await _click(Vector2.ZERO)
+	ok("the building is still going up", v.scene_loading)
+	await _over()
+	var b: Dictionary = dm._snapshot()
+	ok("the building stands", b["scene"]["rooms"].size() == a["scene"]["rooms"].size() + 8 and b["scene"]["props"].size() == a["scene"]["props"].size() + 320, b["scene"]["props"].size())
+	await dm.undo_step(false)
+	await _over()
+	_same("undo takes only the building", a)
+	await dm.undo_step(true)
+	await _over()
+	_same("redo puts it there again", b)
+	await dm.undo_step(false)
+	await _over()
+	# Then undo while it is still going up.
+	await _click(Vector2.ZERO)
+	while v.scene_loading and v.props.size() < 100:
+		await _wait(1)
+	ok("the objects are still going up", v.scene_loading and v.rooms.size() > 0, v.props.size())
+	dm.undo_step(false)
+	await _over()
+	_same("undo while the building goes up takes only the building", a)
+	# Then two clicks, one right after the other.
+	await _click(Vector2.ZERO)
+	await _click(Vector2(0, -20))
+	await _over()
+	ok("two buildings stand", v.rooms.size() == a["scene"]["rooms"].size() + 16 and v.props.size() == a["scene"]["props"].size() + 640, [v.rooms.size(), v.props.size()])
+	await dm.undo_step(false)
+	await _over()
+	ok("undo takes the second one", v.rooms.size() == a["scene"]["rooms"].size() + 8, v.rooms.size())
+	await dm.undo_step(false)
+	await _over()
+	_same("and then the first", a)
+	dm._stop_stamp()
+	ended += 1
+
+
+func _small() -> void:
+	await _open(_world(3, 1))
+	var a: Dictionary = dm._snapshot()
+	dm.start_stamp(_house(500))
+	await _click(Vector2.ZERO)
+	while v.scene_loading and v.props.size() < 300:
+		await _wait(1)
+	ok("a building with many objects is still going up", v.scene_loading and v.rooms.size() > 1, v.props.size())
+	dm.undo_step(false)
+	await _over()
+	_same("undo meanwhile leaves none of its objects and takes no ground", a)
+	dm._stop_stamp()
+	ended += 1
+
+
+func _map() -> void:
+	await _open(_world(3000, 8))
+	v.set_sky({"k": "dusk"})
+	dm._undo_forget()
+	var a: Dictionary = dm._snapshot()
+	var g = dm.generator
+	g._apply(Gen.clean({"kind": "rooms", "rooms": 60, "size": 8.0, "vary": 0.4, "height": 4.0, "levels": 2, "clutter": 1.0, "doors": 0.8, "roofs": true, "floor": "tiles", "wall": "bricks", "theme": "castle"}))
+	g._seed.value = 4
+	g._generate()
+	await _loading()
+	await _click(Vector2.ZERO)
+	await _over()
+	var b: Dictionary = dm._snapshot()
+	ok("the map stands", b["scene"]["rooms"].size() > 40, b["scene"]["rooms"].size())
+	await dm.undo_step(false)
+	await _over()
+	_same("undo takes only the map", a)
+	dm.undo_step(true)
+	await _loading()
+	await _click(Vector2.ZERO)
+	await _over()
+	_same("redo with a click meanwhile", b)
+	await _step(3.0)
+	var c: Dictionary = dm._snapshot()
+	await dm.undo_step(false)
+	await _over()
+	_same("and the next undo takes only the last step", b)
+	await dm.undo_step(true)
+	await _over()
+	_same("which redo brings back", c)
+	dm.undo_step(false)
+	dm.undo_step(false)
+	await _over()
+	_same("two quick undos are two steps back", a)
+	var sky := str(v.sky)
+	g._generate()
+	await _loading()
+	g._seed.value = 5
+	g._generate()
+	await _over()
+	ok("two quick maps keep the scene's sky", str(v.sky) == sky, v.sky)
+	await dm.undo_step(false)
+	await _over()
+	await dm.undo_step(false)
+	await _over()
+	_same("and two undos take both", a)
+	ended += 1
+
+
+func _loading() -> void:
+	for i in 600:
+		if v.scene_loading:
+			return
+		else:
+			await _wait(1)
+	ok("a scene is being built", false)
+
+
+func _joined() -> void:
+	await _open(_world(100, 2))
+	await _step(3.0)
+	dm.deactivate()
+	v.clear()
+	dm.activate("GM")
+	await _wait(5)
+	var a: Dictionary = dm._snapshot()
+	await dm.undo_step(false)
+	await _over()
+	_same("undo after joining anew brings nothing of the last scene", a)
+	ended += 1
+
+
+func _played() -> void:
+	await _open(_world(100, 2))
+	dm.undo_mark("Move")
+	v.add_prop("table", 1.0, 5.0, 0.0, 1.0)
+	dm.suspend()
+	await _wait(2)
+	dm.resume()
+	await _wait(2)
+	var b: Dictionary = dm._snapshot()
+	await _step(3.0)
+	await dm.undo_step(false)
+	_same("undo after Play as takes only the last step", b)
+	ended += 1
+
+
+func _many() -> void:
+	await _open(_world(10, 1))
+	var kept: Dictionary = {}
+	for i in dm.UNDO_MAX + 5:
+		if i == 5:
+			kept = dm._snapshot()
+		dm.undo_mark("Place object")
+		v.add_prop("table", 0.1 * i, 5.0, 0.0, 1.0)
+		dm.undo_commit()
+	ok("as many steps as are kept", dm.undo_stack.size() == dm.UNDO_MAX, dm.undo_stack.size())
+	for i in dm.UNDO_MAX:
+		await dm.undo_step(false)
+	_same("undo to the oldest step that is kept", kept)
+	await dm.undo_step(false)
+	_same("and no further", kept)
+	ended += 1
+
+
+func _check() -> void:
+	v = dm.view
+	await _opened()
+	await _building()
+	await _small()
+	await _map()
+	await _joined()
+	await _played()
+	await _many()
+	ok("every part ran to its end", ended == 7, ended)  # (a script error stops one)
