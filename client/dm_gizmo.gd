@@ -36,6 +36,7 @@ var _holder: Node3D          # the stand-ins
 var _items: Array = []       # [{"t": "prop" | "light" | "sound" | "sticker" | "built" | "join", "i": id or index, "node": stand-in}]
 const SQUARES := ["effect", "zone", "checkpoint"]   # sit on whole squares
 const OPENINGS := ["door", "window"]
+const AXES := {true: "Gizmo: own axes", false: "Gizmo: world's axes"}  # what the switch says
 var own_axes := true         # T: the picked thing's own axes, not the world's
 var _alone := false          # only one stand-in
 var _built_wait := 0         # frames until a big selection's place is worked out again
@@ -94,11 +95,12 @@ func _process(delta: float) -> void:
 	super(delta)
 
 
-# T and the Select tool's "Object axes": the object's own axes (one thing picked) or the world's.
+# T and the switch in the Select tool's settings: the object's own axes (one thing picked) or the world's.
 func set_local(on: bool) -> void:
 	own_axes = on
 	if dm.builder.space_button != null:
 		dm.builder.space_button.set_pressed_no_signal(on)
+		dm.builder.space_button.text = AXES[on]
 	dm._status("Gizmo: %s axes (%s switches)." % ["the picked thing's own" if on else "the world's", InputActions.key_text("gizmo_space")])
 
 
@@ -389,7 +391,8 @@ func _on_changed(m, _value) -> void:
 				if m == TransformMode.ROTATE:
 					view.sticker_fx.spin(s, n.global_transform.basis.x)  # turns on its surface only
 				else:
-					dm.stickers_ui.stick(s, n.global_transform)  # always on a surface
+					var to := _along(view.sticker_fx.world(s).origin, n.global_position, n.global_basis.z.normalized())
+					dm.stickers_ui.stick(s, Transform3D(n.global_basis, to))  # always on a surface
 				_place(it)
 		else:
 			_apply_fx(it)
@@ -510,13 +513,15 @@ func _is_loose(id: int) -> bool:
 
 
 # A drag along the object's outward direction (an arrow off its surface, or a
-# square that holds that direction) lifts it; others re-stick.
+# square that holds that direction) or along the world's up and down lifts it; others re-stick.
 func _lifts(id: int, n: Node3D) -> bool:
 	var out := (((_start[n] as Transform3D) * _frame(id).affine_inverse()).basis * _out_local(_mount_of(id))).normalized()
 	if _loose[id]:
 		out = Vector3.UP
 	var b := transform.basis
 	var pl: int = _edit.plane
+	if pl == TransformPlane.Y and not use_local_space:
+		return true  # the world's up and down: straight, however the thing is turned
 	if pl >= TransformPlane.X and pl <= TransformPlane.Z:
 		return absf(b[pl - TransformPlane.X].normalized().dot(out)) > 0.7
 	if pl >= TransformPlane.YZ:
@@ -576,6 +581,25 @@ func _surface_toward(p: Vector3, out: Vector3) -> Dictionary:
 	if hit.is_empty() or from.distance_to(hit["position"]) > 0.5 + STICK_REACH:
 		return {}
 	return hit
+
+
+# Where a thing that was at `was` is when it is dragged to `to` on a flat plane: as far along, but up and
+# down (along `out`, away from its surface) with the surface it goes over, looked for in small steps.
+func _along(was: Vector3, to: Vector3, out: Vector3) -> Vector3:
+	var way := to - was
+	way -= out * way.dot(out)
+	var steps := clampi(ceili(way.length() / 0.25), 1, 12)
+	var p := was
+	var over := 0.0  # how far its own middle is from the surface
+	for i in steps + 1:
+		var s := _surface_toward(p, out)
+		if not s.is_empty():
+			p += out * out.dot((s["position"] as Vector3) - p)
+		if i == 0:
+			over = out.dot(was - p)
+		if i < steps:
+			p += way / steps
+	return p + out * over
 
 
 # Transform g re-stuck on the surface behind it: its mount side against it, as Place does.
@@ -643,6 +667,7 @@ func _apply_prop(it: Dictionary, rotating: bool) -> void:
 			if not rotating:  # (turned around its middle, its foot goes up or down)
 				g.origin = view.global_transform * Vector3(q.x, float(o["y"]) + float(o.get("h", 0.0)), q.z)
 	elif not rotating and not lift and not dm.free_place and not loose:
+		g.origin = _along((o["node"] as Node3D).global_position, g.origin, (g.basis * _out_local(_mount_of(id))).normalized())
 		g = _stick(id, g)
 	n.global_transform = g * f
 	var l := to_view * g
