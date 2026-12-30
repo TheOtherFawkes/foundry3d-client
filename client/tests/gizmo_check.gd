@@ -60,6 +60,7 @@ func _ready() -> void:
 	await _several()
 	await _on_its_side()
 	await _middle_drag()
+	await _wheel()
 	_is("undo gave back everything, to the last number", JSON.stringify(v.to_data()) == start)
 	print("All good." if bad == 0 else "%d WRONG" % bad)
 	get_tree().quit(mini(bad, 1))
@@ -99,6 +100,43 @@ func _middle_drag() -> void:
 	var top: Vector2 = Vector2(640, 90)
 	await _middle(top, top + Vector2(0, -900))
 	_is("the camera goes under the ground too (%.2f, tilt %.2f)" % [dm.camera.position.y, dm.cam_pitch], dm.camera.position.y < 0.0 and dm.cam_pitch < 0.0)
+	v.remove_prop(high)
+
+
+# The wheel in front of a crate high above the build level: out always goes back and in always goes
+# forward, however far away the camera's focus is, and what is under the mouse stays there.
+func _wheel() -> void:
+	var high: int = v.add_prop("crate", 12, -6, 0, 1.0)
+	v.set_prop_h(high, 10.0)
+	dm.builder.sel = []
+	var mid: Vector3 = _node(high).global_position + Vector3(0, 0.4, 0)
+	for zoom: float in [0.3, 1.4, 20.0]:
+		for spot: Vector2 in [Vector2(640, 360), Vector2(700, 320)]:
+			dm.cam_yaw = 0.0
+			dm.cam_pitch = 0.9
+			dm.zoom = zoom
+			dm.focus = mid + Vector3(0, sin(0.9), cos(0.9)) * (1.5 - zoom * dm.CAM_DIST_PER_ZOOM)
+			dm._update_camera()
+			await _wait(3)
+			for factor: float in [1.1, 0.9]:
+				var least := INF
+				var slip := 0.0
+				for n in 40:
+					var was: Vector3 = dm.camera.position
+					var p = dm._seen_point(spot)
+					dm._zoom_at(spot, factor)
+					var on: float = (dm.camera.position - was).dot(-dm.camera.basis.z)
+					least = minf(least, -on if factor > 1.0 else on)
+					if p != null:
+						slip = maxf(slip, dm.camera.unproject_position(p).distance_to(spot))
+				var name := "wheel %s, zoom %.1f at first, mouse at %s" % ["out" if factor > 1.0 else "in", zoom, spot]
+				_is("%s: never the other way (%.4f m)" % [name, least], least > 0.0)
+				_is("%s: what is under the mouse stays there (%.2f pixels)" % [name, slip], slip < 1.0)
+				if factor > 1.0:
+					_is("%s: far away now (%.1f m)" % [name, dm.camera.position.distance_to(mid)], dm.camera.position.distance_to(mid) > 10.0)
+					_is("%s: the focus is on the build level again (%.2f)" % [name, dm.focus.y], absf(dm.focus.y - v.edit_level) < 0.05)
+				else:
+					_is("%s: not under the ground (%.2f m)" % [name, dm.camera.position.y], dm.camera.position.y > 0.0)
 	v.remove_prop(high)
 
 

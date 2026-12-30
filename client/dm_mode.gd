@@ -4960,33 +4960,38 @@ func _ctrl_held() -> bool:
 	return Input.is_key_pressed(KEY_CTRL) or Input.is_key_pressed(KEY_META)
 
 
-# Wheel zoom toward the cursor: the ground point under the mouse stays under it
-# (focus and camera scale about that point). Zooming in goes for what is seen there,
-# at its own height, so the camera ends up in front of it, never inside; zooming out,
-# the focus comes back down to the build level. Over the sky, or a point far out on
-# the horizon, it zooms toward the screen centre.
+# Wheel zoom toward the cursor: the camera moves along the mouse's line of sight, so what is seen
+# there stays under the mouse. In: nearer to it, never through it. Out: away from it, by at least as
+# much as the distance the camera had. Over the sky, or a point far out on the horizon, it goes along
+# the middle of the screen. Then the focus slides along the camera's own line of sight, a bit with every
+# turn, which nobody sees: in, to the depth of what is under the mouse; out, back to the build level.
 func _zoom_at(screen: Vector2, factor: float) -> void:
 	_stop_glide()
-	var to := clampf(zoom * factor, ZOOM_LEAST, ZOOM_MOST)
-	var k := to / zoom
-	var level: float = view.edit_level
-	var p = _ground_point(screen)
-	if k < 1.0:
-		var seen = _seen_point(screen)
-		if seen != null:
-			p = seen
-	if p != null and (p - focus).length() < maxf(180.0, zoom * 6.0):
-		var y: float = p.y + (focus.y - p.y) * k if k < 1.0 else level + (focus.y - level) / k
-		focus = p + (focus - p) * k
-		# Another height than plain scaling gives: the camera slides along the mouse's
-		# line of sight, so p stays under the mouse all the same.
-		var dir := camera.project_ray_normal(screen)
-		if absf(y - focus.y) > 0.0001 and dir.y < -0.05:
-			focus += dir * ((y - focus.y) / dir.y)
-		focus.y = y
-	elif k > 1.0:
-		focus.y = level + (focus.y - level) / k
-	zoom = to
+	var k := clampf(zoom * factor, ZOOM_LEAST, ZOOM_MOST) / zoom
+	var p = _seen_point(screen)
+	if p == null:
+		p = _ground_point(screen)
+	if p != null and (p - focus).length() >= maxf(180.0, zoom * 6.0):
+		p = null
+	var at := camera.position
+	var ahead := -camera.basis.z
+	var dist := zoom * CAM_DIST_PER_ZOOM
+	var way := ahead
+	var far := dist
+	if p != null:
+		way = camera.project_ray_normal(screen)
+		far = at.distance_to(p)
+	at += way * (far if k < 1.0 else maxf(far, dist)) * (1.0 - k)
+	dist *= k
+	var goal := dist
+	if k > 1.0 and absf(ahead.y) > 0.05:
+		goal = (view.edit_level - at.y) / ahead.y
+	elif k < 1.0 and p != null:
+		goal = (p - at).dot(ahead)
+	if goal > 0.0:
+		dist = clampf(goal, dist * minf(k, 1.0 / k), dist * maxf(k, 1.0 / k))
+	zoom = clampf(dist / CAM_DIST_PER_ZOOM, ZOOM_LEAST, ZOOM_MOST)
+	focus = at + ahead * zoom * CAM_DIST_PER_ZOOM
 	_update_camera()
 
 

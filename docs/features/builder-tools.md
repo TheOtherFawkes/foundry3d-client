@@ -57,8 +57,9 @@ Part of the developer brief; `CLAUDE.md` is the overview and lists the other fil
 ### GM zoom without limits (owner ask, built 2026-12-23, awaiting the owner's test)
 
 - The wheel goes from right in front of a small object to far beyond any scene. `ZOOM_LEAST` and `ZOOM_MOST` in `dm_mode.gd` only keep the numbers sane; never add a limit or a setting for one.
-- Zooming in goes for what is seen under the mouse, at its own height (`_zoom_at`, `_seen_point`), so the camera ends up before it and never inside; zooming out brings the focus back to the build level.
+- Zooming goes by what is seen under the mouse, at its own height (`_zoom_at`, `_seen_point`), so the camera ends up before it and never inside.
 - `lens()` = the camera's near and far for that distance, set by `main.gd` for the GM's own view only. Close up near shrinks; far out it grows, or surfaces flicker. Nothing may count on fixed numbers (`picker.gd` uses `camera.far`, `surface_hit` grows its ray).
+- **Out never goes in** (owner, 2026-12-29: the wheel "often zooms in when zooming out", built 2026-12-30): zooming out put the focus back towards the build level at once, and the camera went down with it: forward, whenever what one saw was high above that level. Now `_zoom_at` moves the camera only along the mouse's line of sight, in and out, and the focus slides along the camera's own line of sight, which moves nothing on the screen: in, to the depth of what is under the mouse; out, back to the build level. Never move the focus any other way here. Check: `tests/gizmo_check.tscn` (`_wheel`).
 - Far out the mist's tiles get bigger, not more (`scene_fog.gd _update_tiles`); the old ones stay until the new ones are made.
 - Godot's `--headless` gives meshes no size: nothing can be picked with the mouse there. Tests of picking need `xvfb-run` (without drawing: `RenderingServer.render_loop_enabled = false`).
 
