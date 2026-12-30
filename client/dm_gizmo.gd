@@ -614,6 +614,7 @@ func _apply_prop(it: Dictionary, rotating: bool) -> void:
 	var lift: bool = _lift_of.get(n, false)
 	var to_view := view.global_transform.affine_inverse()
 	# What stands on the ground goes on doing so, unless it is lifted or tilted by hand.
+	# (Turning what lies on its side changes more than "rot": that is written back as a whole, below.)
 	if not _stood.has(n):
 		_stood[n] = view.footing.rests(id)
 	var loose: bool = _loose.get(id, false)
@@ -624,7 +625,7 @@ func _apply_prop(it: Dictionary, rotating: bool) -> void:
 		n.global_transform = (o["node"] as Node3D).global_transform.orthonormalized() * f
 		return
 	var over := {} if rotating or o.get("t", false) else _surface_toward(g.origin, Vector3.UP)
-	if _stood[n] and (over.is_empty() or view.footing.is_ground(over, float(o["y"]))) and not lift and not dm.free_place and (not rotating or absf(g.basis.y.y - ((_start[n] as Transform3D).basis * f.basis.inverse()).orthonormalized().y.y) < 0.0005):
+	if _stood[n] and (over.is_empty() or view.footing.is_ground(over, float(o["y"]))) and not lift and not dm.free_place and (not rotating or not view.footing.tipped(id) and absf(g.basis.y.y - ((_start[n] as Transform3D).basis * f.basis.inverse()).orthonormalized().y.y) < 0.0005):
 		var at := to_view * g
 		view.move_prop(id, at.origin.x, at.origin.z)
 		view.turn_prop(id, at.basis.get_euler().y)

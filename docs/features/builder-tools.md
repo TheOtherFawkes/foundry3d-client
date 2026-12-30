@@ -51,6 +51,7 @@ Part of the developer brief; `CLAUDE.md` is the overview and lists the other fil
 - **The jump** had nothing to do with parents: the original asks where the mouse ray meets a plane through the axis, and looking down along an up-and-down arrow that is hundreds of metres away after a few pixels. `gizmo3D.gd _drag_along` stays exactly under the mouse until a pixel is worth twice what it is straight across the screen, then goes on evenly; `_drag_on` does the same for the squares. Never go back to a bare ray and plane.
 - **Axes:** `client/shape_axes.gd` = the tightest box around the drawn shape and its middle, cached per kind. Things without flat sides that aren't thin or long (trees, creatures) keep the axes they stand by, because their tightest box leans anyhow. `dm_gizmo.gd _frame` lays them on the stand-in; the object's saved place and turn aren't touched by picking it. Several picked = the world's axes.
 - Object axes are on at first (T switches). Both files know nothing of the builder, for the players' gizmo later.
+- **Turning what lies on its side** (owner, 2026-12-29: stairs "won't turn on the green axis", built 2026-12-30): `_apply_prop` took over only the turn seen from above for whatever stands on the ground. For a tipped object that is another axis; it is written back as a whole now (`footing.gd tipped`).
 - Check: `tests/gizmo_check.tscn` (`xvfb-run`; `-- --axes` lists the Library's objects with turned axes).
 
 ### GM zoom without limits (owner ask, built 2026-12-23, awaiting the owner's test)

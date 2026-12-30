@@ -45,6 +45,7 @@ func _ready() -> void:
 	chair = v.add_prop("chair", 2, 0, 0.3, 1.0)
 	v.set_prop_tilt(chair, 0.6, 0.5)
 	dm.panels.open_all(false)
+	dm._undo_forget()  # (what stands there now is where undo ends)
 	var asked := OS.get_environment("SHOTS")
 	if asked != "":
 		await _shots(asked)
@@ -55,6 +56,7 @@ func _ready() -> void:
 	await _up_and_down()
 	await _squares()
 	await _turning()
+	await _lying_down()
 	await _several()
 	await _on_its_side()
 	await _middle_drag()
@@ -93,10 +95,10 @@ func _middle_drag() -> void:
 		var far: float = dm.camera.position.distance_to(p)
 		dm._turn_around(p, 1.3, 0.4)
 		_is("%s: it stays where it is on the screen" % name, dm.camera.unproject_position(p).distance_to(was) < 0.5 and absf(dm.camera.position.distance_to(p) - far) < 0.001)
-	# Tilting down at something at the top of the screen never takes the camera under the ground.
+	# Tilting up at something at the top of the screen: the camera goes under the ground too.
 	var top: Vector2 = Vector2(640, 90)
 	await _middle(top, top + Vector2(0, -900))
-	_is("never under the ground (%.2f, tilt %.2f)" % [dm.camera.position.y, dm.cam_pitch], dm.camera.position.y > 0.0 and dm.cam_pitch < 0.6)
+	_is("the camera goes under the ground too (%.2f, tilt %.2f)" % [dm.camera.position.y, dm.cam_pitch], dm.camera.position.y < 0.0 and dm.cam_pitch < 0.0)
 	v.remove_prop(high)
 
 
@@ -273,33 +275,58 @@ func _squares() -> void:
 func _turning() -> void:
 	for id in [chair, chest, table]:
 		for i in 3:
-			await _look([id], true, 0.9)
-			var at := _ring(i)
-			if at == Vector2.INF:
-				continue
-			var mid: Vector3 = g.transform.origin
-			var axis: Vector3 = g.transform.basis[i].normalized()
-			var was := _node(id).global_basis.orthonormalized()
-			await _move(at)
-			await _button(true, at)
-			var way: Vector2 = (_on_ring(i, ring_at + 0.05) - at).normalized()  # along the ring
-			for k in range(1, 9):
-				await _move(at + way * k * 10)
-			await _button(false, at)
-			var turn := (_node(id).global_basis.orthonormalized() * was.inverse()).orthonormalized().get_rotation_quaternion()
-			var name := "%s, ring %d" % [v.props[id]["kind"], i]
-			_is("%s turns it (%.0f°)" % [name, rad_to_deg(turn.get_angle())], turn.get_angle() > 0.2)
-			_is("%s: about that line only" % name, absf(turn.get_axis().dot(axis)) > 0.999)
-			await _wait(2)
-			var gone: Vector3 = g.transform.origin - mid
-			_is("%s: around its middle" % name, Vector2(gone.x, gone.z).length() < 0.02 and (id == table or absf(gone.y) < 0.02))  # (what stood on the ground comes to lie on it)
-			await dm.undo_step(false)
+			await _ring_turn(id, i, true, str(v.props[id]["kind"]), id == table)
 	await _look([chair], true, 0.9)
 	_is("own axes are the object's", g.transform.basis.y.normalized().dot(_node(chair).global_basis.y.normalized()) > 0.999)
 	g.set_local(false)
 	await _wait(2)
 	_is("T: the world's axes", g.transform.basis.is_equal_approx(Basis()))
 	g.set_local(true)
+
+
+# Ring i turns object id about that ring's line only, evenly, around its middle. stands: it may rise or sink with it.
+func _ring_turn(id: int, i: int, own: bool, what: String, stands: bool) -> void:
+	await _look([id], own, 0.9)
+	var at := _ring(i)
+	if at == Vector2.INF:
+		return
+	var mid: Vector3 = g.transform.origin
+	var axis: Vector3 = g.transform.basis[i].normalized()
+	var was := _node(id).global_basis.orthonormalized()
+	var last := was
+	var jerk := 0.0
+	await _move(at)
+	await _button(true, at)
+	var way: Vector2 = (_on_ring(i, ring_at + 0.05) - at).normalized()  # along the ring
+	for k in range(1, 9):
+		await _move(at + way * k * 10)
+		var now := _node(id).global_basis.orthonormalized()
+		jerk = maxf(jerk, now.get_rotation_quaternion().angle_to(last.get_rotation_quaternion()))
+		last = now
+	await _button(false, at)
+	var turn := (_node(id).global_basis.orthonormalized() * was.inverse()).orthonormalized().get_rotation_quaternion()
+	var name := "%s, ring %d" % [what, i]
+	_is("%s turns it (%.0f°)" % [name, rad_to_deg(turn.get_angle())], turn.get_angle() > 0.2)
+	_is("%s: about that line only" % name, absf(turn.get_axis().dot(axis)) > 0.999)
+	_is("%s: without a jerk (%.0f°)" % [name, rad_to_deg(jerk)], jerk < 0.8)
+	await _wait(2)
+	var gone: Vector3 = g.transform.origin - mid
+	_is("%s: around its middle" % name, Vector2(gone.x, gone.z).length() < 0.02 and (stands or absf(gone.y) < 0.02))  # (what stood on the ground comes to lie on it)
+	await dm.undo_step(false)
+
+
+# Stairs, standing and lying on each side: every ring turns them about its own line.
+func _lying_down() -> void:
+	var kinds: Array = Models.list().map(func(x): return str(x["kind"])).filter(func(k): return k.contains("Stairs_Exterior_Sides45"))
+	_is("the stairs are in the Library", not kinds.is_empty())
+	var id: int = v.add_prop(kinds[0] if not kinds.is_empty() else "chair", -8, 6, 0.3, 0.5)
+	v.footing.put(id)
+	for lies in [Vector3(0, 40, 0), Vector3(90, 40, 0), Vector3(-90, 40, 0), Vector3(0, 40, 90)]:
+		dm._inspect_object_set(id, "rot", lies)
+		for own in [true, false]:
+			for i in 3:
+				await _ring_turn(id, i, own, "stairs lying %s, %s axes" % [lies, "own" if own else "world"], true)
+	v.remove_prop(id)
 
 
 func _several() -> void:
