@@ -339,6 +339,7 @@ Tool settings | Button | Face texture | Scene, tool Walls, type 2
 Tool settings | Button | Flat picture | Play, tool Creature
 Tool settings | Button | Free place | (often)
 Tool settings | Button | Give | Play, tool Item
+Tool settings | Button | Gizmo: own axes | Scene, tool Select; Scene, picked object; Scene, picked two objects; Scene, picked room; Scene, picked wall; Scene, picked two walls; Scene, picked wall section; Scene, picked two wall sections; Scene, picked door; Scene, window Tool settings
 Tool settings | Button | Grass: click to take it out. | Scene, tool Smooth edges with a mask
 Tool settings | Button | Hide all | Scene, tool Difficult ground
 Tool settings | Button | Hills | Scene, tool Pictures
@@ -350,7 +351,6 @@ Tool settings | Button | New floors | Scene, tool Room; Scene, tool Stairs; Scen
 Tool settings | Button | New walls | Scene, tool Room; Scene, tool Walls; Scene, tool Roof; Scene, tool Walls, type 0; Scene, tool Walls, type 1
 Tool settings | Button | New | Scene, tool Trigger zone; Scene, tool Difficult ground; Scene, tool Trigger zone, a music line
 Tool settings | Button | No texture | Scene, tool Surfaces
-Tool settings | Button | Object axes | Scene, tool Select; Scene, picked object; Scene, picked two objects; Scene, picked room; Scene, picked wall; Scene, picked two walls; Scene, picked wall section; Scene, picked two wall sections; Scene, picked door; Scene, window Tool settings
 Tool settings | Button | Object | Play, tool Creature
 Tool settings | Button | Objects | Scene, tool Objects with Scatter
 Tool settings | Button | Pick on the map | Scene, tool Smooth edges with a mask

@@ -309,11 +309,11 @@ func _build_select_part(box: VBoxContainer) -> void:
 	var select_row := HBoxContainer.new()
 	box.add_child(select_row)
 	space_button = Button.new()
-	space_button.text = "Object axes"
+	space_button.text = "Gizmo: own axes"
 	space_button.toggle_mode = true
 	space_button.button_pressed = true
 	space_button.focus_mode = Control.FOCUS_NONE
-	_KeyText.bind_text(space_button, "tooltip_text", "On: the gizmo's arrows and rings lie along the picked thing: an object's length, width and height, however it is turned (a wall: along it). Off: the world's axes. With several things picked the gizmo always uses the world's. {gizmo_space} switches.")
+	_KeyText.bind_text(space_button, "tooltip_text", "On: the gizmo's arrows and rings lie along the picked thing: an object's length, width and height, however it is turned (a wall: along it). Off: the world's axes, so the arrow that points up always moves it straight up and down. With several things picked the gizmo always uses the world's. {gizmo_space} switches.")
 	space_button.toggled.connect(func(on: bool):
 		if dm.gizmo != null:
 			dm.gizmo.set_local(on))

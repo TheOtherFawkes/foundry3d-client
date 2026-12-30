@@ -57,8 +57,11 @@ func _ready() -> void:
 	await _squares()
 	await _turning()
 	await _lying_down()
+	await _straight_up()
 	await _several()
 	await _on_its_side()
+	await _over_a_ball()
+	await _sticker_over_a_hill()
 	await _middle_drag()
 	await _wheel()
 	_is("undo gave back everything, to the last number", JSON.stringify(v.to_data()) == start)
@@ -319,7 +322,9 @@ func _turning() -> void:
 	g.set_local(false)
 	await _wait(2)
 	_is("T: the world's axes", g.transform.basis.is_equal_approx(Basis()))
+	_is("the switch says so", dm.builder.space_button.text == "Gizmo: world's axes" and not dm.builder.space_button.button_pressed)
 	g.set_local(true)
+	_is("and back", dm.builder.space_button.text == "Gizmo: own axes" and dm.builder.space_button.button_pressed)
 
 
 # Ring i turns object id about that ring's line only, evenly, around its middle. stands: it may rise or sink with it.
@@ -351,6 +356,30 @@ func _ring_turn(id: int, i: int, own: bool, what: String, stands: bool) -> void:
 	var gone: Vector3 = g.transform.origin - mid
 	_is("%s: around its middle" % name, Vector2(gone.x, gone.z).length() < 0.02 and (stands or absf(gone.y) < 0.02))  # (what stood on the ground comes to lie on it)
 	await dm.undo_step(false)
+
+
+# The world's arrow that points up moves a thing straight up and down, however it is turned.
+func _straight_up() -> void:
+	var id: int = v.add_prop("crate", -8, 0, 0.3, 1.0)
+	for lies in [Vector2.ZERO, Vector2(0.5, 0.3), Vector2(1.0, 0), Vector2(0, 1.0), Vector2(PI / 2.0, 0), Vector2(PI, 0)]:
+		v.set_prop_h(id, 0.5)
+		v.set_prop_tilt(id, lies.x, lies.y)
+		for way in [1, -1]:
+			await _look([id], false, 0.8)
+			var from := _node(id).global_position
+			var turned := _node(id).global_basis
+			var at := _arrow(1)
+			await _move(at)
+			await _button(true, at)
+			for k in range(1, 9):
+				await _move(at + Vector2(0, -way * k * 8))
+			await _button(false, at)
+			var by := _node(id).global_position - from
+			var name := "tilted %s, the world's arrow %s" % [lies, "up" if way > 0 else "down"]
+			_is("%s moves it (%.2f m)" % [name, by.y], by.y * way > 0.2)
+			_is("%s: straight (%.3f m aside), as it was turned" % [name, Vector2(by.x, by.z).length()], Vector2(by.x, by.z).length() < 0.005 and _node(id).global_basis.is_equal_approx(turned))
+			await dm.undo_step(false)
+	v.remove_prop(id)
 
 
 # Stairs, standing and lying on each side: every ring turns them about its own line.
@@ -425,6 +454,87 @@ func _on_its_side() -> void:
 			_is("... as it lay", _node(cow).global_basis.orthonormalized().get_rotation_quaternion().angle_to(Quaternion.from_euler(turned)) < 0.01)
 			await dm.undo_step(false)
 	v.remove_prop(cow)
+	v.terrain.clear()
+	v.rebuild_terrain()
+
+
+# A crate on a big ball: dragged by an arrow or by the flat square, it follows the curve from one side
+# over the top to the other.
+func _over_a_ball() -> void:
+	var ball := MeshInstance3D.new()
+	var shape := SphereMesh.new()
+	shape.radius = 6.0
+	shape.height = 12.0
+	ball.mesh = shape
+	v.add_child(ball)
+	ball.position = Vector3(-20, 0, 0)
+	var id: int = v.add_prop("crate", -23.9, 0, 0, 0.5, {}, 0, -1, 0.0)
+	v.set_prop_h(id, 4.56)
+	for own in [true, false]:
+		for square in [false, true]:
+			await _look([id], own, 0.9)
+			dm.zoom = 16.0
+			dm.focus = Vector3(-21, 4, 0)
+			dm._update_camera()
+			await _wait(3)
+			var b: Basis = g.transform.basis.orthonormalized()
+			var mid: Vector3 = g.transform.origin
+			var at: Vector2 = dm.camera.unproject_position(mid + (b.z + b.x) * g._gizmo_scale * 0.4) if square else _arrow(0)
+			var by: Vector2 = dm.camera.unproject_position(mid + Vector3(6, 0, 0)) - dm.camera.unproject_position(mid)
+			var name := "over a ball, %s axes, %s" % ["own" if own else "world", "square" if square else "arrow"]
+			await _move(at)
+			await _button(true, at)
+			_is("%s: grabbed" % name, g.editing and g._edit.plane == (5 if square else 1))
+			var off := 0.0
+			var p := Vector3.ZERO
+			for k in range(1, 25):
+				await _move(at + by * k / 24.0)
+				p = _node(id).global_position
+				off = maxf(off, absf(p.distance_to(ball.position) - 6.0))
+			await _button(false, at + by)
+			_is("%s: it stays on the ball (%.2f m off)" % [name, off], off < 0.2)
+			_is("%s: it went over the top (to %.2f)" % [name, p.x + 20.0], p.x > -19.5)
+			await dm.undo_step(false)
+	v.remove_prop(id)
+	ball.free()
+
+
+# A sticker is dragged over a hill of the terrain and stays on it.
+func _sticker_over_a_hill() -> void:
+	v.terrain.brush(Vector2(30, 0), 8.0, 2.5)
+	v.rebuild_terrain()
+	var from := Vector2(25, 0)
+	v.sticker_fx.add(v.Stickers.from_data({"t": "moss", "p": [from.x, v.terrain_y(from), from.y], "n": [0, 1, 0], "r": 0.0, "w": 1.0, "h": 1.0}))
+	await _wait(10)
+	dm._undo_forget()
+	await _look([table], false, 0.9)
+	dm.builder.sel = [{"t": "sticker", "i": v.stickers.size() - 1}]
+	dm.zoom = 16.0
+	dm.focus = Vector3(29, 1, 0)
+	dm._update_camera()
+	await _wait(3)
+	var mid: Vector3 = g.transform.origin
+	var at := _arrow(0)
+	var by: Vector2 = dm.camera.unproject_position(mid + Vector3(9, 0, 0)) - dm.camera.unproject_position(mid)
+	await _move(at)
+	await _button(true, at)
+	_is("a sticker on a hill: grabbed (%d there)" % v.stickers.size(), g.editing and g._edit.plane == 1)
+	var off := 0.0
+	var top := -INF
+	var p: Vector3 = mid
+	for k in range(1, 25):
+		await _move(at + by * k / 24.0)
+		if v.stickers.is_empty():
+			break
+		p = v.sticker_fx.world(v.stickers[-1]).origin
+		off = maxf(off, absf(p.y - v.terrain.drawn_at(Vector2(p.x, p.z))))
+		top = maxf(top, p.y)
+	await _button(false, at + by)
+	_is("a sticker on a hill: it stays on the ground (%.2f m off)" % off, off < 0.05)
+	_is("a sticker on a hill: it went over the top (%.2f high, to %.2f)" % [top, p.x], top > mid.y + 0.7 and p.x > 32.0)
+	await dm.undo_step(false)
+	v.sticker_fx.clear()
+	v.stickers.clear()
 	v.terrain.clear()
 	v.rebuild_terrain()
 

@@ -53,6 +53,7 @@ Part of the developer brief; `CLAUDE.md` is the overview and lists the other fil
 - Object axes are on at first (T switches). Both files know nothing of the builder, for the players' gizmo later.
 - **Turning what lies on its side** (owner, 2026-12-29: stairs "won't turn on the green axis", built 2026-12-30): `_apply_prop` took over only the turn seen from above for whatever stands on the ground. For a tipped object that is another axis; it is written back as a whole now (`footing.gd tipped`).
 - **Along the surface** (owner, 2026-12-29: "Gizmo arrows always ignore the surface", built 2026-12-30): a drag goes on a flat plane, and the surface was looked for only half a metre over and one and a half under that plane, so curves were lost. `_along` goes from where the thing is now in small steps and rises and falls with what it goes over; objects and stickers, arrows and squares. What stands on the ground follows the ground as before (`footing.put`), and passes through other things on it. Free place (G) or an arrow away from the surface leaves it.
+- **The switch says which axes are in use** (built 2026-12-30): "Gizmo: own axes" / "Gizmo: world's axes" in the Select tool's settings, or T (first: own). The world's up and down arrow always lifts straight, however a thing is turned; it used to put slanting things back on the surface under them (`_lifts`).
 - Check: `tests/gizmo_check.tscn` (`xvfb-run`; `-- --axes` lists the Library's objects with turned axes).
 
 ### GM zoom without limits (owner ask, built 2026-12-23, awaiting the owner's test)
