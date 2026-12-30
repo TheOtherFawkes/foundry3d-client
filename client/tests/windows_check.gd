@@ -5,6 +5,7 @@ extends Node
 # Use an own XDG_DATA_HOME, or it changes your own layout.
 
 const GameWindow := preload("res://game_window.gd")
+const Edges := preload("res://window_edges.gd")
 const WHERE := "dm.scene"
 
 var m
@@ -30,6 +31,7 @@ func _ready() -> void:
 	await _own()
 	await _godots()
 	await _browsers()
+	await _grabbing()
 	await _room()
 	print("WINDOWS CHECK: %d problems" % bad)
 	get_tree().quit(1 if bad > 0 else 0)
@@ -441,6 +443,33 @@ func _browsers() -> void:
 	await _wait(8)
 	var now: Vector2 = p.float_frames["dm.library"]["frame"].size if p.float_frames.has("dm.library") else Vector2.ZERO
 	_ok("Library: opens as big again", now.is_equal_approx(big), [big, now])
+	p.reset_layout()
+
+
+# The edges can be grabbed 5 % of the shorter side beside the window, and no further.
+func _grabbing() -> void:
+	_ok("5 % of the shorter side", is_equal_approx(Edges.beside(Vector2(1000, 600)), 30.0) and is_equal_approx(Edges.beside(Vector2(100, 900)), 6.0))
+	var key: String = p._slot_key()
+	p.slots[key] = ["", "", "", ""]
+	p.floats[key] = [{"id": "dm.library", "x": 300.0, "y": 100.0, "w": 600.0, "h": 500.0}]
+	p._layout_slots()
+	await _wait(8)
+	var f: Control = p.float_frames["dm.library"]["frame"]
+	await _drag(_middle(f.get_global_rect(), 1, 0.5) + Vector2(24, 0), _middle(f.get_global_rect(), 1, 0.5) + Vector2(64, 0))
+	_ok("Library: grabbed 24 px beside it", _near(f.size.x, 640) and _near(f.size.y, 500), f.size)
+	await _drag(f.get_global_rect().end + Vector2(20, -10), f.get_global_rect().end + Vector2(60, 20))
+	_ok("Library: grabbed at its corner", _near(f.size.x, 680) and _near(f.size.y, 530), f.size)
+	await _drag(_middle(f.get_global_rect(), 1, 0.5) + Vector2(34, 0), _middle(f.get_global_rect(), 1, 0.5) + Vector2(64, 0))
+	_ok("Library: not grabbed 34 px beside it", _near(f.size.x, 680), f.size)
+	p.reset_layout()
+	var w: Window = m.dm.mixer.picker
+	w.open("")
+	await _wait(8)
+	var r := Rect2(w.position, w.size)
+	await _drag(r.end + Vector2(20, 20), r.end + Vector2(60, 50))
+	_ok("Sounds: grabbed 20 px beside its corner", _near(w.size.x, r.size.x + 40) and _near(w.size.y, r.size.y + 30), [r.size, w.size])
+	w.hide()
+	await _wait(8)
 	p.reset_layout()
 
 

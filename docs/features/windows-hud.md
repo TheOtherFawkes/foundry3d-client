@@ -45,6 +45,8 @@ Part of the developer brief; `CLAUDE.md` is the overview and lists the other fil
 ### Every window can be sized and moved (owner ask, built 2026-12-24, awaiting the owner's test)
 
 - Rules: `docs/ui-rules.md` 4, "Size and place". `client/window_edges.gd` = the edges that can be dragged; `client/ui_panels.gd` = the GM's windows (`floats`, `places`, `widths`, `shares` in `user://ui/layout.json`); `client/game_window.gd` = all others (`user://ui/windows.json`).
+- **How far beside a window its edges can be grabbed** is `window_edges.gd` `beside(size)`: 5 % of its shorter side (`PART`), at least 6 px, the same for the GM's windows, all others and Godot's own (`popup_kept` sets their `resize_margin`). It lies outside the window, because scroll bars, buttons and the title are inside. A list under a button gets no mouse outside itself: there it is 10 px inside, its own margin.
+- **Godot's own windows** (Browse, Clutter, Add sounds ...) save their size half a second after it was changed and again when they close (`_store`), so it survives a game that ends by force; their place alone is saved at closing.
 - `GameWindow.keep(panel, id, title, lists)` puts the contents in a scroll box and sets size and place every frame: never set them elsewhere. `lists` = what gives way when the window is small; texts that wrap are added by themselves.
 - Check: `godot --headless --path client res://tests/windows_check.tscn -- --size=1920x1080` with an own `XDG_DATA_HOME`, or it changes your layout (`SHOTS=<folder>` with `xvfb-run` for pictures). Lists get checked for height only on a screen over 1000 high. Headless, Godot's `popup()` ignores the size it is given.
 

@@ -7,15 +7,16 @@ signal dragged(rect: Rect2, side: Vector2i)  # what the owner's place and size s
 signal dropped                 # the drag is over: save it
 signal reset                   # double click
 
-const OUTSIDE := 6.0           # px beside the window that still count as its edge
+const PART := 0.05             # how much of the window's shorter side counts as its edge, beside the window
+const OUTSIDE := 6.0           # px beside the window that count at least
 const INSIDE := 3.0            # and in it (few: a scroll bar may be there)
-const CORNER := 16.0           # px from a corner: both edges at once
+const CORNER := 7.0            # px along an edge, from the corner, at least: both edges at once
 const LEAST := Vector2(180, 90)
 const LIT := Color(0.35, 0.65, 1.0, 0.75)
 
 var of: Control                # whose edges these are
 var sides: Array = ["left", "right", "top", "bottom"]
-var beyond := OUTSIDE          # 0 in a popup, which gets no mouse outside itself
+var beyond := OUTSIDE          # px beside it, see beside(); 0 in a popup, which gets no mouse outside itself
 var whole: Popup               # that popup: its edges, not those of the control in it
 var least := LEAST
 var _least_now := LEAST        # what the edge being dragged can't go under
@@ -24,6 +25,11 @@ var _side := Vector2i.ZERO     # the edge being dragged
 var _from := Rect2()
 var _grab := Vector2.ZERO
 var _moved := false
+
+
+# How many px beside a window of this size count as its edge: the same for every window of the game.
+static func beside(of_size: Vector2) -> float:
+	return maxf(OUTSIDE, roundf(minf(of_size.x, of_size.y) * PART))
 
 
 static func add_to(c: Control, which: Array = ["left", "right", "top", "bottom"], outside := OUTSIDE) -> Control:
@@ -45,6 +51,8 @@ func _init() -> void:
 
 func _process(_delta: float) -> void:
 	if of.is_visible_in_tree():
+		if whole == null:
+			beyond = beside(of.size)
 		var r := of.get_global_rect().grow(beyond) if whole == null else Rect2(Vector2.ZERO, whole.size)
 		if r != Rect2(global_position, size):
 			position = r.position
@@ -57,15 +65,16 @@ func busy() -> bool:
 
 # Which edge is at p (in our own coordinates); zero = none.
 func _edge_at(p: Vector2) -> Vector2i:
-	var w := beyond + INSIDE + (3.0 if beyond == 0.0 else 0.0)
+	var w := beyond + INSIDE + (7.0 if beyond == 0.0 else 0.0)  # (a popup's own margin is 10)
+	var corner := w + maxf(CORNER, beside(size))
 	if not Rect2(Vector2.ZERO, size).has_point(p) or Rect2(Vector2.ZERO, size).grow(-w).has_point(p):
 		return Vector2i.ZERO
 	var x := -1 if p.x < w else (1 if p.x >= size.x - w else 0)
 	var y := -1 if p.y < w else (1 if p.y >= size.y - w else 0)
 	if x == 0:
-		x = -1 if p.x < CORNER else (1 if p.x >= size.x - CORNER else 0)
+		x = -1 if p.x < corner else (1 if p.x >= size.x - corner else 0)
 	if y == 0:
-		y = -1 if p.y < CORNER else (1 if p.y >= size.y - CORNER else 0)
+		y = -1 if p.y < corner else (1 if p.y >= size.y - corner else 0)
 	if not ("left" if x < 0 else "right") in sides:
 		x = 0
 	if not ("top" if y < 0 else "bottom") in sides:

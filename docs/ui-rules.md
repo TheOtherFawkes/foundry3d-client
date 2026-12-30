@@ -129,6 +129,8 @@ when a picture has been refused.
 - Every edge and corner can be dragged, the title moves it, and a double click on an
   edge is the usual size again. Both are remembered on that computer; View > Reset
   layout forgets them all. No largest size.
+- An edge can be grabbed up to 5 % of the window's shorter side beside it
+  (`window_edges.gd` `beside`, for every window alike).
 - A GM window pulled out of its place by its title floats; dropped at the left or right
   edge of the screen it goes back to the side. The bar between two windows at a side
   shares out the height.

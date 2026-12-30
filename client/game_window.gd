@@ -209,9 +209,17 @@ static func popup_kept(w: Window, window_id: String, usual: Vector2i) -> void:
 	# with them: it only follows its contents again once they have their places, still before it is drawn.)
 	if not w.has_meta("wraps"):
 		w.set_meta("wraps", w.wrap_controls)
+	if not w.has_meta("grab"):
+		w.set_meta("grab", true)
+		w.size_changed.connect(_grab_area.bind(w))
 	w.wrap_controls = false
 	w.popup(rect)
 	Settle.after(_opened.bind(w, window_id, rect))
+
+
+# Godot's own edges: as wide as those of our windows.
+static func _grab_area(w: Window) -> void:
+	w.add_theme_constant_override("resize_margin", int(Edges.beside(Vector2(w.size))))
 
 
 static func _opened(w, window_id: String, rect: Rect2i) -> void:
@@ -223,6 +231,7 @@ static func _opened(w, window_id: String, rect: Rect2i) -> void:
 		return
 	w.size = rect.size
 	w.position = rect.position
+	_grab_area(w)
 	w.set_meta("opened", [w.position, w.size])
 	if not w.has_meta("kept"):
 		w.set_meta("kept", window_id)
